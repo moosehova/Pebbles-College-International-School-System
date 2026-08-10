@@ -54,7 +54,15 @@ export default function Login() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'linear-gradient(135deg, #0F172A 0%, #1E3A5F 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+    <div style={{
+      minHeight: '100vh', background: 'linear-gradient(135deg, #0F172A 0%, #1E3A5F 100%)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
+      // Promotes this large gradient background to its own GPU compositing layer —
+      // without this, some Android WebViews repaint the whole gradient on every
+      // scroll frame instead of just translating it, which shows up as visible
+      // ghosting/tearing while scrolling (the page itself renders fine at rest).
+      transform: 'translateZ(0)', WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden',
+    }}>
       <div style={{ width: '100%', maxWidth: 440 }}>
         {/* Logo */}
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
@@ -77,7 +85,8 @@ export default function Login() {
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
                   padding: '12px 6px', borderRadius: 10, border: '1px solid rgba(255,255,255,.12)',
                   background: 'rgba(255,255,255,.06)', color: '#fff', cursor: quickRole ? 'default' : 'pointer',
-                  opacity: quickRole && quickRole !== r.role ? 0.4 : 1, transition: 'all .15s',
+                  opacity: quickRole && quickRole !== r.role ? 0.4 : 1, transition: 'opacity .15s',
+                  transform: 'translateZ(0)', WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden',
                 }}
               >
                 <r.icon size={18} strokeWidth={1.75} />

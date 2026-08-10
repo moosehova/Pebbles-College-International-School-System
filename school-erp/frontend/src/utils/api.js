@@ -19,19 +19,22 @@ export function resolveMediaUrl(path) {
   return `${API_ORIGIN}${path}`
 }
 
-function getCookie(name) {
-  const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'))
-  return match ? decodeURIComponent(match[1]) : null
-}
-
 // Auth lives in an httpOnly cookie the browser attaches automatically, so
-// mutating requests carry the csrfToken cookie's value back as a header —
-// a cross-site page can trigger the cookie but can't read it to copy it here.
+// mutating requests must also prove they can produce the csrfToken (double-
+// submit pattern). That token is also set as a (non-httpOnly) cookie, but
+// once the frontend and backend are on different domains — as in production —
+// document.cookie can only see cookies belonging to the page's OWN origin,
+// not ones set by the backend's origin. So instead of reading it from
+// document.cookie, it's kept in memory here and set explicitly from the
+// login/`/me` response bodies (see AuthContext), which works regardless of
+// whether frontend and backend share an origin.
+let csrfToken = null
+export function setCsrfToken(token) { csrfToken = token || null }
+
 api.interceptors.request.use(config => {
   const method = (config.method || 'get').toLowerCase()
-  if (!['get', 'head', 'options'].includes(method)) {
-    const csrfToken = getCookie('csrfToken')
-    if (csrfToken) config.headers['X-CSRF-Token'] = csrfToken
+  if (!['get', 'head', 'options'].includes(method) && csrfToken) {
+    config.headers['X-CSRF-Token'] = csrfToken
   }
   return config
 })

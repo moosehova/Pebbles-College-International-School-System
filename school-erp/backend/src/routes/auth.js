@@ -31,6 +31,7 @@ function setAuthCookies(res, token) {
   res.cookie('token', token, { httpOnly: true, secure, sameSite, maxAge });
   const csrfToken = crypto.randomBytes(24).toString('hex');
   res.cookie('csrfToken', csrfToken, { httpOnly: false, secure, sameSite, maxAge });
+  return csrfToken;
 }
 
 // POST /api/auth/login
@@ -63,9 +64,10 @@ router.post('/login', [
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
     );
 
-    setAuthCookies(res, token);
+    const csrfToken = setAuthCookies(res, token);
     res.json({
-      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name }
+      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name },
+      csrfToken,
     });
   } catch (err) {
     console.error(err);
@@ -188,7 +190,12 @@ router.get('/me', authenticate, async (req, res) => {
        FROM users u LEFT JOIN schools s ON u.school_id = s.id
        WHERE u.id = $1`, [req.user.id]
     );
-    res.json(result.rows[0]);
+    // The frontend can't read the csrfToken cookie via document.cookie once
+    // frontend and backend are on different domains (cookies are scoped to
+    // the origin that set them, not readable cross-origin by JS) — so it's
+    // handed back here in the body instead, on every app-boot /me call, and
+    // kept in memory client-side to attach as the X-CSRF-Token header.
+    res.json({ ...result.rows[0], csrfToken: req.cookies?.csrfToken });
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }

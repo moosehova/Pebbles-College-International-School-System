@@ -59,14 +59,18 @@ router.delete('/subjects/:id', authorize('admin', 'super_admin'), async (req, re
 // ── CLASSES ──────────────────────────────────────────
 router.get('/', async (req, res) => {
   try {
+    const { academic_year_id } = req.query;
+    const params = [req.user.school_id];
+    let filter = '';
+    if (academic_year_id) { params.push(academic_year_id); filter = ` AND c.academic_year_id=$${params.length}`; }
     const result = await pool.query(`
       SELECT c.*, gl.name as grade_name, COUNT(DISTINCT e.id) as enrolled,
              ft.first_name as form_teacher_first_name, ft.last_name as form_teacher_last_name
       FROM classes c JOIN grade_levels gl ON gl.id=c.grade_level_id
-      LEFT JOIN enrollments e ON e.class_id=c.id
+      LEFT JOIN enrollments e ON e.class_id=c.id AND e.status='active'
       LEFT JOIN staff ft ON ft.id = c.form_teacher_id
-      WHERE c.school_id=$1 GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name ORDER BY gl.sort_order, c.name
-    `, [req.user.school_id]);
+      WHERE c.school_id=$1${filter} GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name ORDER BY gl.sort_order, c.name
+    `, params);
     res.json(result.rows);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
@@ -152,6 +156,142 @@ router.get('/:id/students', async (req, res) => {
     `, [req.params.id]);
     res.json(result.rows);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── ACADEMIC YEARS ───────────────────────────────────
+router.get('/academic-years', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM academic_years WHERE school_id=$1 ORDER BY start_date DESC',
+      [req.user.school_id]
+    );
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// POST /api/classes/academic-years — starts a new academic year: copies every
+// class section from the outgoing current year into the new one (same grade
+// level, name, capacity, form teacher) so there's somewhere to promote
+// students into, then makes the new year current.
+router.post('/academic-years', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { name, start_date, end_date } = req.body;
+    if (!name || !start_date || !end_date) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'name, start_date and end_date are required' });
+    }
+
+    const oldYearRes = await client.query(
+      'SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]
+    );
+    const oldYearId = oldYearRes.rows[0]?.id || null;
+
+    await client.query('UPDATE academic_years SET is_current=false WHERE school_id=$1', [req.user.school_id]);
+
+    const yearRes = await client.query(`
+      INSERT INTO academic_years (school_id, name, start_date, end_date, is_current)
+      VALUES ($1,$2,$3,$4,true) RETURNING *
+    `, [req.user.school_id, name, start_date, end_date]);
+    const newYear = yearRes.rows[0];
+
+    await client.query(`
+      INSERT INTO terms (academic_year_id, name, start_date, end_date, is_current)
+      VALUES ($1,'Term 1',$2,$3,true)
+    `, [newYear.id, start_date, end_date]);
+
+    if (oldYearId) {
+      await client.query(`
+        INSERT INTO classes (school_id, grade_level_id, name, academic_year_id, capacity, form_teacher_id)
+        SELECT school_id, grade_level_id, name, $1, capacity, form_teacher_id
+        FROM classes WHERE academic_year_id = $2
+      `, [newYear.id, oldYearId]);
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json(newYear);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ── PROMOTION ────────────────────────────────────────
+// GET /api/classes/:id/roster — a class's active students plus each one's
+// current average (for the admin to eyeball before deciding who repeats).
+router.get('/:id/roster', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT s.id, s.first_name, s.last_name, s.student_number, s.photo_url,
+        (SELECT ROUND(AVG(g.score / a.max_score * 100), 1)
+         FROM grades g JOIN assessments a ON a.id = g.assessment_id
+         WHERE g.student_id = s.id AND a.class_id = $1) as average
+      FROM students s
+      JOIN enrollments e ON e.student_id = s.id AND e.class_id = $1 AND e.status = 'active'
+      WHERE s.is_active = true
+      ORDER BY s.last_name, s.first_name
+    `, [req.params.id]);
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// POST /api/classes/promote — body: { promotions: [{ student_id, target_class_id }], withdrawals: [student_id, ...] }
+// Promotions close out the student's active enrollment(s) and open a fresh one
+// in the target class (same call handles "promote to next grade" and "repeat
+// the same grade" — the admin just picks a target class in either case).
+// Withdrawals close out enrollments and deactivate the student (graduated / left).
+router.post('/promote', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { promotions = [], withdrawals = [] } = req.body;
+
+    const termRes = await client.query(`
+      SELECT t.id as term_id, t.academic_year_id FROM terms t
+      JOIN academic_years ay ON ay.id = t.academic_year_id
+      WHERE ay.school_id = $1 AND ay.is_current = true AND t.is_current = true
+      LIMIT 1
+    `, [req.user.school_id]);
+    const currentTerm = termRes.rows[0];
+    if (!currentTerm) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'No current academic year/term set up' });
+    }
+
+    for (const p of promotions) {
+      if (!p.student_id || !p.target_class_id) continue;
+      await client.query(
+        `UPDATE enrollments SET status='completed' WHERE student_id=$1 AND status='active'`,
+        [p.student_id]
+      );
+      await client.query(`
+        INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id, status)
+        VALUES ($1,$2,$3,$4,'active')
+        ON CONFLICT (student_id, class_id, academic_year_id) DO UPDATE SET status='active'
+      `, [p.student_id, p.target_class_id, currentTerm.academic_year_id, currentTerm.term_id]);
+    }
+
+    for (const studentId of withdrawals) {
+      await client.query(
+        `UPDATE enrollments SET status='completed' WHERE student_id=$1 AND status='active'`,
+        [studentId]
+      );
+      await client.query(`UPDATE students SET is_active=false WHERE id=$1 AND school_id=$2`, [studentId, req.user.school_id]);
+    }
+
+    await client.query('COMMIT');
+    res.json({ promoted: promotions.length, withdrawn: withdrawals.length });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
 });
 
 module.exports = router;

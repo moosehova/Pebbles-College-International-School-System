@@ -3,7 +3,7 @@ import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
-  FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp,
+  FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/pebbles-logo.svg'
@@ -16,6 +16,7 @@ const navConfig = {
     { label: 'Academics', items: [
       { to: '/admin/students', label: 'Students', icon: Users },
       { to: '/admin/classes', label: 'Classes & Subjects', icon: School },
+      { to: '/admin/promotions', label: 'Promotions', icon: ArrowUpCircle },
       { to: '/admin/attendance', label: 'Attendance', icon: CheckSquare },
       { to: '/admin/grades', label: 'Grades', icon: Award },
       { to: '/admin/timetable', label: 'Timetable', icon: Calendar },

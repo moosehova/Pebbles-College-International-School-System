@@ -20,6 +20,7 @@ import Timetable from './pages/Admin/Timetable'
 import Notices from './pages/Admin/Notices'
 import Library from './pages/Admin/Library'
 import Classes from './pages/Admin/Classes'
+import Promotions from './pages/Admin/Promotions'
 import StaffAttendance from './pages/Admin/StaffAttendance'
 import TeacherDashboard from './pages/Teacher/Dashboard'
 import TeacherMyStudents from './pages/Teacher/MyStudents'
@@ -99,6 +100,7 @@ export default function App() {
           <Route path="notices" element={<Notices />} />
           <Route path="library" element={<Library />} />
           <Route path="classes" element={<Classes />} />
+          <Route path="promotions" element={<Promotions />} />
           <Route path="staff-attendance" element={<StaffAttendance />} />
           <Route path="transport" element={<Transport />} />
           <Route path="leave" element={<Leave />} />

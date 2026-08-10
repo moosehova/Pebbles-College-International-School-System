@@ -65,13 +65,27 @@ function HomeRedirect() {
   return <Navigate to={routes[user.role] || '/login'} />
 }
 
+const SPLASH_MIN_VISIBLE_MS = 500
+
 export default function App() {
   // Remove the inline HTML splash (index.html) that covers the screen while the
   // JS bundle loads, and hide the native Capacitor splash on Android builds —
   // only once the real app tree has painted, so there's no blank-white flash.
+  // On a fast load the splash's own logo animation can otherwise finish (or not
+  // even start rendering) before this runs, so it's enforced to stay up for at
+  // least SPLASH_MIN_VISIBLE_MS and always play its fade-out on the way out.
   useEffect(() => {
-    document.getElementById('app-splash')?.remove()
-    SplashScreen.hide().catch(() => { /* no-op on web */ })
+    const elapsed = Date.now() - (window.__splashStart || Date.now())
+    const remaining = Math.max(0, SPLASH_MIN_VISIBLE_MS - elapsed)
+    const timer = setTimeout(() => {
+      const splash = document.getElementById('app-splash')
+      if (splash) {
+        splash.classList.add('leaving')
+        splash.addEventListener('animationend', () => splash.remove(), { once: true })
+      }
+      SplashScreen.hide().catch(() => { /* no-op on web */ })
+    }, remaining)
+    return () => clearTimeout(timer)
   }, [])
 
   return (

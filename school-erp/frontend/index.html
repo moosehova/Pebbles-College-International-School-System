@@ -19,13 +19,20 @@
         background: linear-gradient(135deg, #0F172A 0%, #1E3A5F 100%);
         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
       }
-      #app-splash img { width: 72px; height: 72px; border-radius: 18px; background: #fff; padding: 10px; }
+      #app-splash img {
+        width: 72px; height: 72px; border-radius: 18px; background: #fff; padding: 10px;
+        animation: splash-logo-in .5s cubic-bezier(.34,1.56,.64,1) both;
+      }
       #app-splash .spinner {
         width: 22px; height: 22px; border-radius: 50%;
         border: 2.5px solid rgba(255,255,255,.25); border-top-color: #fff;
-        animation: splash-spin .8s linear infinite;
+        animation: splash-spin .8s linear infinite, splash-fade-in .3s ease .3s both;
       }
+      #app-splash.leaving { animation: splash-fade-out .25s ease both; }
       @keyframes splash-spin { to { transform: rotate(360deg); } }
+      @keyframes splash-logo-in { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+      @keyframes splash-fade-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes splash-fade-out { from { opacity: 1; } to { opacity: 0; } }
     </style>
   </head>
   <body>
@@ -35,6 +42,7 @@
         <div class="spinner"></div>
       </div>
     </div>
+    <script>window.__splashStart = Date.now()</script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

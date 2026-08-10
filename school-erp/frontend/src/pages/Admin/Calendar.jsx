@@ -1,0 +1,169 @@
+import { useState, useEffect } from 'react'
+import { ChevronLeft, ChevronRight, Plus, X, CalendarDays } from 'lucide-react'
+import api from '../../utils/api'
+import toast from 'react-hot-toast'
+
+const TYPE_BADGE = { holiday: 'badge-purple', exam: 'badge-red', meeting: 'badge-blue', sports: 'badge-green', event: 'badge-amber', other: 'badge-gray' }
+const TYPE_LABEL = { holiday: 'Holiday', exam: 'Exam', meeting: 'Meeting', sports: 'Sports', event: 'Event', other: 'Other' }
+
+const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+const fmtMonth = (d) => d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+
+export default function Calendar() {
+  const [cursor, setCursor] = useState(new Date())
+  const [events, setEvents] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [showForm, setShowForm] = useState(false)
+  const [form, setForm] = useState({ title: '', description: '', event_date: '', end_date: '', type: 'event', audience: 'all' })
+
+  const load = () => {
+    setLoading(true)
+    api.get('/calendar/events', { params: { month: monthKey(cursor) } })
+      .then(r => setEvents(r.data)).catch(() => setEvents([])).finally(() => setLoading(false))
+  }
+  useEffect(() => { load() }, [cursor])
+
+  const changeMonth = (delta) => setCursor(prev => new Date(prev.getFullYear(), prev.getMonth() + delta, 1))
+
+  const handleCreate = async (e) => {
+    e.preventDefault()
+    try {
+      await api.post('/calendar/events', form)
+      toast.success('Event added')
+      setShowForm(false)
+      setForm({ title: '', description: '', event_date: '', end_date: '', type: 'event', audience: 'all' })
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add event') }
+  }
+
+  const handleDelete = async (id) => {
+    try {
+      await api.delete(`/calendar/events/${id}`)
+      toast.success('Event removed')
+      load()
+    } catch { toast.error('Failed to remove event') }
+  }
+
+  // Build the month grid: leading blanks for the first week + one cell per day.
+  const year = cursor.getFullYear(), month = cursor.getMonth()
+  const firstDay = new Date(year, month, 1).getDay()
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const cells = [...Array(firstDay).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)]
+
+  const eventsForDay = (day) => {
+    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    return events.filter(e => {
+      const start = e.event_date.slice(0, 10)
+      const end = (e.end_date || e.event_date).slice(0, 10)
+      return dateStr >= start && dateStr <= end
+    })
+  }
+
+  return (
+    <div>
+      <div className="page-header flex justify-between items-center">
+        <div><h1 className="page-title">School Calendar</h1><p className="page-subtitle">Holidays, exams, meetings and events</p></div>
+        <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={15} strokeWidth={2} /> Add event</button>
+      </div>
+
+      {showForm && (
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title">New Event</span></div>
+          <div className="card-body">
+            <form onSubmit={handleCreate}>
+              <div className="form-group"><label className="form-label">Title *</label><input className="form-control" required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></div>
+              <div className="form-group"><label className="form-label">Description</label><textarea className="form-control" rows={2} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} style={{ resize: 'vertical' }} /></div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Date *</label><input className="form-control" type="date" required value={form.event_date} onChange={e => setForm({ ...form, event_date: e.target.value })} /></div>
+                <div className="form-group"><label className="form-label">End Date (optional)</label><input className="form-control" type="date" value={form.end_date} onChange={e => setForm({ ...form, end_date: e.target.value })} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Type</label>
+                  <select className="form-control" value={form.type} onChange={e => setForm({ ...form, type: e.target.value })}>
+                    {Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </div>
+                <div className="form-group"><label className="form-label">Audience</label>
+                  <select className="form-control" value={form.audience} onChange={e => setForm({ ...form, audience: e.target.value })}>
+                    <option value="all">Everyone</option><option value="students">Students only</option><option value="parents">Parents only</option><option value="staff">Staff only</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button type="submit" className="btn btn-primary">Add event</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowForm(false)}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <div className="card mb-4">
+        <div className="card-header">
+          <button className="btn btn-ghost btn-sm" onClick={() => changeMonth(-1)}><ChevronLeft size={14} strokeWidth={2} /></button>
+          <span className="card-title">{fmtMonth(cursor)}</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => changeMonth(1)}><ChevronRight size={14} strokeWidth={2} /></button>
+        </div>
+        <div className="card-body" style={{ padding: 12 }}>
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
+                <div key={d} style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textAlign: 'center', padding: '4px 0' }}>{d}</div>
+              ))}
+              {cells.map((day, i) => {
+                if (!day) return <div key={i} />
+                const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+                const dayEvents = eventsForDay(day)
+                return (
+                  <div key={i} style={{
+                    minHeight: 68, border: '1px solid var(--border)', borderRadius: 6, padding: 4,
+                    background: dateStr === todayStr ? 'var(--blue-l)' : 'transparent',
+                  }}>
+                    <div style={{ fontSize: 11, fontWeight: dateStr === todayStr ? 700 : 400, color: dateStr === todayStr ? 'var(--blue)' : 'var(--ink)' }}>{day}</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 3 }}>
+                      {dayEvents.slice(0, 3).map(ev => (
+                        <span key={ev.id} className={`badge ${TYPE_BADGE[ev.type] || 'badge-gray'}`} style={{ fontSize: 9, padding: '1px 5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }} title={ev.title}>{ev.title}</span>
+                      ))}
+                      {dayEvents.length > 3 && <span style={{ fontSize: 9, color: 'var(--muted)' }}>+{dayEvents.length - 3} more</span>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header"><span className="card-title">Events this month</span></div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Audience</th><th></th></tr></thead>
+            <tbody>
+              {events.length === 0 ? (
+                <tr><td colSpan={5} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}><CalendarDays size={24} strokeWidth={1.5} /></div>
+                  No events this month
+                </td></tr>
+              ) : events.map(ev => (
+                <tr key={ev.id}>
+                  <td style={{ fontSize: 12 }}>
+                    {new Date(ev.event_date).toLocaleDateString()}
+                    {ev.end_date && ev.end_date.slice(0, 10) !== ev.event_date.slice(0, 10) && ` – ${new Date(ev.end_date).toLocaleDateString()}`}
+                  </td>
+                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{ev.title}{ev.class_name ? ` (${ev.class_name})` : ''}</td>
+                  <td><span className={`badge ${TYPE_BADGE[ev.type] || 'badge-gray'}`}>{TYPE_LABEL[ev.type] || ev.type}</span></td>
+                  <td style={{ textTransform: 'capitalize', fontSize: 12 }}>{ev.audience === 'all' ? 'Everyone' : ev.audience}</td>
+                  <td><button className="btn btn-ghost btn-sm" onClick={() => handleDelete(ev.id)}><X size={13} strokeWidth={2} /></button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}

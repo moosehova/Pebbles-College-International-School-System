@@ -500,6 +500,22 @@ CREATE TABLE notices (
   expires_at TIMESTAMP
 );
 
+-- ── CALENDAR ────────────────────────────────────────
+CREATE TABLE calendar_events (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  event_date DATE NOT NULL,
+  end_date DATE,
+  type VARCHAR(20) DEFAULT 'other' CHECK (type IN ('holiday','exam','meeting','sports','event','other')),
+  audience VARCHAR(20) DEFAULT 'all' CHECK (audience IN ('all','students','parents','staff','admin')),
+  class_id UUID REFERENCES classes(id),
+  created_by UUID REFERENCES users(id),
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_calendar_events_school_date ON calendar_events(school_id, event_date);
+
 -- ── LIBRARY ─────────────────────────────────────────
 CREATE TABLE books (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

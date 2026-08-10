@@ -3,7 +3,7 @@ import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
-  FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle,
+  FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/pebbles-logo.svg'
@@ -41,6 +41,7 @@ const navConfig = {
     { label: 'Admin', items: [
       { to: '/admin/admissions', label: 'Admissions', icon: ClipboardList },
       { to: '/admin/notices', label: 'Notices', icon: Megaphone },
+      { to: '/admin/calendar', label: 'Calendar', icon: CalendarDays },
     ]},
   ],
   super_admin: [
@@ -61,6 +62,7 @@ const navConfig = {
       { to: '/teacher/attendance', label: 'Mark Attendance', icon: CheckSquare },
       { to: '/teacher/grades', label: 'Enter Grades', icon: Award },
       { to: '/teacher/leave', label: 'My Leave', icon: CalendarClock },
+      { to: '/teacher/calendar', label: 'Calendar', icon: CalendarDays },
     ]},
   ],
   parent: [

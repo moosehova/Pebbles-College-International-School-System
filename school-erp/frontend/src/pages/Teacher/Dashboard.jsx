@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckSquare, Award, ChevronRight } from 'lucide-react'
 import StaffCheckIn from '../../components/Shared/StaffCheckIn'
+import UpcomingEvents from '../../components/Shared/UpcomingEvents'
 import api from '../../utils/api'
 import { useAuth } from '../../context/AuthContext'
 
@@ -82,6 +83,8 @@ export default function TeacherDashboard() {
           </div>
         </div>
       </div>
+
+      <UpcomingEvents limit={3} />
     </div>
   )
 }

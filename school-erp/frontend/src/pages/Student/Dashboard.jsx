@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { GraduationCap, Award, CheckSquare, Calendar } from 'lucide-react'
 import api from '../../utils/api'
 import useMe from '../../hooks/useMe'
+import UpcomingEvents from '../../components/Shared/UpcomingEvents'
 
 export default function StudentDashboard() {
   const { me, loading } = useMe()
@@ -65,6 +66,8 @@ export default function StudentDashboard() {
           </div>
         </div>
       </div>
+
+      <UpcomingEvents />
     </div>
   )
 }

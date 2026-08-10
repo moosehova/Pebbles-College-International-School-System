@@ -4,6 +4,7 @@ import { Users, Award, CheckSquare, CreditCard } from 'lucide-react'
 import api from '../../utils/api'
 import useChildren from '../../hooks/useChildren'
 import ChildPicker from '../../components/Shared/ChildPicker'
+import UpcomingEvents from '../../components/Shared/UpcomingEvents'
 
 export default function ParentDashboard() {
   const { children, loading, selectedId, selectedChild, selectChild } = useChildren()
@@ -87,6 +88,8 @@ export default function ParentDashboard() {
           </div>
         </div>
       </div>
+
+      <UpcomingEvents />
     </div>
   )
 }

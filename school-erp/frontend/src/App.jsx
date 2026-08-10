@@ -21,6 +21,7 @@ import Notices from './pages/Admin/Notices'
 import Library from './pages/Admin/Library'
 import Classes from './pages/Admin/Classes'
 import Promotions from './pages/Admin/Promotions'
+import Calendar from './pages/Admin/Calendar'
 import StaffAttendance from './pages/Admin/StaffAttendance'
 import TeacherDashboard from './pages/Teacher/Dashboard'
 import TeacherMyStudents from './pages/Teacher/MyStudents'
@@ -115,6 +116,7 @@ export default function App() {
           <Route path="library" element={<Library />} />
           <Route path="classes" element={<Classes />} />
           <Route path="promotions" element={<Promotions />} />
+          <Route path="calendar" element={<Calendar />} />
           <Route path="staff-attendance" element={<StaffAttendance />} />
           <Route path="transport" element={<Transport />} />
           <Route path="leave" element={<Leave />} />
@@ -133,6 +135,7 @@ export default function App() {
           <Route path="attendance" element={<TeacherAttendance />} />
           <Route path="grades" element={<TeacherGrades />} />
           <Route path="leave" element={<TeacherLeave />} />
+          <Route path="calendar" element={<Calendar />} />
         </Route>
 
         {/* Parent */}

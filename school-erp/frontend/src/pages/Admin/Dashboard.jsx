@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ClipboardList, UserPlus, CreditCard, CheckSquare, Wallet, Megaphone, ChevronRight } from 'lucide-react'
 import api from '../../utils/api'
 import { useAuth } from '../../context/AuthContext'
+import UpcomingEvents from '../../components/Shared/UpcomingEvents'
 
 const QUICK_ACTIONS = [
   { label: 'Enrol a new student', icon: UserPlus, to: '/admin/students', desc: 'Add student to the system' },
@@ -109,6 +110,8 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      <UpcomingEvents limit={3} />
     </div>
   )
 }

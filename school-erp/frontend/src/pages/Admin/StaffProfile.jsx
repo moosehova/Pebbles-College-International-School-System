@@ -1,0 +1,165 @@
+import { useState, useEffect } from 'react'
+import { useParams, Link } from 'react-router-dom'
+import { ArrowLeft, User, FileText, MapPin, AlertTriangle, Star, ClipboardList } from 'lucide-react'
+import api, { resolveMediaUrl } from '../../utils/api'
+
+const TYPE_META = {
+  disciplinary: { badge: 'badge-red', icon: AlertTriangle },
+  performance: { badge: 'badge-blue', icon: ClipboardList },
+  commendation: { badge: 'badge-green', icon: Star },
+}
+const statusBadge = { pending: 'badge-amber', approved: 'badge-green', rejected: 'badge-red', cancelled: 'badge-gray' }
+
+export default function StaffProfile() {
+  const { id } = useParams()
+  const [profile, setProfile] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api.get(`/staff/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
+  }, [id])
+
+  if (loading) return <div className="loading">Loading...</div>
+  if (!profile) return <div className="empty"><div className="empty-title">Staff member not found</div></div>
+
+  const { staff, leave, documents, records, attendance_history, payroll_history } = profile
+  const monthName = (m) => ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m]
+
+  return (
+    <div>
+      <Link to="/admin/staff" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--muted)', textDecoration: 'none', marginBottom: 14 }}>
+        <ArrowLeft size={14} strokeWidth={2} /> Back to Staff
+      </Link>
+
+      <div className="page-header flex justify-between items-center">
+        <div className="flex items-center gap-3">
+          <div style={{ width: 56, height: 56, borderRadius: '50%', overflow: 'hidden', background: '#F1F5F9', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
+            {staff.photo_url ? <img src={resolveMediaUrl(staff.photo_url)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User size={26} strokeWidth={1.5} />}
+          </div>
+          <div>
+            <h1 className="page-title">{staff.first_name} {staff.last_name}</h1>
+            <p className="page-subtitle">
+              <span style={{ fontFamily: 'monospace', color: '#1C4ED8' }}>{staff.staff_number}</span>
+              {' · '}{staff.position || 'No position'} {staff.department ? `(${staff.department})` : ''}
+              {' · '}<span className={`badge ${staff.is_active ? 'badge-green' : 'badge-gray'}`}>{staff.is_active ? 'Active' : 'Inactive'}</span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="stat-grid">
+        <div className="stat-card"><div className="stat-label">Basic Salary</div><div className="stat-value">K {parseFloat(staff.basic_salary || 0).toLocaleString()}</div></div>
+        <div className="stat-card"><div className="stat-label">Employment</div><div className="stat-value" style={{ fontSize: 16, textTransform: 'capitalize' }}>{staff.employment_type}</div></div>
+        <div className="stat-card"><div className="stat-label">Documents</div><div className="stat-value">{documents.length}</div></div>
+        <div className="stat-card"><div className="stat-label">Conduct Records</div><div className="stat-value">{records.length}</div></div>
+      </div>
+
+      <div className="grid-2">
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title">Leave Balance</span></div>
+          <div className="card-body">
+            {leave.balance.length === 0 ? (
+              <p className="text-muted text-sm">No leave types configured</p>
+            ) : leave.balance.map(b => (
+              <div key={b.id} className="flex justify-between items-center" style={{ padding: '6px 0' }}>
+                <span style={{ fontSize: 13 }}>{b.name}</span>
+                <span style={{ fontWeight: 700, color: b.days_remaining <= 0 ? 'var(--red)' : 'var(--green)' }}>{b.days_remaining} / {b.days_per_year} days</span>
+              </div>
+            ))}
+            {leave.requests.length > 0 && (
+              <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 8 }}>Recent Requests</div>
+                {leave.requests.slice(0, 5).map(r => (
+                  <div key={r.id} className="flex justify-between items-center" style={{ padding: '4px 0', fontSize: 12 }}>
+                    <span>{r.leave_type_name} · {new Date(r.start_date).toLocaleDateString()}–{new Date(r.end_date).toLocaleDateString()}</span>
+                    <span className={`badge ${statusBadge[r.status]}`} style={{ textTransform: 'capitalize' }}>{r.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title">Documents</span></div>
+          <div className="card-body">
+            {documents.length === 0 ? (
+              <p className="text-muted text-sm">No documents uploaded</p>
+            ) : documents.map(d => (
+              <a key={d.id} href={d.file_url} target="_blank" rel="noreferrer" className="flex items-center gap-2" style={{ padding: '6px 0', fontSize: 13, color: 'inherit', textDecoration: 'none' }}>
+                <FileText size={14} strokeWidth={2} />
+                {d.title}
+                <span className="badge badge-gray" style={{ textTransform: 'capitalize', marginLeft: 'auto' }}>{d.doc_type}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="card mb-4">
+        <div className="card-header"><span className="card-title">Conduct & Performance</span></div>
+        <div className="card-body">
+          {records.length === 0 ? (
+            <p className="text-muted text-sm">No records yet</p>
+          ) : records.map(r => {
+            const meta = TYPE_META[r.record_type]
+            return (
+              <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid #F1F5F9' }}>
+                <div className="flex items-center gap-2">
+                  <meta.icon size={14} strokeWidth={2} />
+                  <span style={{ fontWeight: 600, fontSize: 13 }}>{r.title}</span>
+                  <span className={`badge ${meta.badge}`} style={{ textTransform: 'capitalize' }}>{r.record_type}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted)' }}>{new Date(r.record_date).toLocaleDateString()}</span>
+                </div>
+                {r.description && <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{r.description}</p>}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title">Check-in History</span></div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>Check-in</th><th>Check-out</th><th>Status</th></tr></thead>
+              <tbody>
+                {attendance_history.length === 0 ? (
+                  <tr><td colSpan={4} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No check-ins yet</td></tr>
+                ) : attendance_history.map(a => (
+                  <tr key={a.id}>
+                    <td style={{ fontSize: 12 }}>{new Date(a.date).toLocaleDateString()}</td>
+                    <td style={{ fontSize: 12 }}>{a.check_in_at ? new Date(a.check_in_at).toLocaleTimeString() : '—'}</td>
+                    <td style={{ fontSize: 12 }}>{a.check_out_at ? new Date(a.check_out_at).toLocaleTimeString() : '—'}</td>
+                    <td><span className={`badge ${a.status === 'late' ? 'badge-amber' : 'badge-green'}`} style={{ textTransform: 'capitalize' }}>{a.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title">Payroll History</span></div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Period</th><th>Gross</th><th>Net</th></tr></thead>
+              <tbody>
+                {payroll_history.length === 0 ? (
+                  <tr><td colSpan={3} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No payroll history yet</td></tr>
+                ) : payroll_history.map(p => (
+                  <tr key={p.id}>
+                    <td style={{ fontSize: 12 }}>{monthName(p.month)} {p.year}</td>
+                    <td>K {parseFloat(p.gross_salary).toLocaleString()}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--green)' }}>K {parseFloat(p.net_salary).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

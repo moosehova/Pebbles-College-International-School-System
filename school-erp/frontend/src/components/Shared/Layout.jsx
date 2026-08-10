@@ -1,0 +1,236 @@
+import { useState } from 'react'
+import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import {
+  LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
+  BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
+  FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp,
+} from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
+import logo from '../../assets/pebbles-logo.svg'
+
+const navConfig = {
+  admin: [
+    { label: 'Overview', items: [
+      { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    ]},
+    { label: 'Academics', items: [
+      { to: '/admin/students', label: 'Students', icon: Users },
+      { to: '/admin/classes', label: 'Classes & Subjects', icon: School },
+      { to: '/admin/attendance', label: 'Attendance', icon: CheckSquare },
+      { to: '/admin/grades', label: 'Grades', icon: Award },
+      { to: '/admin/timetable', label: 'Timetable', icon: Calendar },
+      { to: '/admin/library', label: 'Library', icon: BookOpen },
+      { to: '/admin/transport', label: 'Transport', icon: Bus },
+    ]},
+    { label: 'HR', items: [
+      { to: '/admin/staff', label: 'Staff', icon: UserCog },
+      { to: '/admin/staff-attendance', label: 'Staff Check-in', icon: MapPin },
+      { to: '/admin/leave', label: 'Leave', icon: CalendarClock },
+      { to: '/admin/staff-documents', label: 'Documents', icon: FileText },
+      { to: '/admin/staff-records', label: 'Conduct & Performance', icon: AlertTriangle },
+    ]},
+    { label: 'Accounts', items: [
+      { to: '/admin/fees', label: 'Fee Management', icon: CreditCard },
+      { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
+      { to: '/admin/expenses', label: 'Expenses', icon: Receipt },
+      { to: '/admin/chart-of-accounts', label: 'Chart of Accounts', icon: Landmark },
+      { to: '/admin/journal-entries', label: 'Journal Entries', icon: BookOpenCheck },
+      { to: '/admin/income-expenditure', label: 'Income & Expenditure', icon: TrendingUp },
+    ]},
+    { label: 'Admin', items: [
+      { to: '/admin/admissions', label: 'Admissions', icon: ClipboardList },
+      { to: '/admin/notices', label: 'Notices', icon: Megaphone },
+    ]},
+  ],
+  super_admin: [
+    { label: 'Overview', items: [
+      { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    ]},
+    { label: 'Academics', items: [
+      { to: '/admin/students', label: 'Students', icon: Users },
+      { to: '/admin/staff', label: 'Staff', icon: UserCog },
+      { to: '/admin/fees', label: 'Fee Management', icon: CreditCard },
+      { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
+    ]},
+  ],
+  teacher: [
+    { label: 'Classroom', items: [
+      { to: '/teacher', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/teacher/my-students', label: 'My Students', icon: Users },
+      { to: '/teacher/attendance', label: 'Mark Attendance', icon: CheckSquare },
+      { to: '/teacher/grades', label: 'Enter Grades', icon: Award },
+      { to: '/teacher/leave', label: 'My Leave', icon: CalendarClock },
+    ]},
+  ],
+  parent: [
+    { label: 'My Child', items: [
+      { to: '/parent', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/parent/grades', label: 'Grades', icon: Award },
+      { to: '/parent/attendance', label: 'Attendance', icon: CheckSquare },
+      { to: '/parent/fees', label: 'Fees', icon: CreditCard },
+      { to: '/parent/notices', label: 'Notices', icon: Megaphone },
+      { to: '/parent/transport', label: 'Bus Tracking', icon: Bus },
+    ]},
+  ],
+  driver: [
+    { label: 'My Route', items: [
+      { to: '/driver', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    ]},
+  ],
+  receptionist: [
+    { label: 'Front Desk', items: [
+      { to: '/receptionist', label: 'Admissions', icon: ClipboardList, end: true },
+      { to: '/receptionist/students', label: 'Students', icon: Users },
+      { to: '/receptionist/notices', label: 'Notices', icon: Megaphone },
+    ]},
+  ],
+  librarian: [
+    { label: 'Library', items: [
+      { to: '/librarian', label: 'Catalog & Loans', icon: BookOpen, end: true },
+      { to: '/librarian/students', label: 'Students', icon: Users },
+    ]},
+  ],
+  student: [
+    { label: 'My Portal', items: [
+      { to: '/student', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/student/grades', label: 'Grades', icon: Award },
+      { to: '/student/attendance', label: 'Attendance', icon: CheckSquare },
+      { to: '/student/timetable', label: 'Timetable', icon: Calendar },
+      { to: '/student/notices', label: 'Notices', icon: Megaphone },
+    ]},
+  ],
+}
+
+const roleLabels = { admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher', parent: 'Parent', student: 'Student', driver: 'Driver', receptionist: 'Receptionist', librarian: 'Librarian' }
+const roleColors = { admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669', parent: '#D97706', student: '#0891B2', driver: '#0D9488', receptionist: '#DB2777', librarian: '#65A30D' }
+
+export default function Layout() {
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+  const nav = navConfig[user?.role] || []
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+
+  const handleLogout = () => { logout(); navigate('/login') }
+  const closeSidebar = () => setSidebarOpen(false)
+
+  const initials = user?.email?.slice(0,2).toUpperCase() || 'U'
+
+  const flatNavItems = nav.flatMap(section => section.items)
+  const hasMoreTab = flatNavItems.length > 5
+  const tabItems = hasMoreTab ? flatNavItems.slice(0, 4) : flatNavItems
+  const roleColor = roleColors[user?.role] || '#1C4ED8'
+
+  return (
+    <div className="app-shell" style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
+      {/* Mobile topbar */}
+      <div className="mobile-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <img src={logo} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>Pebbles College</span>
+        </div>
+        <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+          <Menu size={20} strokeWidth={2} />
+        </button>
+      </div>
+
+      {sidebarOpen && <div className="sidebar-overlay" onClick={closeSidebar} />}
+
+      {/* Sidebar */}
+      <aside className={`sidebar${sidebarOpen ? ' open' : ''}`} style={{ width: 220, background: 'var(--sidebar)', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+        {/* Brand */}
+        <div style={{ padding: '20px 16px 16px', borderBottom: '1px solid rgba(255,255,255,.08)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 34, height: 34, borderRadius: 8, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 4 }}>
+              <img src={logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            </div>
+            <div>
+              <div style={{ color: '#fff', fontSize: 13, fontWeight: 700, lineHeight: 1.3 }}>Pebbles College</div>
+              <div style={{ color: 'rgba(255,255,255,.4)', fontSize: 10 }}>International School</div>
+            </div>
+          </div>
+          <button className="sidebar-close-btn" onClick={closeSidebar} aria-label="Close menu" style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.5)', cursor: 'pointer', padding: 4, display: 'none' }}>
+            <X size={18} strokeWidth={2} />
+          </button>
+        </div>
+
+        {/* Nav */}
+        <nav style={{ flex: 1, overflowY: 'auto', padding: '12px 0' }}>
+          {nav.map(section => (
+            <div key={section.label} style={{ marginBottom: 20 }}>
+              <div style={{ padding: '0 14px 6px', fontSize: 10, fontWeight: 700, color: 'rgba(255,255,255,.3)', textTransform: 'uppercase', letterSpacing: '.1em' }}>
+                {section.label}
+              </div>
+              {section.items.map(item => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  onClick={closeSidebar}
+                  style={({ isActive }) => ({
+                    display: 'flex', alignItems: 'center', gap: 10,
+                    padding: '8px 14px',
+                    color: isActive ? '#fff' : 'var(--sidebar-text)',
+                    background: isActive ? 'rgba(255,255,255,.1)' : 'transparent',
+                    borderLeft: isActive ? `3px solid ${roleColors[user?.role] || '#1C4ED8'}` : '3px solid transparent',
+                    textDecoration: 'none', fontSize: 13, fontWeight: isActive ? 600 : 400,
+                    transition: 'all .1s',
+                  })}
+                >
+                  <item.icon size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
+                  {item.label}
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        {/* User */}
+        <div style={{ padding: '12px 14px', borderTop: '1px solid rgba(255,255,255,.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 32, height: 32, borderRadius: '50%', background: roleColors[user?.role] + '33', border: `1px solid ${roleColors[user?.role]}55`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff' }}>{initials}</div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ color: '#fff', fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</div>
+              <div style={{ color: 'rgba(255,255,255,.4)', fontSize: 10 }}>{roleLabels[user?.role]}</div>
+            </div>
+            <button onClick={handleLogout} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.4)', cursor: 'pointer', padding: 4, display: 'flex' }} title="Logout">
+              <LogOut size={16} strokeWidth={2} />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <main className="main-content" style={{ flex: 1, overflow: 'auto', padding: '24px 28px' }}>
+        <Outlet />
+      </main>
+
+      {/* Mobile bottom tab bar */}
+      {tabItems.length > 0 && (
+        <nav className="bottom-tabbar">
+          {tabItems.map(item => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) => `bottom-tab${isActive ? ' active' : ''}`}
+              style={({ isActive }) => ({ color: isActive ? roleColor : 'var(--muted)' })}
+            >
+              {({ isActive }) => (
+                <>
+                  <item.icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
+                  <span>{item.label}</span>
+                </>
+              )}
+            </NavLink>
+          ))}
+          {hasMoreTab && (
+            <button className="bottom-tab" onClick={() => setSidebarOpen(true)} style={{ color: sidebarOpen ? roleColor : 'var(--muted)' }}>
+              <MoreHorizontal size={20} strokeWidth={1.75} />
+              <span>More</span>
+            </button>
+          )}
+        </nav>
+      )}
+    </div>
+  )
+}

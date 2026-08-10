@@ -1,0 +1,104 @@
+const router = require('express').Router();
+const pool = require('../config/database');
+const { authenticate, authorize } = require('../middleware/auth');
+
+router.use(authenticate);
+
+// GET /api/dashboard/admin
+router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
+  try {
+    const school_id = req.user.school_id;
+    const today = new Date().toISOString().split('T')[0];
+
+    const [students, staff, fees, attendance, notices, admissions] = await Promise.all([
+      pool.query('SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE is_active) as active FROM students WHERE school_id=$1', [school_id]),
+      pool.query('SELECT COUNT(*) as total FROM staff WHERE school_id=$1 AND is_active=true', [school_id]),
+      pool.query(`SELECT COALESCE(SUM(amount_due),0) as billed, COALESCE(SUM(amount_paid),0) as collected FROM fee_invoices fi JOIN students s ON s.id=fi.student_id WHERE s.school_id=$1`, [school_id]),
+      pool.query(`SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('present','late')) * 100.0 / NULLIF(COUNT(*),0),1) as rate FROM attendance_records ar JOIN students s ON s.id=ar.student_id WHERE s.school_id=$1 AND ar.date=$2`, [school_id, today]),
+      pool.query('SELECT COUNT(*) as unread FROM notices WHERE school_id=$1 AND created_at > NOW() - INTERVAL \'7 days\'', [school_id]),
+      pool.query('SELECT COUNT(*) as pending FROM admissions WHERE school_id=$1 AND status=\'pending\'', [school_id]),
+    ]);
+
+    res.json({
+      total_students: parseInt(students.rows[0].total),
+      active_students: parseInt(students.rows[0].active),
+      total_staff: parseInt(staff.rows[0].total),
+      total_billed: parseFloat(fees.rows[0].billed),
+      total_collected: parseFloat(fees.rows[0].collected),
+      today_attendance: parseFloat(attendance.rows[0].rate) || 0,
+      recent_notices: parseInt(notices.rows[0].unread),
+      pending_admissions: parseInt(admissions.rows[0].pending),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/dashboard/teacher
+router.get('/teacher', authorize('teacher','admin'), async (req, res) => {
+  try {
+    const staffRes = await pool.query('SELECT id FROM staff WHERE user_id=$1', [req.user.id]);
+    const staff_id = staffRes.rows[0]?.id;
+    if (!staff_id) return res.status(404).json({ error: 'Staff record not found' });
+
+    const today = new Date().toISOString().split('T')[0];
+    const [classes, students, attendance, homework, recentGrades] = await Promise.all([
+      pool.query(`
+        SELECT DISTINCT c.id, c.name FROM timetable_slots ts JOIN classes c ON c.id=ts.class_id WHERE ts.staff_id=$1
+        UNION
+        SELECT c.id, c.name FROM classes c WHERE c.form_teacher_id=$1
+      `, [staff_id]),
+      pool.query(`SELECT COUNT(DISTINCT s.id) as total FROM classes c JOIN enrollments e ON e.class_id=c.id JOIN students s ON s.id=e.student_id WHERE c.form_teacher_id=$1 AND s.is_active=true`, [staff_id]),
+      pool.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE ar.status='present') as present_today,
+          COUNT(*) FILTER (WHERE ar.status='absent') as absent_today
+        FROM attendance_records ar
+        JOIN classes c ON c.id=ar.class_id
+        WHERE c.form_teacher_id=$1 AND ar.date=$2
+      `, [staff_id, today]),
+      pool.query(`SELECT COUNT(*) as pending FROM assessments WHERE staff_id=$1 AND date <= $2`, [staff_id, today]),
+      pool.query(`
+        SELECT s.first_name, s.last_name, g.score, a.max_score, a.title
+        FROM grades g
+        JOIN assessments a ON a.id=g.assessment_id
+        JOIN students s ON s.id=g.student_id
+        WHERE a.staff_id=$1
+        ORDER BY g.graded_at DESC LIMIT 5
+      `, [staff_id]),
+    ]);
+
+    res.json({
+      my_classes: classes.rows,
+      my_students_count: parseInt(students.rows[0].total) || 0,
+      present_today: parseInt(attendance.rows[0].present_today) || 0,
+      absent_today: parseInt(attendance.rows[0].absent_today) || 0,
+      pending_assessments: parseInt(homework.rows[0].pending) || 0,
+      recent_grades: recentGrades.rows,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/dashboard/parent
+router.get('/parent', authorize('parent','admin'), async (req, res) => {
+  try {
+    const parentRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
+    const parent_id = parentRes.rows[0]?.id;
+    if (!parent_id) return res.status(404).json({ error: 'Parent record not found' });
+
+    const childrenRes = await pool.query(`
+      SELECT s.*, psl.relationship FROM students s
+      JOIN parent_student_links psl ON psl.student_id = s.id
+      WHERE psl.parent_id = $1
+    `, [parent_id]);
+
+    res.json({ children: childrenRes.rows });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+module.exports = router;

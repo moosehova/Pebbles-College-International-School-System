@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Environment secrets — never commit real credentials
+.env
+.env.local
+.env.*.local
+school-erp/backend/.env
+school-erp/backend/.env.test
+
+# Build output
+school-erp/frontend/dist/
+school-erp/frontend/build/
+
+# Uploaded user content (photos, documents) — not source, and ephemeral on most hosts anyway
+school-erp/backend/uploads/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS/editor cruft
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Android native build outputs (source under frontend/android/ is kept; see its own .gitignore for build artifacts)

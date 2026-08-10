@@ -1,0 +1,303 @@
+const router = require('express').Router();
+const pool = require('../config/database');
+const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+
+router.use(authenticate);
+
+// GET /api/students — list all students for school
+router.get('/', async (req, res) => {
+  try {
+    const { search, grade, status, page = 1, limit = 20 } = req.query;
+    const offset = (page - 1) * limit;
+    let query = `
+      SELECT s.*, gl.name as grade_name, c.name as class_name,
+             u.email, u.is_active,
+             fi.amount_due - fi.amount_paid as balance
+      FROM students s
+      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      LEFT JOIN users u ON u.id = s.user_id
+      LEFT JOIN fee_invoices fi ON fi.student_id = s.id AND fi.status != 'paid'
+      WHERE s.school_id = $1
+    `;
+    const params = [req.user.school_id];
+
+    if (search) {
+      params.push(`%${search}%`);
+      query += ` AND (s.first_name ILIKE $${params.length} OR s.last_name ILIKE $${params.length} OR s.student_number ILIKE $${params.length})`;
+    }
+    if (grade) {
+      params.push(grade);
+      query += ` AND gl.name = $${params.length}`;
+    }
+    if (status) {
+      params.push(status === 'active');
+      query += ` AND s.is_active = $${params.length}`;
+    }
+
+    query += ` ORDER BY s.last_name, s.first_name LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    params.push(limit, offset);
+
+    const result = await pool.query(query, params);
+    const countResult = await pool.query('SELECT COUNT(*) FROM students WHERE school_id = $1', [req.user.school_id]);
+
+    res.json({ students: result.rows, total: parseInt(countResult.rows[0].count), page: parseInt(page), limit: parseInt(limit) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/students/me — the logged-in student's own record
+router.get('/me', authorize('student'), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT s.*, gl.name as grade_name, c.name as class_name, c.id as class_id
+      FROM students s
+      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE s.user_id = $1
+    `, [req.user.id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Student record not found' });
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/students/:id
+router.get('/:id', requireStudentAccess(), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT s.*, gl.name as grade_name, c.name as class_name, c.id as class_id,
+             u.email
+      FROM students s
+      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      LEFT JOIN users u ON u.id = s.user_id
+      WHERE s.id = $1 AND s.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+
+    if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+
+    // Get parents
+    const parents = await pool.query(`
+      SELECT p.*, psl.relationship FROM parents p
+      JOIN parent_student_links psl ON psl.parent_id = p.id
+      WHERE psl.student_id = $1
+    `, [req.params.id]);
+
+    res.json({ ...result.rows[0], parents: parents.rows });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/students
+router.post('/', authorize('admin', 'super_admin', 'receptionist'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { first_name, last_name, gender, date_of_birth, address, admission_date, class_id, email, password, photo_url } = req.body;
+
+    // Generate student number
+    const countRes = await client.query('SELECT COUNT(*) FROM students WHERE school_id = $1', [req.user.school_id]);
+    const num = String(parseInt(countRes.rows[0].count) + 1).padStart(4, '0');
+    const student_number = `STU-${new Date().getFullYear()}-${num}`;
+
+    let user_id = null;
+    if (email && password) {
+      const bcrypt = require('bcryptjs');
+      const hash = await bcrypt.hash(password, 10);
+      const userRes = await client.query(
+        'INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id',
+        [req.user.school_id, email, hash, 'student']
+      );
+      user_id = userRes.rows[0].id;
+    }
+
+    const studentRes = await client.query(`
+      INSERT INTO students (user_id, school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date, photo_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *
+    `, [user_id, req.user.school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date || new Date(), photo_url || null]);
+
+    if (class_id) {
+      const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id = $1 AND is_current = true', [req.user.school_id]);
+      const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id = $1 AND is_current = true', [yearRes.rows[0]?.id]);
+      await client.query(
+        'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
+        [studentRes.rows[0].id, class_id, yearRes.rows[0]?.id, termRes.rows[0]?.id]
+      );
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json(studentRes.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// PUT /api/students/:id
+router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { first_name, last_name, gender, date_of_birth, address, is_active, photo_url } = req.body;
+    const result = await pool.query(`
+      UPDATE students SET first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, address=$5, is_active=$6,
+        photo_url = COALESCE($9, photo_url)
+      WHERE id=$7 AND school_id=$8 RETURNING *
+    `, [first_name, last_name, gender, date_of_birth, address, is_active, req.params.id, req.user.school_id, photo_url]);
+
+    if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/students/:id/profile — bundles everything a profile view needs into one call
+router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
+  try {
+    const id = req.params.id;
+
+    const studentRes = await pool.query(`
+      SELECT s.*, gl.name as grade_name, c.name as class_name, c.id as class_id, u.email
+      FROM students s
+      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      LEFT JOIN users u ON u.id = s.user_id
+      WHERE s.id = $1 AND s.school_id = $2
+    `, [id, req.user.school_id]);
+    const student = studentRes.rows[0];
+    if (!student) return res.status(404).json({ error: 'Student not found' });
+
+    const [parents, attendance, grades, invoices, payments, transport] = await Promise.all([
+      pool.query(`SELECT p.*, psl.relationship, psl.is_primary FROM parents p JOIN parent_student_links psl ON psl.parent_id = p.id WHERE psl.student_id = $1`, [id]),
+      pool.query(`
+        SELECT COUNT(*) FILTER (WHERE status = 'present') as present, COUNT(*) FILTER (WHERE status = 'absent') as absent,
+               COUNT(*) FILTER (WHERE status = 'late') as late, COUNT(*) as total,
+               ROUND(COUNT(*) FILTER (WHERE status IN ('present','late')) * 100.0 / NULLIF(COUNT(*),0), 1) as rate
+        FROM attendance_records WHERE student_id = $1
+      `, [id]),
+      pool.query(`
+        SELECT sub.name as subject, ROUND(AVG(g.score * 100.0 / a.max_score), 1) as average, COUNT(g.id) as assessment_count
+        FROM grades g JOIN assessments a ON a.id = g.assessment_id JOIN subjects sub ON sub.id = a.subject_id
+        WHERE g.student_id = $1 GROUP BY sub.name ORDER BY sub.name
+      `, [id]),
+      pool.query(`SELECT fi.*, t.name as term_name FROM fee_invoices fi LEFT JOIN terms t ON t.id = fi.term_id WHERE fi.student_id = $1 ORDER BY fi.created_at DESC`, [id]),
+      pool.query(`SELECT fp.* FROM fee_payments fp WHERE fp.student_id = $1 ORDER BY fp.payment_date DESC LIMIT 10`, [id]),
+      pool.query(`
+        SELECT st.route_id, br.name as route_name, rs.name as stop_name, v.plate_number
+        FROM student_transport st
+        LEFT JOIN bus_routes br ON br.id = st.route_id
+        LEFT JOIN route_stops rs ON rs.id = st.stop_id
+        LEFT JOIN vehicles v ON v.id = br.vehicle_id
+        WHERE st.student_id = $1
+      `, [id]),
+    ]);
+
+    const balance = invoices.rows.reduce((sum, inv) => sum + (parseFloat(inv.amount_due) - parseFloat(inv.amount_paid)), 0);
+
+    res.json({
+      student,
+      parents: parents.rows,
+      attendance: attendance.rows[0],
+      grades: grades.rows,
+      fees: { invoices: invoices.rows, payments: payments.rows, balance },
+      transport: transport.rows[0] || null,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/students/:id/link-parent — find-or-create a guardian and link them
+router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { email, first_name, last_name, phone, relationship, password } = req.body;
+    if (!email || !first_name || !last_name) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'email, first_name and last_name are required' });
+    }
+
+    const studentRes = await client.query('SELECT id FROM students WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    if (!studentRes.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Student not found' });
+    }
+
+    let parent = (await client.query('SELECT * FROM parents WHERE school_id = $1 AND email = $2', [req.user.school_id, email])).rows[0];
+
+    if (!parent) {
+      let user_id = null;
+      if (password) {
+        const existingUser = await client.query('SELECT id FROM users WHERE email = $1', [email]);
+        if (existingUser.rows[0]) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'A portal account with that email already exists' });
+        }
+        const bcrypt = require('bcryptjs');
+        const hash = await bcrypt.hash(password, 10);
+        const userRes = await client.query('INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id', [req.user.school_id, email, hash, 'parent']);
+        user_id = userRes.rows[0].id;
+      }
+      const parentRes = await client.query(
+        'INSERT INTO parents (user_id, school_id, first_name, last_name, phone, email) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+        [user_id, req.user.school_id, first_name, last_name, phone || null, email]
+      );
+      parent = parentRes.rows[0];
+    }
+
+    await client.query(
+      `INSERT INTO parent_student_links (parent_id, student_id, relationship) VALUES ($1,$2,$3) ON CONFLICT (parent_id, student_id) DO NOTHING`,
+      [parent.id, req.params.id, relationship || 'guardian']
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json(parent);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// DELETE /api/students/:id/link-parent/:parentId
+router.delete('/:id/link-parent/:parentId', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    await pool.query('DELETE FROM parent_student_links WHERE student_id = $1 AND parent_id = $2', [req.params.id, req.params.parentId]);
+    res.json({ message: 'Guardian unlinked' });
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// GET /api/students/:id/attendance-summary
+router.get('/:id/attendance-summary', requireStudentAccess(), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        COUNT(*) FILTER (WHERE status = 'present') as present,
+        COUNT(*) FILTER (WHERE status = 'absent') as absent,
+        COUNT(*) FILTER (WHERE status = 'late') as late,
+        COUNT(*) as total,
+        ROUND(COUNT(*) FILTER (WHERE status IN ('present','late')) * 100.0 / NULLIF(COUNT(*),0), 1) as rate
+      FROM attendance_records WHERE student_id = $1
+    `, [req.params.id]);
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+module.exports = router;

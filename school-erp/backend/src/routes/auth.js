@@ -1,0 +1,216 @@
+const router = require('express').Router();
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const { body, validationResult } = require('express-validator');
+const pool = require('../config/database');
+const { authenticate, authorize } = require('../middleware/auth');
+const { sendMail } = require('../utils/mailer');
+
+const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+// Parses simple durations like '7d', '12h', '30m' (as used by JWT_EXPIRES_IN) into ms.
+function durationToMs(str, fallbackMs) {
+  const match = /^(\d+)([smhd])$/.exec(str || '');
+  if (!match) return fallbackMs;
+  const n = parseInt(match[1]);
+  const unit = { s: 1000, m: 60000, h: 3600000, d: 86400000 }[match[2]];
+  return n * unit;
+}
+
+function setAuthCookies(res, token) {
+  const maxAge = durationToMs(process.env.JWT_EXPIRES_IN, 7 * 86400000);
+  // In production the frontend and backend are on different Render subdomains,
+  // which browsers treat as cross-site — that requires SameSite=None, and
+  // SameSite=None requires Secure. Locally, frontend/backend share an origin
+  // via the Vite proxy, so Lax (and no Secure, since dev is plain HTTP) works.
+  const isProd = process.env.NODE_ENV === 'production';
+  const secure = isProd;
+  const sameSite = isProd ? 'none' : 'lax';
+  res.cookie('token', token, { httpOnly: true, secure, sameSite, maxAge });
+  const csrfToken = crypto.randomBytes(24).toString('hex');
+  res.cookie('csrfToken', csrfToken, { httpOnly: false, secure, sameSite, maxAge });
+}
+
+// POST /api/auth/login
+router.post('/login', [
+  body('email').isEmail().normalizeEmail(),
+  body('password').notEmpty()
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const { email, password } = req.body;
+  try {
+    const result = await pool.query(
+      `SELECT u.*, s.name as school_name FROM users u
+       LEFT JOIN schools s ON u.school_id = s.id
+       WHERE u.email = $1`, [email]
+    );
+    const user = result.rows[0];
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+    if (!user.is_active) return res.status(401).json({ error: 'Account inactive' });
+
+    const valid = await bcrypt.compare(password, user.password_hash);
+    if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+
+    await pool.query('UPDATE users SET last_login = NOW() WHERE id = $1', [user.id]);
+
+    const token = jwt.sign(
+      { id: user.id, role: user.role, school_id: user.school_id },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    );
+
+    setAuthCookies(res, token);
+    res.json({
+      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name }
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/auth/forgot-password
+router.post('/forgot-password', [body('email').isEmail().normalizeEmail()], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  try {
+    const { email } = req.body;
+    const userRes = await pool.query('SELECT id, email FROM users WHERE email = $1 AND is_active = true', [email]);
+    const user = userRes.rows[0];
+
+    // Always return a generic response so this endpoint can't be used to enumerate accounts.
+    if (user) {
+      const token = crypto.randomBytes(32).toString('hex');
+      const expires_at = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+      await pool.query(
+        'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
+        [user.id, hashToken(token), expires_at]
+      );
+
+      const resetUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/reset-password?token=${token}`;
+      await sendMail({
+        to: user.email,
+        subject: 'Reset your Pebbles College password',
+        text: `Reset your password: ${resetUrl}\nThis link expires in 30 minutes.`,
+        html: `<p>Click below to reset your password. This link expires in 30 minutes.</p><p><a href="${resetUrl}">${resetUrl}</a></p>`,
+      });
+    }
+
+    res.json({ message: 'If that email is registered, a reset link has been sent.' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/auth/reset-password
+router.post('/reset-password', [
+  body('token').notEmpty(),
+  body('new_password').isLength({ min: 8 })
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { token, new_password } = req.body;
+    const tokenHash = hashToken(token);
+
+    const resetRes = await client.query(`
+      SELECT * FROM password_resets
+      WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+      FOR UPDATE
+    `, [tokenHash]);
+    const reset = resetRes.rows[0];
+    if (!reset) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Reset link is invalid or has expired' });
+    }
+
+    const hash = await bcrypt.hash(new_password, 10);
+    await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, reset.user_id]);
+    await client.query('UPDATE password_resets SET used_at = NOW() WHERE id = $1', [reset.id]);
+
+    await client.query('COMMIT');
+    res.json({ message: 'Password updated successfully' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// POST /api/auth/logout
+router.post('/logout', (req, res) => {
+  const isProd = process.env.NODE_ENV === 'production';
+  const opts = { secure: isProd, sameSite: isProd ? 'none' : 'lax' };
+  res.clearCookie('token', opts);
+  res.clearCookie('csrfToken', opts);
+  res.json({ message: 'Logged out' });
+});
+
+// POST /api/auth/register-user
+router.post('/register-user', authenticate, authorize('admin', 'super_admin'), [
+  body('email').isEmail().normalizeEmail(),
+  body('password').isLength({ min: 8 }),
+  body('role').isIn(['admin','teacher','parent','student'])
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const { email, password, role } = req.body;
+  try {
+    const hash = await bcrypt.hash(password, 10);
+    const result = await pool.query(
+      'INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id, email, role',
+      [req.user.school_id, email, hash, role]
+    );
+    res.status(201).json({ user: result.rows[0] });
+  } catch (err) {
+    if (err.code === '23505') return res.status(400).json({ error: 'Email already exists' });
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/auth/me
+router.get('/me', authenticate, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT u.id, u.email, u.role, u.school_id, s.name as school_name
+       FROM users u LEFT JOIN schools s ON u.school_id = s.id
+       WHERE u.id = $1`, [req.user.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/auth/change-password
+router.post('/change-password', authenticate, [
+  body('current_password').notEmpty(),
+  body('new_password').isLength({ min: 8 })
+], async (req, res) => {
+  const { current_password, new_password } = req.body;
+  try {
+    const result = await pool.query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+    const valid = await bcrypt.compare(current_password, result.rows[0].password_hash);
+    if (!valid) return res.status(400).json({ error: 'Current password incorrect' });
+
+    const hash = await bcrypt.hash(new_password, 10);
+    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, req.user.id]);
+    res.json({ message: 'Password updated' });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+module.exports = router;

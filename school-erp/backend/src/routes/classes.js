@@ -1,0 +1,157 @@
+const router = require('express').Router();
+const pool = require('../config/database');
+const { authenticate, authorize } = require('../middleware/auth');
+router.use(authenticate);
+
+// ── GRADE LEVELS ────────────────────────────────────
+router.get('/grade-levels', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM grade_levels WHERE school_id=$1 ORDER BY sort_order, name',
+      [req.user.school_id]
+    );
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.post('/grade-levels', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { name, sort_order } = req.body;
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    const result = await pool.query(
+      'INSERT INTO grade_levels (school_id, name, sort_order) VALUES ($1,$2,$3) RETURNING *',
+      [req.user.school_id, name, parseInt(sort_order) || 0]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── SUBJECTS ─────────────────────────────────────────
+router.get('/subjects', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM subjects WHERE school_id=$1 ORDER BY name',
+      [req.user.school_id]
+    );
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.post('/subjects', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { name, code, department } = req.body;
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    const result = await pool.query(
+      'INSERT INTO subjects (school_id, name, code, department) VALUES ($1,$2,$3,$4) RETURNING *',
+      [req.user.school_id, name, code, department]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.delete('/subjects/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    await pool.query('DELETE FROM subjects WHERE id=$1 AND school_id=$2', [req.params.id, req.user.school_id]);
+    res.json({ message: 'Subject removed' });
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── CLASSES ──────────────────────────────────────────
+router.get('/', async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT c.*, gl.name as grade_name, COUNT(DISTINCT e.id) as enrolled,
+             ft.first_name as form_teacher_first_name, ft.last_name as form_teacher_last_name
+      FROM classes c JOIN grade_levels gl ON gl.id=c.grade_level_id
+      LEFT JOIN enrollments e ON e.class_id=c.id
+      LEFT JOIN staff ft ON ft.id = c.form_teacher_id
+      WHERE c.school_id=$1 GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name ORDER BY gl.sort_order, c.name
+    `, [req.user.school_id]);
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// GET /api/classes/my-classes — classes where the logged-in teacher is the form teacher
+router.get('/my-classes', authorize('teacher', 'admin', 'super_admin'), async (req, res) => {
+  try {
+    const staffRes = await pool.query('SELECT id FROM staff WHERE user_id = $1', [req.user.id]);
+    const staffId = staffRes.rows[0]?.id;
+    if (!staffId) return res.json([]);
+
+    const result = await pool.query(`
+      SELECT c.*, gl.name as grade_name, COUNT(e.id) as enrolled
+      FROM classes c JOIN grade_levels gl ON gl.id=c.grade_level_id
+      LEFT JOIN enrollments e ON e.class_id=c.id
+      WHERE c.form_teacher_id = $1
+      GROUP BY c.id, gl.name, gl.sort_order ORDER BY gl.sort_order, c.name
+    `, [staffId]);
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// GET /api/classes/my-students — flat roster across all of the teacher's form classes
+router.get('/my-students', authorize('teacher', 'admin', 'super_admin'), async (req, res) => {
+  try {
+    const staffRes = await pool.query('SELECT id FROM staff WHERE user_id = $1', [req.user.id]);
+    const staffId = staffRes.rows[0]?.id;
+    if (!staffId) return res.json([]);
+
+    const result = await pool.query(`
+      SELECT s.*, c.name as class_name, c.id as class_id, gl.name as grade_name,
+             fi.amount_due - fi.amount_paid as balance
+      FROM classes c
+      JOIN enrollments e ON e.class_id = c.id
+      JOIN students s ON s.id = e.student_id
+      JOIN grade_levels gl ON gl.id = c.grade_level_id
+      LEFT JOIN fee_invoices fi ON fi.student_id = s.id AND fi.status != 'paid'
+      WHERE c.form_teacher_id = $1 AND s.is_active = true
+      ORDER BY s.last_name, s.first_name
+    `, [staffId]);
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.post('/', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { name, grade_level_id, capacity } = req.body;
+    if (!name || !grade_level_id) return res.status(400).json({ error: 'Name and grade level are required' });
+
+    const yearRes = await pool.query('SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]);
+    const result = await pool.query(`
+      INSERT INTO classes (school_id, grade_level_id, name, academic_year_id, capacity)
+      VALUES ($1,$2,$3,$4,$5) RETURNING *
+    `, [req.user.school_id, grade_level_id, name, yearRes.rows[0]?.id, parseInt(capacity) || 40]);
+    res.status(201).json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { name, grade_level_id, capacity, form_teacher_id } = req.body;
+    const result = await pool.query(`
+      UPDATE classes SET name=COALESCE($1,name), grade_level_id=COALESCE($2,grade_level_id), capacity=COALESCE($3,capacity),
+        form_teacher_id=$6
+      WHERE id=$4 AND school_id=$5 RETURNING *
+    `, [name, grade_level_id, capacity ? parseInt(capacity) : null, req.params.id, req.user.school_id, form_teacher_id || null]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Class not found' });
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    await pool.query('DELETE FROM classes WHERE id=$1 AND school_id=$2', [req.params.id, req.user.school_id]);
+    res.json({ message: 'Class removed' });
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.get('/:id/students', async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT s.* FROM students s JOIN enrollments e ON e.student_id=s.id WHERE e.class_id=$1 AND s.is_active=true ORDER BY s.last_name
+    `, [req.params.id]);
+    res.json(result.rows);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+module.exports = router;

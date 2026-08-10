@@ -1,0 +1,64 @@
+import { useState, useEffect } from 'react'
+import { Download } from 'lucide-react'
+import api from '../../utils/api'
+import useMe from '../../hooks/useMe'
+import { usePdfPreview } from '../../context/PdfPreviewContext'
+
+export default function StudentGrades() {
+  const { me, loading } = useMe()
+  const { previewPdf } = usePdfPreview()
+  const [subjects, setSubjects] = useState([])
+
+  useEffect(() => {
+    if (!me) return
+    api.get(`/grades/student/${me.id}`).then(r => setSubjects(r.data)).catch(() => setSubjects([]))
+  }, [me])
+
+  const handleDownload = () => previewPdf(`/grades/student/${me.id}/report-card.pdf`, `report-card-${me.student_number}.pdf`)
+
+  if (loading) return <div className="loading">Loading...</div>
+  if (!me) return null
+
+  const overall = subjects.filter(s => s.average !== null)
+  const overallAvg = overall.length ? Math.round(overall.reduce((a, b) => a + b.average, 0) / overall.length * 10) / 10 : null
+
+  return (
+    <div>
+      <div className="page-header flex justify-between items-center">
+        <div>
+          <h1 className="page-title">My Grades</h1>
+          <p className="page-subtitle">{me.class_name || 'No class'} · {me.student_number}</p>
+        </div>
+        <button className="btn btn-secondary" onClick={handleDownload}><Download size={14} strokeWidth={2} /> Report card</button>
+      </div>
+
+      {overallAvg !== null && (
+        <div className="stat-grid">
+          <div className="stat-card"><div className="stat-label">Overall Average</div><div className="stat-value">{overallAvg}%</div></div>
+          <div className="stat-card"><div className="stat-label">Subjects</div><div className="stat-value">{subjects.length}</div></div>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-header"><span className="card-title">Subject Performance</span></div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Subject</th><th>Assessments</th><th>Average</th><th>Grade</th></tr></thead>
+            <tbody>
+              {subjects.length === 0 ? (
+                <tr><td colSpan={4} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No grades recorded yet</td></tr>
+              ) : subjects.map(s => (
+                <tr key={s.subject}>
+                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{s.subject}</td>
+                  <td>{s.assessments.length}</td>
+                  <td>{s.average !== null ? `${s.average}%` : '—'}</td>
+                  <td>{s.letter_grade ? <span className="badge badge-blue">{s.letter_grade}</span> : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}

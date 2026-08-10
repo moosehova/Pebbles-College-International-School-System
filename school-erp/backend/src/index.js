@@ -1,0 +1,100 @@
+require('dotenv').config();
+const path = require('path');
+const express = require('express');
+const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const helmet = require('helmet');
+const morgan = require('morgan');
+const rateLimit = require('express-rate-limit');
+
+const authRoutes = require('./routes/auth');
+const studentRoutes = require('./routes/students');
+const staffRoutes = require('./routes/staff');
+const classRoutes = require('./routes/classes');
+const attendanceRoutes = require('./routes/attendance');
+const gradesRoutes = require('./routes/grades');
+const feesRoutes = require('./routes/fees');
+const payrollRoutes = require('./routes/payroll');
+const admissionsRoutes = require('./routes/admissions');
+const noticesRoutes = require('./routes/notices');
+const dashboardRoutes = require('./routes/dashboard');
+const timetableRoutes = require('./routes/timetable');
+const libraryRoutes = require('./routes/library');
+const uploadRoutes = require('./routes/uploads');
+const paymentRoutes = require('./routes/payments');
+const staffAttendanceRoutes = require('./routes/staffAttendance');
+const transportRoutes = require('./routes/transport');
+const hrRoutes = require('./routes/hr');
+const accountsRoutes = require('./routes/accounts');
+
+const app = express();
+
+// Render (and most PaaS hosts) sit behind a reverse proxy — trust its
+// X-Forwarded-* headers so secure cookies and rate-limiter IPs work correctly.
+app.set('trust proxy', 1);
+
+// Security
+app.use(helmet());
+app.use(cors({
+  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  credentials: true
+}));
+
+// Rate limiting
+const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200 });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too many login attempts' });
+
+app.use('/api/auth', authLimiter);
+app.use(limiter);
+
+// Parsing & logging
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
+if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'));
+
+// Health check
+app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date() }));
+
+// Uploaded files (photos, etc.)
+app.use('/uploads', (req, res, next) => {
+  res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+}, express.static(path.join(__dirname, '..', 'uploads')));
+
+// Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/students', studentRoutes);
+app.use('/api/staff', staffRoutes);
+app.use('/api/classes', classRoutes);
+app.use('/api/attendance', attendanceRoutes);
+app.use('/api/grades', gradesRoutes);
+app.use('/api/fees', feesRoutes);
+app.use('/api/payroll', payrollRoutes);
+app.use('/api/admissions', admissionsRoutes);
+app.use('/api/notices', noticesRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/timetable', timetableRoutes);
+app.use('/api/library', libraryRoutes);
+app.use('/api/uploads', uploadRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/staff-attendance', staffAttendanceRoutes);
+app.use('/api/transport', transportRoutes);
+app.use('/api/hr', hrRoutes);
+app.use('/api/accounts', accountsRoutes);
+
+// 404
+app.use((req, res) => res.status(404).json({ error: 'Route not found' }));
+
+// Error handler
+app.use((err, req, res, next) => {
+  console.error(err.stack);
+  res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
+});
+
+const PORT = process.env.PORT || 5000;
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`School ERP API running on port ${PORT}`));
+}
+
+module.exports = app;

@@ -16,10 +16,15 @@ const FIREBASE_CONFIGURED = !!(
 
 let bucket = null;
 if (FIREBASE_CONFIGURED) {
-  const admin = require('firebase-admin');
-  if (!admin.apps.length) {
-    admin.initializeApp({
-      credential: admin.credential.cert({
+  // Modular subpath imports (not the whole-namespace `require('firebase-admin')`)
+  // — the classic API's `.apps`/`.credential`/`.storage` attachments don't
+  // survive Vercel's serverless bundler reliably, but exports-based subpaths do.
+  const { initializeApp, getApps, cert } = require('firebase-admin/app');
+  const { getStorage } = require('firebase-admin/storage');
+
+  if (!getApps().length) {
+    initializeApp({
+      credential: cert({
         projectId: process.env.FIREBASE_PROJECT_ID,
         clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
         // .env files can't hold real newlines — the key is stored with literal \n escapes.
@@ -28,7 +33,7 @@ if (FIREBASE_CONFIGURED) {
       storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
     });
   }
-  bucket = admin.storage().bucket();
+  bucket = getStorage().bucket();
 }
 
 const localUploadDir = path.join(__dirname, '..', '..', 'uploads');

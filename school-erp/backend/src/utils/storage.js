@@ -37,7 +37,6 @@ if (FIREBASE_CONFIGURED) {
 }
 
 const localUploadDir = path.join(__dirname, '..', '..', 'uploads');
-if (!fs.existsSync(localUploadDir)) fs.mkdirSync(localUploadDir, { recursive: true });
 
 function randomFilename(originalname) {
   return `${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(originalname).toLowerCase()}`;
@@ -56,6 +55,10 @@ async function saveUploadedFile(file, folder) {
     return `https://storage.googleapis.com/${bucket.name}/${dest}`;
   }
 
+  // Local-disk fallback — only touches the filesystem when actually used, since
+  // serverless hosts (Vercel included) have a read-only filesystem outside /tmp
+  // and would crash at import time if this ran unconditionally at module load.
+  if (!fs.existsSync(localUploadDir)) fs.mkdirSync(localUploadDir, { recursive: true });
   fs.writeFileSync(path.join(localUploadDir, filename), file.buffer);
   return `/uploads/${filename}`;
 }

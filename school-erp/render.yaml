@@ -25,3 +25,14 @@ services:
         value: 7d
       - key: FRONTEND_URL
         sync: false
+      # File uploads (photos, staff documents, expense receipts) — Firebase
+      # Storage. Local disk isn't persistent across Render redeploys, so set
+      # all four for production. Leaving them unset falls back to local disk.
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CLIENT_EMAIL
+        sync: false
+      - key: FIREBASE_PRIVATE_KEY
+        sync: false
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false

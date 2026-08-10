@@ -1,9 +1,9 @@
 const router = require('express').Router();
 const path = require('path');
-const fs = require('fs');
 const multer = require('multer');
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { saveUploadedFile } = require('../utils/storage');
 
 router.use(authenticate);
 
@@ -136,16 +136,9 @@ router.put('/leave-requests/:id/reject', authorize('admin', 'super_admin'), asyn
 
 // ═══════════════════ STAFF DOCUMENTS ═══════════════════
 
-const uploadDir = path.join(__dirname, '..', '..', 'uploads');
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-
-const docStorage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname).toLowerCase()}`),
-});
 const DOC_ALLOWED = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png'];
 const uploadDoc = multer({
-  storage: docStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
@@ -168,12 +161,13 @@ router.post('/staff/:staffId/documents', authorize('admin', 'super_admin'), (req
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
     try {
       const { title, doc_type } = req.body;
+      const fileUrl = await saveUploadedFile(req.file, 'staff-documents');
       const result = await pool.query(`
         INSERT INTO staff_documents (staff_id, school_id, title, doc_type, file_url, uploaded_by)
         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
-      `, [req.params.staffId, req.user.school_id, title || req.file.originalname, doc_type || 'other', `/uploads/${req.file.filename}`, req.user.id]);
+      `, [req.params.staffId, req.user.school_id, title || req.file.originalname, doc_type || 'other', fileUrl, req.user.id]);
       res.status(201).json(result.rows[0]);
-    } catch (e) { res.status(500).json({ error: 'Server error' }); }
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Server error' }); }
   });
 });
 

@@ -1,9 +1,9 @@
 const router = require('express').Router();
 const path = require('path');
-const fs = require('fs');
 const multer = require('multer');
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { saveUploadedFile } = require('../utils/storage');
 
 router.use(authenticate);
 router.use(authorize('admin', 'super_admin'));
@@ -26,15 +26,9 @@ router.post('/expense-categories', async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-const uploadDir = path.join(__dirname, '..', '..', 'uploads');
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-const receiptStorage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname).toLowerCase()}`),
-});
 const RECEIPT_ALLOWED = ['.pdf', '.jpg', '.jpeg', '.png'];
 const uploadReceipt = multer({
-  storage: receiptStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
@@ -44,10 +38,16 @@ const uploadReceipt = multer({
 });
 
 router.post('/expenses/upload-receipt', (req, res) => {
-  uploadReceipt.single('receipt')(req, res, (err) => {
+  uploadReceipt.single('receipt')(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    res.status(201).json({ url: `/uploads/${req.file.filename}` });
+    try {
+      const url = await saveUploadedFile(req.file, 'expense-receipts');
+      res.status(201).json({ url });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: 'Upload failed' });
+    }
   });
 });
 

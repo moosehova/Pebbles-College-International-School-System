@@ -139,7 +139,8 @@ router.put('/leave-requests/:id/reject', authorize('admin', 'super_admin'), asyn
 const DOC_ALLOWED = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png'];
 const uploadDoc = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024 },
+  // Kept under Vercel serverless functions' ~4.5MB request body cap.
+  limits: { fileSize: 4 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (!DOC_ALLOWED.includes(ext)) return cb(new Error('Only PDF, Word or image files are allowed'));

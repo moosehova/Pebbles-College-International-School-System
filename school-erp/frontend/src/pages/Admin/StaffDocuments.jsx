@@ -77,7 +77,7 @@ export default function StaffDocuments() {
                   </div>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">File (PDF, Word or image, max 8MB)</label>
+                  <label className="form-label">File (PDF, Word or image, max 4MB)</label>
                   <input className="form-control" type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" onChange={e => setFile(e.target.files[0])} />
                 </div>
                 <button type="submit" className="btn btn-primary" disabled={uploading}><Upload size={14} strokeWidth={2} /> {uploading ? 'Uploading...' : 'Upload document'}</button>

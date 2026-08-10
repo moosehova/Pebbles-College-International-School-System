@@ -29,7 +29,8 @@ router.post('/expense-categories', async (req, res) => {
 const RECEIPT_ALLOWED = ['.pdf', '.jpg', '.jpeg', '.png'];
 const uploadReceipt = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024 },
+  // Kept under Vercel serverless functions' ~4.5MB request body cap.
+  limits: { fileSize: 4 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (!RECEIPT_ALLOWED.includes(ext)) return cb(new Error('Only PDF or image files are allowed'));

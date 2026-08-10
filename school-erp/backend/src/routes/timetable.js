@@ -34,18 +34,28 @@ router.get('/staff/:staff_id', async (req, res) => {
 
 router.post('/', authorize('admin','super_admin'), async (req, res) => {
   try {
-    const { class_id, subject_id, staff_id, day_of_week, start_time, end_time, room, term_id } = req.body;
-    // Conflict check
-    const conflict = await pool.query(`
-      SELECT id FROM timetable_slots WHERE staff_id=$1 AND day_of_week=$2 AND term_id=$3
-      AND ((start_time < $4 AND end_time > $5) OR (start_time < $6 AND end_time > $7))
-    `, [staff_id, day_of_week, term_id, end_time, start_time, end_time, start_time]);
-    if (conflict.rows.length) return res.status(400).json({ error: 'Teacher has a conflict at this time' });
+    const { class_id, subject_id, day_of_week, start_time, end_time, room, term_id } = req.body;
+    // "Unassigned" teacher and no explicit term both arrive as '' from the
+    // form — an empty string isn't a valid UUID, so Postgres would reject it.
+    const staff_id = req.body.staff_id || null;
+    const termId = term_id || null;
+
+    // Conflict check — only meaningful when a teacher is actually assigned.
+    if (staff_id) {
+      const conflict = await pool.query(`
+        SELECT id FROM timetable_slots WHERE staff_id=$1 AND day_of_week=$2
+        AND ((start_time < $3 AND end_time > $4) OR (start_time < $5 AND end_time > $6))
+      `, [staff_id, day_of_week, end_time, start_time, end_time, start_time]);
+      if (conflict.rows.length) return res.status(400).json({ error: 'Teacher has a conflict at this time' });
+    }
 
     const result = await pool.query(`INSERT INTO timetable_slots (class_id,subject_id,staff_id,day_of_week,start_time,end_time,room,term_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [class_id, subject_id, staff_id, day_of_week, start_time, end_time, room, term_id]);
+      [class_id, subject_id, staff_id, day_of_week, start_time, end_time, room, termId]);
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
 router.delete('/:id', authorize('admin','super_admin'), async (req, res) => {

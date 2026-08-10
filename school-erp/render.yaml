@@ -12,7 +12,7 @@ services:
     region: oregon
     rootDir: school-erp/backend
     buildCommand: npm install
-    startCommand: node src/index.js
+    startCommand: npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV

@@ -76,8 +76,9 @@ CREATE TABLE classes (
   name VARCHAR(50) NOT NULL,
   academic_year_id UUID REFERENCES academic_years(id),
   capacity INTEGER DEFAULT 40,
-  form_teacher_id UUID REFERENCES staff(id),
   created_at TIMESTAMP DEFAULT NOW()
+  -- form_teacher_id added below via ALTER, once the staff table (which it
+  -- references) exists — see "── FORM TEACHER LINK ──" further down.
 );
 
 -- ── SUBJECTS ────────────────────────────────────────
@@ -113,6 +114,9 @@ CREATE TABLE staff (
   is_active BOOLEAN DEFAULT true,
   created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- ── FORM TEACHER LINK ────────────────────────────────
+ALTER TABLE classes ADD COLUMN form_teacher_id UUID REFERENCES staff(id);
 
 -- ── STUDENTS ────────────────────────────────────────
 CREATE TABLE students (

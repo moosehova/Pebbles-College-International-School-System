@@ -1,8 +1,8 @@
-databases:
-  - name: pebbles-school-db
-    plan: free
-    region: oregon
-    postgresMajorVersion: "17"
+# Database: NOT provisioned here on purpose. Render's free PostgreSQL tier is
+# deleted after 30 days, so it's not a real free option. Instead, create a free
+# Neon project (neon.tech — free tier doesn't expire) and paste its connection
+# string into this service's DATABASE_URL env var in the Render dashboard.
+# Everything else about the app is unaffected — it's standard PostgreSQL either way.
 
 services:
   - type: web
@@ -18,9 +18,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: pebbles-school-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRES_IN

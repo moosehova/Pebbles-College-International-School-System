@@ -1,9 +1,13 @@
 const router = require('express').Router();
+const path = require('path');
 const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 
 router.use(authenticate, authorize('admin','super_admin'));
+
+const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
+const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
 
 // Zambia PAYE tax bands (ZMW per month, 2024)
 const calculatePAYE = (gross) => {
@@ -127,7 +131,8 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
-             s.bank_name, s.bank_account, sc.name as school_name, sc.address as school_address
+             s.bank_name, s.bank_account, s.nrc_number, s.employment_date,
+             sc.name as school_name, sc.address as school_address
       FROM payroll_items pi
       JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       JOIN staff s ON s.id = pi.staff_id
@@ -137,42 +142,124 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payslip not found' });
 
+    // Year-to-date totals: every payroll item for this staff member in the
+    // same tax year, up to and including this payslip's month — standard on
+    // a Zambian payslip alongside the current period's figures.
+    const ytdRes = await pool.query(`
+      SELECT COALESCE(SUM(pi.gross_salary),0) as gross, COALESCE(SUM(pi.napsa_employee),0) as napsa,
+             COALESCE(SUM(pi.paye_tax),0) as paye, COALESCE(SUM(pi.net_salary),0) as net
+      FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
+      WHERE pi.staff_id = $1 AND pr.year = $2 AND pr.month <= $3
+    `, [p.staff_id, p.year, p.month]);
+    const ytd = ytdRes.rows[0];
+
     const monthName = new Date(p.year, p.month - 1, 1).toLocaleString('en-US', { month: 'long' });
+    const fmt = (n) => parseFloat(n || 0).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="payslip-${p.staff_number}-${monthName}-${p.year}.pdf"`);
 
-    const doc = new PDFDocument({ size: 'A4', margin: 50 });
+    const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    doc.fontSize(18).font('Helvetica-Bold').text(p.school_name, { align: 'center' });
-    doc.fontSize(10).font('Helvetica').fillColor('#64748B').text(p.school_address || '', { align: 'center' });
-    doc.moveDown(1.5);
-    doc.fillColor('#0F172A').fontSize(14).font('Helvetica-Bold').text(`Payslip — ${monthName} ${p.year}`, { align: 'center' });
-    doc.moveDown(1.5);
+    const pageW = doc.page.width;
+    const marginX = 50;
+    const contentW = pageW - marginX * 2;
 
-    const row = (label, value) => {
-      doc.font('Helvetica').fontSize(11).fillColor('#475569').text(label, { continued: true, width: 200 });
-      doc.font('Helvetica-Bold').fillColor('#0F172A').text(value || '—');
+    // ── Header banner ──────────────────────────────────
+    const bannerH = 100;
+    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
+    doc.circle(marginX + 24, bannerH / 2, 24).fill('#FFFFFF');
+    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 20, { width: 40, height: 40 }); } catch { /* logo optional */ }
+
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(16).text(p.school_name, marginX + 60, 24, { width: contentW - 60 });
+    if (p.school_address) doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7).text(p.school_address, marginX + 60, 44, { width: contentW - 60 });
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#93C5FD').text(`PAYSLIP — ${monthName.toUpperCase()} ${p.year}`, marginX + 60, 62);
+
+    doc.y = bannerH + 24;
+
+    // ── Employee details box ────────────────────────────
+    const infoY = doc.y;
+    const infoH = 90;
+    doc.roundedRect(marginX, infoY, contentW, infoH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
+
+    const field = (label, value, x, y, w) => {
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.4 });
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w });
+    };
+    const col1 = marginX + 16, col2 = marginX + contentW / 2 + 8;
+    field('Employee Name', `${p.first_name} ${p.last_name}`, col1, infoY + 12, contentW / 2 - 24);
+    field('Staff Number', p.staff_number, col2, infoY + 12, contentW / 2 - 24);
+    field('NRC Number', p.nrc_number, col1, infoY + 40, contentW / 2 - 24);
+    field('Position', p.position, col2, infoY + 40, contentW / 2 - 24);
+    field('Department', p.department, col1, infoY + 68, contentW / 2 - 24);
+    field('Bank / Account', p.bank_name ? `${p.bank_name} — ${p.bank_account || 'N/A'}` : '—', col2, infoY + 68, contentW / 2 - 24);
+
+    doc.y = infoY + infoH + 24;
+
+    // ── Earnings & Deductions table ──────────────────────
+    const colLabelW = 260, colAmountW = 120;
+    const tableY = doc.y;
+    const rowH = 22;
+
+    const sectionHeader = (title, y) => {
+      doc.rect(marginX, y, contentW, rowH).fill(BRAND.navy);
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF').text(title, marginX + 12, y + 6, { width: colLabelW });
+      doc.text('AMOUNT (ZMW)', marginX + contentW - colAmountW - 12, y + 6, { width: colAmountW, align: 'right' });
+      return y + rowH;
+    };
+    const lineRow = (label, amount, y, opts = {}) => {
+      if (opts.shade) doc.rect(marginX, y, contentW, rowH).fill('#F8FAFC');
+      doc.font(opts.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor(opts.color || BRAND.navy);
+      doc.text(label, marginX + 12, y + 6, { width: colLabelW });
+      doc.text(amount, marginX + contentW - colAmountW - 12, y + 6, { width: colAmountW, align: 'right' });
+      return y + rowH;
     };
 
-    row('Employee:', `${p.first_name} ${p.last_name} (${p.staff_number})`);
-    row('Position:', p.position);
-    row('Department:', p.department || '—');
-    row('Bank:', p.bank_name ? `${p.bank_name} — ${p.bank_account || ''}` : '—');
-    doc.moveDown(1);
+    let y = tableY;
+    y = sectionHeader('EARNINGS', y);
+    y = lineRow('Basic Salary', fmt(p.basic_salary), y);
+    y = lineRow('Allowances', fmt(p.allowances), y, { shade: true });
+    y = lineRow('Gross Pay', fmt(p.gross_salary), y, { bold: true });
+    doc.moveTo(marginX, y).lineTo(marginX + contentW, y).strokeColor(BRAND.border).stroke();
+    y += 14;
 
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#0F172A').text('Earnings & Deductions');
-    doc.moveDown(0.5);
-    row('Basic Salary:', `K ${parseFloat(p.basic_salary).toLocaleString()}`);
-    row('Allowances:', `K ${parseFloat(p.allowances || 0).toLocaleString()}`);
-    row('Gross Salary:', `K ${parseFloat(p.gross_salary).toLocaleString()}`);
-    row('NAPSA (Employee):', `- K ${parseFloat(p.napsa_employee).toLocaleString()}`);
-    row('PAYE Tax:', `- K ${parseFloat(p.paye_tax).toLocaleString()}`);
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(16).fillColor('#1C4ED8').text(`Net Salary: K ${parseFloat(p.net_salary).toLocaleString()}`);
-    doc.moveDown(2);
-    doc.font('Helvetica').fontSize(9).fillColor('#94A3B8').text('This is a system-generated payslip.', { align: 'center' });
+    y = sectionHeader('DEDUCTIONS', y);
+    y = lineRow('NAPSA (Employee — 5%)', `- ${fmt(p.napsa_employee)}`, y, { color: BRAND.red });
+    y = lineRow('PAYE (Income Tax)', `- ${fmt(p.paye_tax)}`, y, { color: BRAND.red, shade: true });
+    y = lineRow('Total Deductions', `- ${fmt(parseFloat(p.napsa_employee) + parseFloat(p.paye_tax))}`, y, { bold: true, color: BRAND.red });
+    doc.y = y + 20;
+
+    // ── Net pay summary ──────────────────────────────────
+    const summaryH = 54;
+    const sy = doc.y;
+    doc.roundedRect(marginX, sy, contentW, summaryH, 8).fill(BRAND.navy);
+    doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.6).text('NET PAY (TAKE HOME)', marginX + 20, sy + 12);
+    doc.font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF').text(`K ${fmt(p.net_salary)}`, marginX + 20, sy + 24);
+    doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF', 0.6).text('NAPSA is remitted to the National Pension Scheme Authority; PAYE to the Zambia Revenue Authority.', marginX + 20, sy + summaryH - 16, { width: contentW - 40 });
+    doc.y = sy + summaryH + 20;
+
+    // ── Year-to-date summary strip ───────────────────────
+    const ytdY = doc.y;
+    doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy).text(`YEAR-TO-DATE (${p.year}, JAN–${monthName.slice(0,3).toUpperCase()})`, marginX, ytdY);
+    const ytdRowY = ytdY + 16;
+    const ytdColW = contentW / 4;
+    const ytdField = (label, value, i) => {
+      const x = marginX + ytdColW * i;
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label, x, ytdRowY, { width: ytdColW - 8 });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(`K ${fmt(value)}`, x, ytdRowY + 12, { width: ytdColW - 8 });
+    };
+    ytdField('Gross Pay', ytd.gross, 0);
+    ytdField('NAPSA', ytd.napsa, 1);
+    ytdField('PAYE', ytd.paye, 2);
+    ytdField('Net Pay', ytd.net, 3);
+    doc.y = ytdRowY + 36;
+
+    // ── Footer ──────────────────────────────────────────
+    const footerY = doc.page.height - 50;
+    doc.moveTo(marginX, footerY).lineTo(marginX + contentW, footerY).strokeColor(BRAND.border).stroke();
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
+      .text(`Generated on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · System-generated payslip — no signature required`, marginX, footerY + 10, { width: contentW, align: 'center' });
 
     doc.end();
   } catch (err) {

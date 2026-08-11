@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, Download, Plus, Trash2, User, Bus } from 'lucide-react'
+import { ArrowLeft, Download, Plus, Trash2, User, Bus, HeartPulse, Archive, RotateCcw } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
 import { useAuth } from '../../context/AuthContext'
+
+const EMPTY_MEDICAL = { blood_type: '', allergies: '', medical_conditions: '', medications: '', emergency_contact_name: '', emergency_contact_phone: '', medical_notes: '' }
 
 export default function StudentProfile() {
   const { id } = useParams()
@@ -15,11 +17,47 @@ export default function StudentProfile() {
   const [loading, setLoading] = useState(true)
   const [showLinkForm, setShowLinkForm] = useState(false)
   const [linkForm, setLinkForm] = useState({ email: '', first_name: '', last_name: '', phone: '', relationship: 'guardian', password: '' })
+  const [editingMedical, setEditingMedical] = useState(false)
+  const [medicalForm, setMedicalForm] = useState(EMPTY_MEDICAL)
 
   const load = () => {
     api.get(`/students/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [id])
+
+  const startEditMedical = () => {
+    const s = profile.student
+    setMedicalForm({
+      blood_type: s.blood_type || '', allergies: s.allergies || '', medical_conditions: s.medical_conditions || '',
+      medications: s.medications || '', emergency_contact_name: s.emergency_contact_name || '', emergency_contact_phone: s.emergency_contact_phone || '', medical_notes: s.medical_notes || '',
+    })
+    setEditingMedical(true)
+  }
+
+  const handleSaveMedical = async (e) => {
+    e.preventDefault()
+    try {
+      const s = profile.student
+      await api.put(`/students/${id}`, {
+        first_name: s.first_name, last_name: s.last_name, gender: s.gender, date_of_birth: s.date_of_birth, address: s.address, is_active: s.is_active,
+        ...medicalForm,
+      })
+      toast.success('Medical information updated')
+      setEditingMedical(false)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save') }
+  }
+
+  const handleArchive = async () => {
+    if (!confirm('Archive this student? Their history is kept and they can be restored later.')) return
+    try { await api.delete(`/students/${id}`); toast.success('Student archived'); load() }
+    catch (err) { toast.error(err.response?.data?.error || 'Failed to archive') }
+  }
+
+  const handleRestore = async () => {
+    try { await api.post(`/students/${id}/restore`); toast.success('Student restored'); load() }
+    catch (err) { toast.error(err.response?.data?.error || 'Failed to restore') }
+  }
 
   const handleLinkParent = async (e) => {
     e.preventDefault()
@@ -66,7 +104,14 @@ export default function StudentProfile() {
             </p>
           </div>
         </div>
-        <button className="btn btn-secondary" onClick={handleReportCard}><Download size={14} strokeWidth={2} /> Report card</button>
+        <div className="flex gap-2">
+          <button className="btn btn-secondary" onClick={handleReportCard}><Download size={14} strokeWidth={2} /> Report card</button>
+          {student.is_active ? (
+            <button className="btn btn-ghost" onClick={handleArchive}><Archive size={14} strokeWidth={2} /> Archive</button>
+          ) : (
+            <button className="btn btn-ghost" onClick={handleRestore}><RotateCcw size={14} strokeWidth={2} /> Restore</button>
+          )}
+        </div>
       </div>
 
       <div className="stat-grid">
@@ -132,6 +177,49 @@ export default function StudentProfile() {
               <div style={{ fontSize: 13 }}>
                 <div><strong>{transport.route_name}</strong></div>
                 <div style={{ color: 'var(--muted)', fontSize: 12, marginTop: 4 }}>Stop: {transport.stop_name || '—'} · Vehicle: {transport.plate_number || '—'}</div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="card mb-4">
+          <div className="card-header">
+            <span className="card-title flex items-center gap-2"><HeartPulse size={14} strokeWidth={2} /> Medical Information</span>
+            <button className="btn btn-ghost btn-sm" onClick={editingMedical ? () => setEditingMedical(false) : startEditMedical}>{editingMedical ? 'Cancel' : 'Edit'}</button>
+          </div>
+          <div className="card-body">
+            {editingMedical ? (
+              <form onSubmit={handleSaveMedical}>
+                <div className="form-row">
+                  <div className="form-group"><label className="form-label">Blood Type</label>
+                    <select className="form-control" value={medicalForm.blood_type} onChange={e => setMedicalForm({ ...medicalForm, blood_type: e.target.value })}>
+                      <option value="">Unknown</option>
+                      {['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(bt => <option key={bt} value={bt}>{bt}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-group"><label className="form-label">Allergies</label><input className="form-control" value={medicalForm.allergies} onChange={e => setMedicalForm({ ...medicalForm, allergies: e.target.value })} /></div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group"><label className="form-label">Medical Conditions</label><input className="form-control" value={medicalForm.medical_conditions} onChange={e => setMedicalForm({ ...medicalForm, medical_conditions: e.target.value })} /></div>
+                  <div className="form-group"><label className="form-label">Medications</label><input className="form-control" value={medicalForm.medications} onChange={e => setMedicalForm({ ...medicalForm, medications: e.target.value })} /></div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group"><label className="form-label">Emergency Contact Name</label><input className="form-control" value={medicalForm.emergency_contact_name} onChange={e => setMedicalForm({ ...medicalForm, emergency_contact_name: e.target.value })} /></div>
+                  <div className="form-group"><label className="form-label">Emergency Contact Phone</label><input className="form-control" value={medicalForm.emergency_contact_phone} onChange={e => setMedicalForm({ ...medicalForm, emergency_contact_phone: e.target.value })} /></div>
+                </div>
+                <div className="form-group"><label className="form-label">Other Notes</label><textarea className="form-control" rows={2} value={medicalForm.medical_notes} onChange={e => setMedicalForm({ ...medicalForm, medical_notes: e.target.value })} /></div>
+                <button type="submit" className="btn btn-primary btn-sm">Save</button>
+              </form>
+            ) : !student.blood_type && !student.allergies && !student.medical_conditions && !student.medications && !student.emergency_contact_name && !student.medical_notes ? (
+              <p className="text-muted text-sm">No medical information recorded</p>
+            ) : (
+              <div style={{ fontSize: 13, lineHeight: 1.8 }}>
+                {student.blood_type && <div><strong>Blood Type:</strong> {student.blood_type}</div>}
+                {student.allergies && <div><strong>Allergies:</strong> <span style={{ color: 'var(--red)' }}>{student.allergies}</span></div>}
+                {student.medical_conditions && <div><strong>Conditions:</strong> {student.medical_conditions}</div>}
+                {student.medications && <div><strong>Medications:</strong> {student.medications}</div>}
+                {student.emergency_contact_name && <div><strong>Emergency Contact:</strong> {student.emergency_contact_name} {student.emergency_contact_phone ? `(${student.emergency_contact_phone})` : ''}</div>}
+                {student.medical_notes && <div><strong>Notes:</strong> {student.medical_notes}</div>}
               </div>
             )}
           </div>

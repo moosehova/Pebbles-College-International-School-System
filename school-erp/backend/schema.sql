@@ -132,6 +132,14 @@ CREATE TABLE students (
   photo_url TEXT,
   admission_date DATE,
   is_active BOOLEAN DEFAULT true,
+  archived_at TIMESTAMP,
+  blood_type VARCHAR(5),
+  allergies TEXT,
+  medical_conditions TEXT,
+  medications TEXT,
+  emergency_contact_name VARCHAR(150),
+  emergency_contact_phone VARCHAR(20),
+  medical_notes TEXT,
   created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -290,6 +298,10 @@ CREATE TABLE vehicles (
   driver_name VARCHAR(150),
   driver_phone VARCHAR(20),
   is_active BOOLEAN DEFAULT true,
+  insurance_expiry DATE,
+  road_tax_expiry DATE,
+  last_service_date DATE,
+  next_service_date DATE,
   created_at TIMESTAMP DEFAULT NOW()
 );
 

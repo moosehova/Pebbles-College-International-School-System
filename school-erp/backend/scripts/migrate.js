@@ -137,6 +137,20 @@ async function runPatches(client) {
       longitude DECIMAL(10,7) NOT NULL,
       recorded_at TIMESTAMP DEFAULT NOW()
     );
+
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP;
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS blood_type VARCHAR(5);
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS allergies TEXT;
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS medical_conditions TEXT;
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS medications TEXT;
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(150);
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS emergency_contact_phone VARCHAR(20);
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS medical_notes TEXT;
+
+    ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS insurance_expiry DATE;
+    ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS road_tax_expiry DATE;
+    ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS last_service_date DATE;
+    ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS next_service_date DATE;
   `);
   console.log('[migrate] Patches applied.');
 }

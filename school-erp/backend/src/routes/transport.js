@@ -21,7 +21,10 @@ router.post('/vehicles', authorize('admin', 'super_admin'), async (req, res) => 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { plate_number, capacity, driver_name, driver_phone, driver_email, driver_password } = req.body;
+    const {
+      plate_number, capacity, driver_name, driver_phone, driver_email, driver_password,
+      insurance_expiry, road_tax_expiry, last_service_date, next_service_date,
+    } = req.body;
     if (!plate_number) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'plate_number is required' }); }
 
     let driver_user_id = null;
@@ -36,9 +39,10 @@ router.post('/vehicles', authorize('admin', 'super_admin'), async (req, res) => 
     }
 
     const result = await client.query(`
-      INSERT INTO vehicles (school_id, plate_number, capacity, driver_user_id, driver_name, driver_phone)
-      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
-    `, [req.user.school_id, plate_number, parseInt(capacity) || 30, driver_user_id, driver_name, driver_phone]);
+      INSERT INTO vehicles (school_id, plate_number, capacity, driver_user_id, driver_name, driver_phone, insurance_expiry, road_tax_expiry, last_service_date, next_service_date)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *
+    `, [req.user.school_id, plate_number, parseInt(capacity) || 30, driver_user_id, driver_name, driver_phone,
+        insurance_expiry || null, road_tax_expiry || null, last_service_date || null, next_service_date || null]);
 
     await client.query('COMMIT');
     res.status(201).json(result.rows[0]);
@@ -52,18 +56,65 @@ router.post('/vehicles', authorize('admin', 'super_admin'), async (req, res) => 
 
 router.put('/vehicles/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const { plate_number, capacity, driver_name, driver_phone, is_active } = req.body;
+    const {
+      plate_number, capacity, driver_name, driver_phone, is_active,
+      insurance_expiry, road_tax_expiry, last_service_date, next_service_date,
+    } = req.body;
     const result = await pool.query(`
       UPDATE vehicles SET
         plate_number = COALESCE($1, plate_number),
         capacity = COALESCE($2, capacity),
         driver_name = $3,
         driver_phone = $4,
-        is_active = COALESCE($5, is_active)
+        is_active = COALESCE($5, is_active),
+        insurance_expiry = $8,
+        road_tax_expiry = $9,
+        last_service_date = $10,
+        next_service_date = $11
       WHERE id = $6 AND school_id = $7 RETURNING *
-    `, [plate_number, capacity ? parseInt(capacity) : null, driver_name, driver_phone, is_active, req.params.id, req.user.school_id]);
+    `, [
+      plate_number, capacity ? parseInt(capacity) : null, driver_name, driver_phone, is_active, req.params.id, req.user.school_id,
+      insurance_expiry || null, road_tax_expiry || null, last_service_date || null, next_service_date || null,
+    ])
     if (!result.rows[0]) return res.status(404).json({ error: 'Vehicle not found' });
     res.json(result.rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
+// GET /api/transport/alerts — vehicles with expired or soon-expiring
+// insurance/road tax/service, computed live on read (no scheduler needed).
+router.get('/alerts', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT id, plate_number, driver_name, insurance_expiry, road_tax_expiry, last_service_date, next_service_date
+      FROM vehicles WHERE school_id = $1 AND is_active = true
+    `, [req.user.school_id]);
+
+    const WARN_DAYS = 30;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const alerts = [];
+
+    for (const v of result.rows) {
+      const checks = [
+        { field: 'insurance_expiry', label: 'Insurance' },
+        { field: 'road_tax_expiry', label: 'Road Tax' },
+        { field: 'next_service_date', label: 'Service' },
+      ];
+      for (const c of checks) {
+        const dateVal = v[c.field];
+        if (!dateVal) continue;
+        const due = new Date(dateVal);
+        const daysLeft = Math.round((due - today) / 86400000);
+        if (daysLeft < 0) {
+          alerts.push({ vehicle_id: v.id, plate_number: v.plate_number, driver_name: v.driver_name, type: c.label, date: dateVal, days_left: daysLeft, severity: 'expired' });
+        } else if (daysLeft <= WARN_DAYS) {
+          alerts.push({ vehicle_id: v.id, plate_number: v.plate_number, driver_name: v.driver_name, type: c.label, date: dateVal, days_left: daysLeft, severity: 'due_soon' });
+        }
+      }
+    }
+
+    alerts.sort((a, b) => a.days_left - b.days_left);
+    res.json(alerts);
   } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 

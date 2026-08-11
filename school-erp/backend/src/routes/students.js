@@ -11,10 +11,10 @@ router.get('/', async (req, res) => {
     const offset = (page - 1) * limit;
     let query = `
       SELECT s.*, gl.name as grade_name, c.name as class_name,
-             u.email, u.is_active,
+             u.email, u.is_active as portal_active,
              fi.amount_due - fi.amount_paid as balance
       FROM students s
-      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
       LEFT JOIN users u ON u.id = s.user_id
@@ -55,7 +55,7 @@ router.get('/me', authorize('student'), async (req, res) => {
     const result = await pool.query(`
       SELECT s.*, gl.name as grade_name, c.name as class_name, c.id as class_id
       FROM students s
-      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
       WHERE s.user_id = $1
@@ -74,7 +74,7 @@ router.get('/:id', requireStudentAccess(), async (req, res) => {
       SELECT s.*, gl.name as grade_name, c.name as class_name, c.id as class_id,
              u.email
       FROM students s
-      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
       LEFT JOIN users u ON u.id = s.user_id
@@ -101,7 +101,10 @@ router.post('/', authorize('admin', 'super_admin', 'receptionist'), async (req, 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { first_name, last_name, gender, date_of_birth, address, admission_date, class_id, email, password, photo_url } = req.body;
+    const {
+      first_name, last_name, gender, date_of_birth, address, admission_date, class_id, email, password, photo_url,
+      blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
+    } = req.body;
 
     // Generate student number
     const countRes = await client.query('SELECT COUNT(*) FROM students WHERE school_id = $1', [req.user.school_id]);
@@ -120,9 +123,15 @@ router.post('/', authorize('admin', 'super_admin', 'receptionist'), async (req, 
     }
 
     const studentRes = await client.query(`
-      INSERT INTO students (user_id, school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date, photo_url)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *
-    `, [user_id, req.user.school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date || new Date(), photo_url || null]);
+      INSERT INTO students (
+        user_id, school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date, photo_url,
+        blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *
+    `, [
+      user_id, req.user.school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date || new Date(), photo_url || null,
+      blood_type || null, allergies || null, medical_conditions || null, medications || null, emergency_contact_name || null, emergency_contact_phone || null, medical_notes || null,
+    ]);
 
     if (class_id) {
       const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id = $1 AND is_current = true', [req.user.school_id]);
@@ -147,16 +156,55 @@ router.post('/', authorize('admin', 'super_admin', 'receptionist'), async (req, 
 // PUT /api/students/:id
 router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const { first_name, last_name, gender, date_of_birth, address, is_active, photo_url } = req.body;
+    const {
+      first_name, last_name, gender, date_of_birth, address, is_active, photo_url,
+      blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
+    } = req.body;
     const result = await pool.query(`
       UPDATE students SET first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, address=$5, is_active=$6,
-        photo_url = COALESCE($9, photo_url)
+        photo_url = COALESCE($9, photo_url),
+        blood_type=$10, allergies=$11, medical_conditions=$12, medications=$13,
+        emergency_contact_name=$14, emergency_contact_phone=$15, medical_notes=$16
       WHERE id=$7 AND school_id=$8 RETURNING *
-    `, [first_name, last_name, gender, date_of_birth, address, is_active, req.params.id, req.user.school_id, photo_url]);
+    `, [
+      first_name, last_name, gender, date_of_birth, address, is_active, req.params.id, req.user.school_id, photo_url,
+      blood_type || null, allergies || null, medical_conditions || null, medications || null, emergency_contact_name || null, emergency_contact_phone || null, medical_notes || null,
+    ]);
 
     if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
     res.json(result.rows[0]);
   } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// DELETE /api/students/:id — soft delete (archive). Keeps all fee/grade/attendance
+// history intact; the student just drops out of active lists until restored.
+router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE students SET is_active = false, archived_at = NOW() WHERE id = $1 AND school_id = $2 RETURNING *`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+    res.json({ message: 'Student archived', student: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/students/:id/restore
+router.post('/:id/restore', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE students SET is_active = true, archived_at = NULL WHERE id = $1 AND school_id = $2 RETURNING *`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+    res.json({ message: 'Student restored', student: result.rows[0] });
+  } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -169,7 +217,7 @@ router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
     const studentRes = await pool.query(`
       SELECT s.*, gl.name as grade_name, c.name as class_name, c.id as class_id, u.email
       FROM students s
-      LEFT JOIN enrollments e ON e.student_id = s.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
       LEFT JOIN users u ON u.id = s.user_id

@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react'
-import { Plus, Pencil } from 'lucide-react'
+import { Plus, Pencil, AlertTriangle } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 
-const EMPTY_VEHICLE = { plate_number: '', capacity: 30, driver_name: '', driver_phone: '', driver_email: '', driver_password: '' }
+const EMPTY_VEHICLE = {
+  plate_number: '', capacity: 30, driver_name: '', driver_phone: '', driver_email: '', driver_password: '',
+  insurance_expiry: '', road_tax_expiry: '', last_service_date: '', next_service_date: '',
+}
 const EMPTY_ROUTE = { name: '', description: '', vehicle_id: '', monthly_fee: '' }
 
 export default function Transport() {
@@ -11,6 +14,7 @@ export default function Transport() {
   const [routes, setRoutes] = useState([])
   const [assignments, setAssignments] = useState([])
   const [students, setStudents] = useState([])
+  const [alerts, setAlerts] = useState([])
 
   const [showVehicleForm, setShowVehicleForm] = useState(false)
   const [editingVehicleId, setEditingVehicleId] = useState(null)
@@ -28,6 +32,7 @@ export default function Transport() {
     api.get('/transport/vehicles').then(r => setVehicles(r.data)).catch(() => setVehicles([]))
     api.get('/transport/routes').then(r => setRoutes(r.data)).catch(() => setRoutes([]))
     api.get('/transport/assignments').then(r => setAssignments(r.data)).catch(() => setAssignments([]))
+    api.get('/transport/alerts').then(r => setAlerts(r.data)).catch(() => setAlerts([]))
   }
 
   useEffect(() => { load() }, [])
@@ -52,7 +57,13 @@ export default function Transport() {
 
   const startEditVehicle = (v) => {
     setEditingVehicleId(v.id)
-    setVehicleForm({ plate_number: v.plate_number, capacity: v.capacity, driver_name: v.driver_name || '', driver_phone: v.driver_phone || '', driver_email: '', driver_password: '' })
+    setVehicleForm({
+      plate_number: v.plate_number, capacity: v.capacity, driver_name: v.driver_name || '', driver_phone: v.driver_phone || '', driver_email: '', driver_password: '',
+      insurance_expiry: v.insurance_expiry ? v.insurance_expiry.slice(0, 10) : '',
+      road_tax_expiry: v.road_tax_expiry ? v.road_tax_expiry.slice(0, 10) : '',
+      last_service_date: v.last_service_date ? v.last_service_date.slice(0, 10) : '',
+      next_service_date: v.next_service_date ? v.next_service_date.slice(0, 10) : '',
+    })
     setShowVehicleForm(true)
   }
 
@@ -123,6 +134,34 @@ export default function Transport() {
         </div>
       </div>
 
+      {alerts.length > 0 && (
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title flex items-center gap-2"><AlertTriangle size={14} strokeWidth={2} /> Compliance Alerts</span></div>
+          <div className="card-body" style={{ padding: 0 }}>
+            <table>
+              <thead><tr><th>Vehicle</th><th>Driver</th><th>Type</th><th>Date</th><th>Status</th></tr></thead>
+              <tbody>
+                {alerts.map((a, i) => (
+                  <tr key={i}>
+                    <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{a.plate_number}</td>
+                    <td>{a.driver_name || '—'}</td>
+                    <td>{a.type}</td>
+                    <td style={{ fontSize: 12 }}>{new Date(a.date).toLocaleDateString()}</td>
+                    <td>
+                      {a.severity === 'expired' ? (
+                        <span className="badge badge-red">Expired {Math.abs(a.days_left)}d ago</span>
+                      ) : (
+                        <span className="badge badge-amber">Due in {a.days_left}d</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {showVehicleForm && (
         <div className="card mb-4">
           <div className="card-header"><span className="card-title">{editingVehicleId ? 'Edit Vehicle' : 'Add Vehicle'}</span></div>
@@ -142,6 +181,14 @@ export default function Transport() {
                   <div className="form-group"><label className="form-label">Driver Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={vehicleForm.driver_password} onChange={e => setVehicleForm({ ...vehicleForm, driver_password: e.target.value })} /></div>
                 </div>
               )}
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Insurance Expiry</label><input className="form-control" type="date" value={vehicleForm.insurance_expiry} onChange={e => setVehicleForm({ ...vehicleForm, insurance_expiry: e.target.value })} /></div>
+                <div className="form-group"><label className="form-label">Road Tax Expiry</label><input className="form-control" type="date" value={vehicleForm.road_tax_expiry} onChange={e => setVehicleForm({ ...vehicleForm, road_tax_expiry: e.target.value })} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Last Service Date</label><input className="form-control" type="date" value={vehicleForm.last_service_date} onChange={e => setVehicleForm({ ...vehicleForm, last_service_date: e.target.value })} /></div>
+                <div className="form-group"><label className="form-label">Next Service Due</label><input className="form-control" type="date" value={vehicleForm.next_service_date} onChange={e => setVehicleForm({ ...vehicleForm, next_service_date: e.target.value })} /></div>
+              </div>
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary">{editingVehicleId ? 'Save changes' : 'Add vehicle'}</button>
                 <button type="button" className="btn btn-ghost" onClick={() => { setShowVehicleForm(false); setEditingVehicleId(null) }}>Cancel</button>

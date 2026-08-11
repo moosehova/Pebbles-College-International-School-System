@@ -1,19 +1,17 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, User, Download } from 'lucide-react'
+import { Plus, User, Download, Archive, RotateCcw } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
 import { useAuth } from '../../context/AuthContext'
 
-const DEMO_STUDENTS = [
-  { id: '1', student_number: 'STU-2026-001', first_name: 'Esther', last_name: 'Kamwendo', class_name: '8A', grade_name: 'Grade 8', email: 'esther@student.edu.zm', is_active: true, balance: 0 },
-  { id: '2', student_number: 'STU-2026-002', first_name: 'Mwila', last_name: 'Chileshe', class_name: '10B', grade_name: 'Grade 10', email: 'mwila@student.edu.zm', is_active: true, balance: 3650 },
-  { id: '3', student_number: 'STU-2026-003', first_name: 'Tasila', last_name: 'Mwape', class_name: '7C', grade_name: 'Grade 7', email: null, is_active: true, balance: 1800 },
-  { id: '4', student_number: 'STU-2026-004', first_name: 'Bwalya', last_name: 'Lungu', class_name: '11A', grade_name: 'Grade 11', email: 'bwalya@student.edu.zm', is_active: true, balance: 0 },
-  { id: '5', student_number: 'STU-2026-005', first_name: 'Chanda', last_name: 'Mulenga', class_name: '9A', grade_name: 'Grade 9', email: null, is_active: false, balance: 0 },
-]
+const EMPTY_FORM = {
+  first_name: '', last_name: '', gender: '', date_of_birth: '', email: '', password: '', photo_url: '',
+  blood_type: '', allergies: '', medical_conditions: '', medications: '', emergency_contact_name: '', emergency_contact_phone: '', medical_notes: '',
+}
+const DRAFT_KEY = 'pcis_student_enroll_draft'
 
 export default function Students() {
   const navigate = useNavigate()
@@ -22,15 +20,42 @@ export default function Students() {
   const { previewPdf } = usePdfPreview()
   const [students, setStudents] = useState([])
   const [search, setSearch] = useState('')
+  const [showArchived, setShowArchived] = useState(false)
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ first_name: '', last_name: '', gender: '', date_of_birth: '', email: '', password: '', photo_url: '' })
+  const [showMedical, setShowMedical] = useState(false)
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [hasDraft, setHasDraft] = useState(() => !!localStorage.getItem(DRAFT_KEY))
 
+  const load = () => {
+    api.get('/students', { params: { search, status: showArchived ? 'inactive' : 'active' } })
+      .then(r => setStudents(r.data.students))
+      .catch(() => setStudents([]))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => { load() }, [search, showArchived])
+
+  // Autosave the enrolment form to localStorage as it's filled in, so a
+  // crashed browser/dead battery doesn't wipe out a half-completed enrolment.
   useEffect(() => {
-    api.get('/students', { params: { search } }).then(r => setStudents(r.data.students)).catch(() => {
-      setStudents(DEMO_STUDENTS.filter(s => !search || (s.first_name + ' ' + s.last_name).toLowerCase().includes(search.toLowerCase())))
-    }).finally(() => setLoading(false))
-  }, [search])
+    if (!showForm) return
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(form))
+  }, [form, showForm])
+
+  const resumeDraft = () => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY))
+      if (draft) setForm(draft)
+    } catch { /* corrupt draft, ignore */ }
+    setShowForm(true)
+    setHasDraft(false)
+  }
+
+  const discardDraft = () => {
+    localStorage.removeItem(DRAFT_KEY)
+    setHasDraft(false)
+  }
 
   const handleCreate = async (e) => {
     e.preventDefault()
@@ -38,11 +63,31 @@ export default function Students() {
       const res = await api.post('/students', form)
       setStudents(prev => [res.data, ...prev])
       setShowForm(false)
-      setForm({ first_name: '', last_name: '', gender: '', date_of_birth: '', email: '', password: '', photo_url: '' })
+      setShowMedical(false)
+      setForm(EMPTY_FORM)
+      localStorage.removeItem(DRAFT_KEY)
+      setHasDraft(false)
       toast.success('Student enrolled successfully')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to enrol student')
     }
+  }
+
+  const handleArchive = async (s) => {
+    if (!confirm(`Archive ${s.first_name} ${s.last_name}? Their fee, grade and attendance history is kept and they can be restored later.`)) return
+    try {
+      await api.delete(`/students/${s.id}`)
+      toast.success('Student archived')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to archive student') }
+  }
+
+  const handleRestore = async (s) => {
+    try {
+      await api.post(`/students/${s.id}/restore`)
+      toast.success('Student restored')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to restore student') }
   }
 
   const fmtBalance = (b) => b > 0 ? `K ${parseFloat(b).toLocaleString()}` : null
@@ -58,6 +103,16 @@ export default function Students() {
         </div>
         <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={15} strokeWidth={2} /> Enrol student</button>
       </div>
+
+      {hasDraft && !showForm && (
+        <div className="alert alert-info mb-4">
+          <span>You have an unfinished enrolment draft saved from before.</span>
+          <div className="flex gap-2" style={{ marginLeft: 'auto' }}>
+            <button className="btn btn-primary btn-sm" onClick={resumeDraft}>Resume</button>
+            <button className="btn btn-ghost btn-sm" onClick={discardDraft}>Discard</button>
+          </div>
+        </div>
+      )}
 
       {/* Enrol form */}
       {showForm && (
@@ -82,9 +137,36 @@ export default function Students() {
                 <div className="form-group"><label className="form-label">Portal Email</label><input className="form-control" type="email" placeholder="student@school.edu.zm" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
                 <div className="form-group"><label className="form-label">Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={form.password} onChange={e => setForm({...form, password: e.target.value})} /></div>
               </div>
+
+              <button type="button" className="btn btn-ghost btn-sm mb-4" onClick={() => setShowMedical(!showMedical)}>
+                {showMedical ? 'Hide' : '+ Add'} medical information
+              </button>
+              {showMedical && (
+                <div style={{ padding: 12, background: '#F8FAFC', borderRadius: 8, marginBottom: 16 }}>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Blood Type</label>
+                      <select className="form-control" value={form.blood_type} onChange={e => setForm({ ...form, blood_type: e.target.value })}>
+                        <option value="">Unknown</option>
+                        {['A+','A-','B+','B-','AB+','AB-','O+','O-'].map(bt => <option key={bt} value={bt}>{bt}</option>)}
+                      </select>
+                    </div>
+                    <div className="form-group"><label className="form-label">Allergies</label><input className="form-control" placeholder="e.g. Peanuts, Penicillin" value={form.allergies} onChange={e => setForm({ ...form, allergies: e.target.value })} /></div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Medical Conditions</label><input className="form-control" placeholder="e.g. Asthma, Epilepsy" value={form.medical_conditions} onChange={e => setForm({ ...form, medical_conditions: e.target.value })} /></div>
+                    <div className="form-group"><label className="form-label">Current Medications</label><input className="form-control" value={form.medications} onChange={e => setForm({ ...form, medications: e.target.value })} /></div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Emergency Contact Name</label><input className="form-control" value={form.emergency_contact_name} onChange={e => setForm({ ...form, emergency_contact_name: e.target.value })} /></div>
+                    <div className="form-group"><label className="form-label">Emergency Contact Phone</label><input className="form-control" value={form.emergency_contact_phone} onChange={e => setForm({ ...form, emergency_contact_phone: e.target.value })} /></div>
+                  </div>
+                  <div className="form-group"><label className="form-label">Other Medical Notes</label><textarea className="form-control" rows={2} value={form.medical_notes} onChange={e => setForm({ ...form, medical_notes: e.target.value })} /></div>
+                </div>
+              )}
+
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary">Enrol student</button>
-                <button type="button" className="btn btn-ghost" onClick={() => setShowForm(false)}>Cancel</button>
+                <button type="button" className="btn btn-ghost" onClick={() => { setShowForm(false); discardDraft(); setForm(EMPTY_FORM) }}>Cancel</button>
               </div>
             </form>
           </div>
@@ -92,8 +174,11 @@ export default function Students() {
       )}
 
       {/* Search */}
-      <div className="flex gap-2 mb-4">
+      <div className="flex gap-2 mb-4 items-center">
         <input className="form-control" placeholder="Search by name or ID..." style={{ maxWidth: 280 }} value={search} onChange={e => setSearch(e.target.value)} />
+        <label className="flex items-center gap-2" style={{ fontSize: 13, color: 'var(--muted)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived
+        </label>
       </div>
 
       <div className="card">
@@ -124,8 +209,15 @@ export default function Students() {
                   <td>{s.grade_name || '—'}</td>
                   <td style={{ fontSize: 12 }}>{s.email || <span style={{ color: 'var(--muted)' }}>No portal</span>}</td>
                   <td>{fmtBalance(s.balance) ? <span style={{ color: 'var(--red)', fontWeight: 600, fontSize: 12 }}>{fmtBalance(s.balance)}</span> : <span className="badge badge-green">Paid</span>}</td>
-                  <td><span className={`badge ${s.is_active ? 'badge-green' : 'badge-gray'}`}>{s.is_active ? 'Active' : 'Inactive'}</span></td>
-                  <td><button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleReportCard(s) }}><Download size={13} strokeWidth={2} /> Report card</button></td>
+                  <td><span className={`badge ${s.is_active ? 'badge-green' : 'badge-gray'}`}>{s.is_active ? 'Active' : 'Archived'}</span></td>
+                  <td className="flex gap-2">
+                    <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleReportCard(s) }}><Download size={13} strokeWidth={2} /> Report card</button>
+                    {s.is_active ? (
+                      <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleArchive(s) }}><Archive size={13} strokeWidth={2} /> Archive</button>
+                    ) : (
+                      <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleRestore(s) }}><RotateCcw size={13} strokeWidth={2} /> Restore</button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -56,6 +56,10 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'));
 
+// Lets the frontend ask for PDFs as base64 JSON, so PDF-handling browser
+// extensions can't swallow the response body. See the middleware for details.
+app.use(require('./middleware/pdfBase64'));
+
 // Health check
 app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date() }));
 

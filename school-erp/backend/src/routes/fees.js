@@ -1,10 +1,14 @@
 const router = require('express').Router();
+const path = require('path');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
 const zra = require('../services/zraService');
 const { logAudit } = require('../utils/auditLog');
+
+const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
+const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
 
 router.use(authenticate);
 
@@ -296,50 +300,73 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="receipt-${p.reference_number || p.id}.pdf"`);
 
-    const doc = new PDFDocument({ size: 'A4', margin: 50 });
+    const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    doc.fontSize(18).font('Helvetica-Bold').text(p.school_name, { align: 'center' });
-    doc.fontSize(10).font('Helvetica').fillColor('#64748B').text(p.school_address || '', { align: 'center' });
-    doc.moveDown(1.5);
-    doc.fillColor('#0F172A').fontSize(14).font('Helvetica-Bold').text('Payment Receipt', { align: 'center' });
-    doc.moveDown(1.5);
+    const pageW = doc.page.width;
+    const marginX = 50;
+    const contentW = pageW - marginX * 2;
 
-    const row = (label, value) => {
-      doc.font('Helvetica').fontSize(11).fillColor('#475569').text(label, { continued: true, width: 200 });
-      doc.font('Helvetica-Bold').fillColor('#0F172A').text(value || '—');
+    // ── Header banner ──────────────────────────────────
+    const bannerH = 110;
+    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
+    doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
+    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
+
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text(p.school_name, marginX + 68, 30, { width: contentW - 68 });
+    if (p.school_address) {
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7).text(p.school_address, marginX + 68, 52, { width: contentW - 68 });
+    }
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#93C5FD').text('PAYMENT RECEIPT', marginX + 68, 72);
+
+    doc.y = bannerH + 30;
+
+    // ── Payment info card ────────────────────────────────
+    const infoY = doc.y;
+    const infoH = 90;
+    doc.roundedRect(marginX, infoY, contentW, infoH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
+
+    const field = (label, value, x, y, w) => {
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.5 });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w });
     };
+    const col1 = marginX + 16, col2 = marginX + contentW / 2 + 8;
+    field('Receipt No', p.reference_number || p.id, col1, infoY + 12, contentW / 2 - 24);
+    field('Date', new Date(p.payment_date).toLocaleDateString(), col2, infoY + 12, contentW / 2 - 24);
+    field('Student', `${p.first_name} ${p.last_name} (${p.student_number})`, col1, infoY + 40, contentW / 2 - 24);
+    field('Payment Method', p.payment_method, col2, infoY + 40, contentW / 2 - 24);
+    field('Fee Type', p.fee_type, col1, infoY + 68, contentW / 2 - 24);
 
-    row('Receipt No:', p.reference_number || p.id);
-    row('Date:', new Date(p.payment_date).toLocaleDateString());
-    row('Student:', `${p.first_name} ${p.last_name} (${p.student_number})`);
-    row('Fee Type:', p.fee_type);
-    row('Payment Method:', p.payment_method);
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(16).fillColor('#1C4ED8').text(`Amount Paid: K ${parseFloat(p.amount).toLocaleString()}`);
-    doc.moveDown(2);
+    doc.y = infoY + infoH + 24;
+
+    // ── Amount paid banner ────────────────────────────────
+    const amtY = doc.y;
+    doc.roundedRect(marginX, amtY, contentW, 50, 8).fill(BRAND.navy);
+    doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7).text('AMOUNT PAID', marginX + 16, amtY + 10);
+    doc.font('Helvetica-Bold').fontSize(20).fillColor('#FFFFFF').text(`K ${parseFloat(p.amount).toLocaleString()}`, marginX + 16, amtY + 22);
+    doc.y = amtY + 70;
 
     if (p.zra_sdc_id) {
       const qrPayload = `TPIN:${zraSettings?.tpin || ''}|SDC:${p.zra_sdc_id}|RCPT:${p.zra_rcpt_no}|SIGN:${p.zra_rcpt_sign}`;
       const qrPng = await QRCode.toBuffer(qrPayload, { width: 110, margin: 1 });
 
       const boxTop = doc.y;
-      doc.roundedRect(50, boxTop, doc.page.width - 100, 100, 6).fillAndStroke('#F1F5F9', '#E2E8F0');
-      doc.image(qrPng, 60, boxTop + 10, { width: 80, height: 80 });
+      doc.roundedRect(marginX, boxTop, contentW, 100, 8).fillAndStroke('#F8FAFC', BRAND.border);
+      doc.image(qrPng, marginX + 10, boxTop + 10, { width: 80, height: 80 });
 
-      const textX = 155;
-      doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(10).text('ZRA Smart Invoice — Fiscal Receipt', textX, boxTop + 10);
-      doc.font('Helvetica').fontSize(8).fillColor('#475569');
+      const textX = marginX + 105;
+      doc.fillColor(BRAND.navy).font('Helvetica-Bold').fontSize(10).text('ZRA Smart Invoice — Fiscal Receipt', textX, boxTop + 10);
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate);
       doc.text(`SDC ID: ${p.zra_sdc_id}   MRC No: ${p.zra_mrc_no || '—'}`, textX, boxTop + 28);
       doc.text(`Receipt No: ${p.zra_rcpt_no}`, textX, boxTop + 42);
-      doc.text(`Signature: ${p.zra_rcpt_sign || '—'}`, textX, boxTop + 56, { width: doc.page.width - textX - 60 });
-      doc.y = boxTop + 110;
+      doc.text(`Signature: ${p.zra_rcpt_sign || '—'}`, textX, boxTop + 56, { width: pageW - textX - marginX });
+      doc.y = boxTop + 116;
     } else if (zraSettings?.vsdc_base_url) {
-      doc.font('Helvetica').fontSize(8).fillColor('#94A3B8').text('ZRA fiscalisation pending — this receipt has not yet been confirmed by Smart Invoice.', { align: 'center' });
-      doc.moveDown(0.5);
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text('ZRA fiscalisation pending — this receipt has not yet been confirmed by Smart Invoice.', marginX, doc.y, { width: contentW, align: 'center' });
+      doc.moveDown(1);
     }
 
-    doc.font('Helvetica').fontSize(9).fillColor('#94A3B8').text('This is a system-generated receipt.', { align: 'center' });
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(`Generated on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · System-generated document`, marginX, doc.y, { width: contentW, align: 'center' });
 
     doc.end();
   } catch (err) {

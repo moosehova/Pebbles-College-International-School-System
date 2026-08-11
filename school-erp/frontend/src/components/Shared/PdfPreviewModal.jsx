@@ -1,35 +1,53 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, Download, Loader2 } from 'lucide-react'
+import { X, Download, Loader2, ExternalLink } from 'lucide-react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
+// pdf.js already has an automatic, built-in fallback to main-thread ("fake
+// worker") rendering if the real Worker script fails to load for any reason
+// — confirmed by reading its source (PDFWorker#_initialize catches worker
+// construction/message errors and calls _setupFakeWorker()). So workerSrc
+// must still be set (pdf.js throws immediately if it's missing — there is
+// no supported "disableWorker" flag in this version), but a broken/blocked
+// worker script should already degrade gracefully on its own without this
+// needing to do anything extra.
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
-const RENDER_TIMEOUT_MS = 8000
-
-export default function PdfPreviewModal({ open, loading, blobUrl, filename, onClose, onDownload }) {
+// Renders every page onto a <canvas> ourselves via pdf.js instead of handing
+// the PDF to the browser's native viewer (iframe/object/direct navigation).
+// That native path is unreliable in practice: many browsers/orgs have
+// "Download PDF files instead of automatically opening them" turned on,
+// which silently forces a download no matter how the PDF is embedded —
+// confirmed directly (a raw top-level navigation to a PDF endpoint still
+// triggered a forced download instead of rendering). Canvas rendering never
+// asks the browser to natively handle a `application/pdf` resource at all,
+// so that setting can't intercept it. There is deliberately no "fall back to
+// iframe on timeout" here — that fallback is exactly what silently broke
+// this before: a slow-but-working canvas render would get abandoned and
+// handed to the same broken native path.
+export default function PdfPreviewModal({ open, loading, blobUrl, pdfData, diag, filename, onClose, onDownload }) {
   const containerRef = useRef(null)
   const [renderError, setRenderError] = useState(false)
-  const [useFallback, setUseFallback] = useState(false)
+  const [renderErrorDetail, setRenderErrorDetail] = useState('')
+  const [rendering, setRendering] = useState(false)
 
   useEffect(() => {
-    if (!open || !blobUrl) return
-    setRenderError(false)
-    setUseFallback(false)
-  }, [open, blobUrl])
-
-  useEffect(() => {
-    if (!open || !blobUrl || useFallback || !containerRef.current) return
+    if (!open || !pdfData || !containerRef.current) return
     let cancelled = false
-    let firstPageRendered = false
     const container = containerRef.current
     container.innerHTML = ''
+    setRenderError(false)
+    setRendering(true)
 
-    const timeoutId = setTimeout(() => {
-      if (!cancelled && !firstPageRendered) { cancelled = true; setUseFallback(true) }
-    }, RENDER_TIMEOUT_MS)
-
-    pdfjsLib.getDocument(blobUrl).promise.then(async (pdf) => {
+    // Pass raw bytes directly — pdf.js's own URL-based/Range-request-style
+    // blob: URL loader fails silently in some browser configurations (returns
+    // zero bytes even though the identical blob downloads fine via <a href>).
+    // Passing { data: Uint8Array } bypasses that fetch path entirely.
+    // .slice() creates a fresh copy — pdf.js transfers (not copies) the
+    // underlying ArrayBuffer to the Worker via postMessage, which detaches it.
+    // Passing the original Uint8Array a second time (e.g. on re-render) would
+    // throw "ArrayBuffer is already detached". slice() is a cheap memcopy.
+    pdfjsLib.getDocument({ data: pdfData.slice() }).promise.then(async (pdf) => {
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         if (cancelled) return
         const page = await pdf.getPage(pageNum)
@@ -47,17 +65,19 @@ export default function PdfPreviewModal({ open, loading, blobUrl, filename, onCl
         container.appendChild(canvas)
         const ctx = canvas.getContext('2d')
         await page.render({ canvasContext: ctx, viewport }).promise
-        firstPageRendered = true
-        clearTimeout(timeoutId)
       }
-    }).catch((err) => { console.error('PDF preview render failed:', err); if (!cancelled) setRenderError(true) })
+      if (!cancelled) setRendering(false)
+    }).catch((err) => {
+      console.error('PDF preview render failed:', err)
+      if (!cancelled) { setRenderError(true); setRenderErrorDetail(err?.message || String(err)); setRendering(false) }
+    })
 
-    return () => { cancelled = true; clearTimeout(timeoutId) }
-  }, [open, blobUrl, useFallback])
+    return () => { cancelled = true }
+  }, [open, pdfData])
 
   if (!open) return null
 
-  const showCanvas = !loading && blobUrl && !renderError && !useFallback
+  const showCanvas = !loading && pdfData && !renderError
 
   return (
     <div
@@ -82,6 +102,11 @@ export default function PdfPreviewModal({ open, loading, blobUrl, filename, onCl
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>{filename}</div>
           </div>
           <div className="flex gap-2">
+            {blobUrl && (
+              <button className="btn btn-ghost btn-sm" onClick={() => window.open(blobUrl, '_blank', 'noopener')}>
+                <ExternalLink size={13} strokeWidth={2} /> Open in new tab
+              </button>
+            )}
             <button className="btn btn-primary btn-sm" onClick={onDownload} disabled={loading || !blobUrl}>
               <Download size={13} strokeWidth={2} /> Download
             </button>
@@ -94,14 +119,24 @@ export default function PdfPreviewModal({ open, loading, blobUrl, filename, onCl
               <Loader2 size={24} strokeWidth={2} className="spin" />
               <span style={{ fontSize: 12 }}>Generating preview…</span>
             </div>
-          ) : !blobUrl ? (
+          ) : !pdfData ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12 }}>Unable to load preview</div>
           ) : renderError ? (
-            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12 }}>Couldn't render preview — try downloading instead.</div>
-          ) : useFallback ? (
-            <iframe src={blobUrl} title="PDF preview" style={{ width: '100%', height: '100%', border: 'none' }} />
+            <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, color: '#fff', fontSize: 12, padding: 24, textAlign: 'center' }}>
+              <span>Couldn't render a preview of this document.</span>
+              {renderErrorDetail && <code style={{ fontSize: 10, color: '#FCA5A5', maxWidth: 500, wordBreak: 'break-word' }}>{renderErrorDetail}</code>}
+              {diag && <code style={{ fontSize: 10, color: '#FDE68A', maxWidth: 500, wordBreak: 'break-word' }}>{diag}</code>}
+              <button className="btn btn-primary btn-sm" onClick={onDownload}><Download size={13} strokeWidth={2} /> Download instead</button>
+            </div>
           ) : (
-            <div ref={containerRef} />
+            <>
+              {rendering && (
+                <div style={{ color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 20, fontSize: 12 }}>
+                  <Loader2 size={16} strokeWidth={2} className="spin" /> Rendering…
+                </div>
+              )}
+              <div ref={containerRef} />
+            </>
           )}
         </div>
       </div>

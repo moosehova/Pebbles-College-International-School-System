@@ -1,10 +1,19 @@
 import axios from 'axios'
 
-// Web build (served from the same origin as the API): relative '/api' works via
-// the Vite dev proxy or a same-origin reverse proxy in production.
-// Capacitor build: there is no dev proxy inside a packaged app, so it must talk
-// to an absolute, publicly hosted backend URL — set VITE_API_URL at build time.
-const API_BASE = import.meta.env.VITE_API_URL || '/api'
+// The web build ALWAYS talks to its own origin. It must: the session lives in a
+// cookie, and `vercel.app` is on the Public Suffix List, so a frontend on
+// `foo-phi.vercel.app` and an API on `foo.vercel.app` count as two different
+// SITES. The cookie is then third-party, and Edge's tracking prevention (on by
+// default) and Chrome's third-party cookie restrictions simply drop it — login
+// returns 200, the cookie never lands, and the app bounces back to /login.
+// SameSite=None and correct CORS do not help; the browser discards it anyway.
+// vercel.json rewrites /api and /uploads to the backend, so the browser only
+// ever sees one origin and the cookie is first-party.
+//
+// A packaged Capacitor app has no origin to be same-origin with, so it — and
+// only it — uses the absolute VITE_API_URL.
+const isNativeApp = typeof window !== 'undefined' && !!window.Capacitor
+const API_BASE = (isNativeApp && import.meta.env.VITE_API_URL) || '/api'
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '')
 
 const api = axios.create({ baseURL: API_BASE, withCredentials: true })

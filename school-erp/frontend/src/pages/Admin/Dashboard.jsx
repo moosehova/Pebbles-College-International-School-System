@@ -21,8 +21,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     api.get('/dashboard/admin').then(r => setStats(r.data)).catch(() => {
-      // Demo fallback
-      setStats({ total_students: 1248, active_students: 1232, total_staff: 67, total_billed: 1200000, total_collected: 842000, today_attendance: 94.2, recent_notices: 3, pending_admissions: 3 })
+      setStats({ total_students: 0, active_students: 0, total_staff: 0, total_billed: 0, total_collected: 0, fee_by_grade: [], today_attendance: 0, recent_notices: 0, pending_admissions: 0 })
     }).finally(() => setLoading(false))
   }, [])
 
@@ -75,21 +74,20 @@ export default function AdminDashboard() {
             <Link to="/admin/fees" className="btn btn-ghost btn-sm">View all</Link>
           </div>
           <div className="card-body">
-            {[
-              { label: 'Grade 8', pct: 88, color: 'var(--green)' },
-              { label: 'Grade 9', pct: 74, color: 'var(--blue)' },
-              { label: 'Grade 10', pct: 91, color: 'var(--green)' },
-              { label: 'Grade 11', pct: 61, color: 'var(--amber)' },
-              { label: 'Grade 12', pct: 96, color: 'var(--green)' },
-            ].map(g => (
-              <div key={g.label} style={{ marginBottom: 14 }}>
-                <div className="flex justify-between" style={{ fontSize: 12, marginBottom: 4 }}>
-                  <span style={{ color: '#475569' }}>{g.label}</span>
-                  <span className="font-semibold">{g.pct}%</span>
+            {!stats?.fee_by_grade?.length ? (
+              <div style={{ textAlign: 'center', padding: 24, color: 'var(--muted)', fontSize: 13 }}>No fee invoices billed yet</div>
+            ) : stats.fee_by_grade.map(g => {
+              const color = g.pct >= 85 ? 'var(--green)' : g.pct >= 60 ? 'var(--blue)' : 'var(--amber)'
+              return (
+                <div key={g.label} style={{ marginBottom: 14 }}>
+                  <div className="flex justify-between" style={{ fontSize: 12, marginBottom: 4 }}>
+                    <span style={{ color: '#475569' }}>{g.label}</span>
+                    <span className="font-semibold">{g.pct}%</span>
+                  </div>
+                  <div className="progress"><div className="progress-fill" style={{ width: `${g.pct}%`, background: color }} /></div>
                 </div>
-                <div className="progress"><div className="progress-fill" style={{ width: `${g.pct}%`, background: g.color }} /></div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
 

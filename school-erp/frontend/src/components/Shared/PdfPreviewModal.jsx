@@ -5,7 +5,7 @@ import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
-const RENDER_TIMEOUT_MS = 20000
+const RENDER_TIMEOUT_MS = 8000
 
 export default function PdfPreviewModal({ open, loading, blobUrl, filename, onClose, onDownload }) {
   const containerRef = useRef(null)

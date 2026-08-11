@@ -10,10 +10,23 @@ router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
     const school_id = req.user.school_id;
     const today = new Date().toISOString().split('T')[0];
 
-    const [students, staff, fees, attendance, notices, admissions] = await Promise.all([
+    const [students, staff, fees, feeByGrade, attendance, notices, admissions] = await Promise.all([
       pool.query('SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE is_active) as active FROM students WHERE school_id=$1', [school_id]),
       pool.query('SELECT COUNT(*) as total FROM staff WHERE school_id=$1 AND is_active=true', [school_id]),
       pool.query(`SELECT COALESCE(SUM(amount_due),0) as billed, COALESCE(SUM(amount_paid),0) as collected FROM fee_invoices fi JOIN students s ON s.id=fi.student_id WHERE s.school_id=$1`, [school_id]),
+      pool.query(`
+        SELECT gl.name as label,
+               COALESCE(SUM(fi.amount_due),0) as billed,
+               COALESCE(SUM(fi.amount_paid),0) as collected
+        FROM grade_levels gl
+        JOIN classes c ON c.grade_level_id = gl.id
+        JOIN enrollments e ON e.class_id = c.id AND e.status = 'active'
+        JOIN fee_invoices fi ON fi.student_id = e.student_id
+        WHERE gl.school_id = $1
+        GROUP BY gl.id, gl.name, gl.sort_order
+        HAVING COALESCE(SUM(fi.amount_due),0) > 0
+        ORDER BY gl.sort_order
+      `, [school_id]),
       pool.query(`SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('present','late')) * 100.0 / NULLIF(COUNT(*),0),1) as rate FROM attendance_records ar JOIN students s ON s.id=ar.student_id WHERE s.school_id=$1 AND ar.date=$2`, [school_id, today]),
       pool.query('SELECT COUNT(*) as unread FROM notices WHERE school_id=$1 AND created_at > NOW() - INTERVAL \'7 days\'', [school_id]),
       pool.query('SELECT COUNT(*) as pending FROM admissions WHERE school_id=$1 AND status=\'pending\'', [school_id]),
@@ -25,6 +38,10 @@ router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
       total_staff: parseInt(staff.rows[0].total),
       total_billed: parseFloat(fees.rows[0].billed),
       total_collected: parseFloat(fees.rows[0].collected),
+      fee_by_grade: feeByGrade.rows.map(g => ({
+        label: g.label,
+        pct: Math.min(100, Math.round((parseFloat(g.collected) / parseFloat(g.billed)) * 100)),
+      })),
       today_attendance: parseFloat(attendance.rows[0].rate) || 0,
       recent_notices: parseInt(notices.rows[0].unread),
       pending_admissions: parseInt(admissions.rows[0].pending),

@@ -146,11 +146,29 @@ async function runPatches(client) {
     ALTER TABLE students ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(150);
     ALTER TABLE students ADD COLUMN IF NOT EXISTS emergency_contact_phone VARCHAR(20);
     ALTER TABLE students ADD COLUMN IF NOT EXISTS medical_notes TEXT;
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS house VARCHAR(30);
 
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS insurance_expiry DATE;
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS road_tax_expiry DATE;
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS last_service_date DATE;
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS next_service_date DATE;
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      user_id UUID REFERENCES users(id),
+      user_email VARCHAR(150),
+      action VARCHAR(50) NOT NULL,
+      entity_type VARCHAR(50) NOT NULL,
+      entity_id UUID,
+      entity_label VARCHAR(200),
+      before_data JSONB,
+      after_data JSONB,
+      ip_address VARCHAR(64),
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_school_date ON audit_logs(school_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 
     CREATE TABLE IF NOT EXISTS payroll_statutory_config (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

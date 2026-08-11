@@ -3,6 +3,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+const { logAudit } = require('../utils/auditLog');
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669' };
@@ -113,6 +114,11 @@ router.post('/bulk', authorize('admin','teacher'), async (req, res) => {
       `, [assessment_id, s.student_id, s.score, s.remarks || null, req.user.id]);
     }
     await client.query('COMMIT');
+    logAudit(req, {
+      action: 'update', entityType: 'assessment_scores', entityId: assessment_id,
+      entityLabel: `${scores.length} score(s) submitted`,
+      after: { scores },
+    });
     res.json({ message: 'Scores saved' });
   } catch (err) {
     await client.query('ROLLBACK');

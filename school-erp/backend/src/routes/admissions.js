@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { logAudit } = require('../utils/auditLog');
 router.use(authenticate);
 
 router.get('/', async (req, res) => {
@@ -91,6 +92,11 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'receptionist'), asy
     `, [status, notes || null, req.user.id, student?.id || null, req.params.id, req.user.school_id]);
 
     await client.query('COMMIT');
+    logAudit(req, {
+      action: status, entityType: 'admission', entityId: req.params.id,
+      entityLabel: `${admission.first_name} ${admission.last_name}`,
+      before: { status: admission.status }, after: { status, student_id: student?.id },
+    });
     res.json({ ...result.rows[0], student });
   } catch (err) {
     await client.query('ROLLBACK');

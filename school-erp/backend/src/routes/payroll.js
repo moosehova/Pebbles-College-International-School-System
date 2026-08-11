@@ -3,47 +3,13 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { logAudit } = require('../utils/auditLog');
+const { getStatutoryConfig, computePayrollItem } = require('../utils/payrollEngine');
 
 router.use(authenticate, authorize('admin','super_admin'));
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
-
-// Statutory rates (NAPSA ceiling, PAYE bands) live in payroll_statutory_config
-// so they can be corrected as ZRA updates them without a code deploy — see
-// GET/PUT /api/payroll/statutory-config. These are only a last-resort
-// fallback if a school somehow has no config row for the requested year.
-const FALLBACK_CONFIG = {
-  napsa_rate: 0.05,
-  napsa_ceiling: 1861.80,
-  paye_bands: [{ upTo: 5100, rate: 0 }, { upTo: 7100, rate: 0.20 }, { upTo: 9200, rate: 0.30 }, { upTo: null, rate: 0.37 }],
-};
-
-async function getStatutoryConfig(schoolId, year) {
-  const result = await pool.query(`
-    SELECT * FROM payroll_statutory_config WHERE school_id = $1 AND year <= $2
-    ORDER BY year DESC LIMIT 1
-  `, [schoolId, year]);
-  return result.rows[0] || FALLBACK_CONFIG;
-}
-
-const calculatePAYE = (taxableIncome, bands) => {
-  let tax = 0;
-  let lastCap = 0;
-  for (const band of bands) {
-    const cap = band.upTo === null ? Infinity : parseFloat(band.upTo);
-    if (taxableIncome <= lastCap) break;
-    const taxableInBand = Math.min(taxableIncome, cap) - lastCap;
-    if (taxableInBand > 0) tax += taxableInBand * parseFloat(band.rate);
-    lastCap = cap;
-  }
-  return tax;
-};
-
-const calculateNAPSA = (gross, config) => {
-  const contribution = gross * parseFloat(config.napsa_rate);
-  return Math.min(contribution, parseFloat(config.napsa_ceiling));
-};
 
 // GET /api/payroll/statutory-config?year=YYYY
 router.get('/statutory-config', async (req, res) => {
@@ -142,28 +108,31 @@ router.post('/generate', async (req, res) => {
       const basic = parseFloat(staff.basic_salary || 0);
       const extra = parseFloat(allowances[staff.id] || 0);
       const gross = basic + extra;
-      const napsa_employee = calculateNAPSA(gross, statutoryConfig);
-      const napsa_employer = calculateNAPSA(gross, statutoryConfig);
-      const paye = calculatePAYE(gross - napsa_employee, statutoryConfig.paye_bands);
-      const net = gross - napsa_employee - paye;
+      const { napsa_employee, napsa_employer, paye_tax, net_salary } = computePayrollItem(gross, statutoryConfig);
 
       const itemRes = await client.query(`
         INSERT INTO payroll_items
           (payroll_run_id, staff_id, basic_salary, allowances, gross_salary,
            napsa_employee, napsa_employer, paye_tax, net_salary)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *
-      `, [run.id, staff.id, basic, extra, gross, napsa_employee, napsa_employer, paye, net]);
+      `, [run.id, staff.id, basic, extra, gross, napsa_employee, napsa_employer, paye_tax, net_salary]);
       items.push(itemRes.rows[0]);
     }
 
     await client.query('COMMIT');
-    res.json({ run, items, summary: {
+    const summary = {
       staff_count: items.length,
       total_gross: items.reduce((s,i)=>s+parseFloat(i.gross_salary),0).toFixed(2),
       total_napsa: items.reduce((s,i)=>s+parseFloat(i.napsa_employee),0).toFixed(2),
       total_paye: items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
       total_net: items.reduce((s,i)=>s+parseFloat(i.net_salary),0).toFixed(2),
-    }});
+    };
+    logAudit(req, {
+      action: 'generate', entityType: 'payroll_run', entityId: run.id,
+      entityLabel: `${month}/${year} — ${items.length} staff`,
+      after: summary,
+    });
+    res.json({ run, items, summary });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
@@ -323,6 +292,11 @@ router.put('/:id/approve', async (req, res) => {
       WHERE id=$2 AND school_id=$3 RETURNING *
     `, [req.user.id, req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Payroll run not found' });
+    logAudit(req, {
+      action: 'approve', entityType: 'payroll_run', entityId: req.params.id,
+      entityLabel: `${result.rows[0].month}/${result.rows[0].year}`,
+      after: result.rows[0],
+    });
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: 'Server error' });

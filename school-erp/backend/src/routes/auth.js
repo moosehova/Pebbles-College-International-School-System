@@ -75,6 +75,60 @@ router.post('/login', [
   }
 });
 
+// Fixed mapping of demo role -> seeded demo account email. No passwords here —
+// the whole point of this endpoint is that the client never sees or sends one.
+// Controlled by DEMO_MODE env var so it can be switched off entirely for a
+// real (non-pilot) deployment without touching any other code.
+const DEMO_ACCOUNTS = {
+  super_admin: 'superadmin@pebblescollege.edu.zm',
+  principal: 'admin@pebblescollege.edu.zm',
+  registrar: 'reception@pebblescollege.edu.zm',
+  teacher: 'teacher@pebblescollege.edu.zm',
+  finance: 'finance@pebblescollege.edu.zm',
+  student: 'chipo@stmichaels.edu.zm',
+  driver: 'peter.driver@stmichaels.edu.zm',
+  librarian: 'librarian@pebblescollege.edu.zm',
+  parent: 'parent@stmichaels.edu.zm',
+};
+
+// POST /api/auth/demo-login — issues a real session for a seeded demo
+// account, no password involved anywhere in the exchange.
+router.post('/demo-login', async (req, res) => {
+  if (process.env.DEMO_MODE !== 'true') {
+    return res.status(404).json({ error: 'Demo mode is not enabled' });
+  }
+  const { role } = req.body;
+  const email = DEMO_ACCOUNTS[role];
+  if (!email) return res.status(400).json({ error: 'Unknown demo role' });
+
+  try {
+    const result = await pool.query(
+      `SELECT u.*, s.name as school_name FROM users u
+       LEFT JOIN schools s ON u.school_id = s.id
+       WHERE u.email = $1`, [email]
+    );
+    const user = result.rows[0];
+    if (!user || !user.is_active) return res.status(404).json({ error: 'Demo account not available' });
+
+    await pool.query('UPDATE users SET last_login = NOW() WHERE id = $1', [user.id]);
+
+    const token = jwt.sign(
+      { id: user.id, role: user.role, school_id: user.school_id },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    );
+
+    const csrfToken = setAuthCookies(res, token);
+    res.json({
+      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name },
+      csrfToken,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // POST /api/auth/forgot-password
 router.post('/forgot-password', [body('email').isEmail().normalizeEmail()], async (req, res) => {
   const errors = validationResult(req);

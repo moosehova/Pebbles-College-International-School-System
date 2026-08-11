@@ -22,6 +22,15 @@ export function AuthProvider({ children }) {
     return res.data.user
   }
 
+  // No password anywhere in this call — the server looks up the seeded demo
+  // account for the given role and issues a real session directly.
+  const demoLogin = async (role) => {
+    const res = await api.post('/auth/demo-login', { role })
+    setCsrfToken(res.data.csrfToken)
+    setUser(res.data.user)
+    return res.data.user
+  }
+
   const logout = async () => {
     try { await api.post('/auth/logout') } catch { /* clear local state regardless */ }
     setCsrfToken(null)
@@ -29,7 +38,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, login, demoLogin, logout, loading }}>
       {children}
     </AuthContext.Provider>
   )

@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+const { logAudit } = require('../utils/auditLog');
 
 router.use(authenticate);
 
@@ -160,6 +161,10 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
       first_name, last_name, gender, date_of_birth, address, is_active, photo_url,
       blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
     } = req.body;
+
+    const before = await pool.query('SELECT * FROM students WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    if (!before.rows[0]) return res.status(404).json({ error: 'Student not found' });
+
     const result = await pool.query(`
       UPDATE students SET first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, address=$5, is_active=$6,
         photo_url = COALESCE($9, photo_url),
@@ -171,7 +176,11 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
       blood_type || null, allergies || null, medical_conditions || null, medications || null, emergency_contact_name || null, emergency_contact_phone || null, medical_notes || null,
     ]);
 
-    if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+    logAudit(req, {
+      action: 'update', entityType: 'student', entityId: req.params.id,
+      entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}`,
+      before: before.rows[0], after: result.rows[0],
+    });
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
@@ -187,6 +196,10 @@ router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
       [req.params.id, req.user.school_id]
     );
     if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+    logAudit(req, {
+      action: 'archive', entityType: 'student', entityId: req.params.id,
+      entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}`,
+    });
     res.json({ message: 'Student archived', student: result.rows[0] });
   } catch (err) {
     console.error(err);
@@ -202,6 +215,10 @@ router.post('/:id/restore', authorize('admin', 'super_admin'), async (req, res) 
       [req.params.id, req.user.school_id]
     );
     if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+    logAudit(req, {
+      action: 'restore', entityType: 'student', entityId: req.params.id,
+      entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}`,
+    });
     res.json({ message: 'Student restored', student: result.rows[0] });
   } catch (err) {
     console.error(err);

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { SplashScreen } from '@capacitor/splash-screen'
@@ -6,52 +6,58 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { PdfPreviewProvider } from './context/PdfPreviewContext'
 import { ConfirmProvider } from './context/ConfirmContext'
 import Layout from './components/Shared/Layout'
+// Login/password pages stay eager — they're on the critical path for every
+// unauthenticated visit and are tiny. Everything behind a role (Admin/
+// Teacher/Parent/Student/Driver) is lazy-loaded per route so the initial
+// bundle only ships the code for the page actually being viewed.
 import Login from './pages/Login'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
-import AdminDashboard from './pages/Admin/Dashboard'
-import Students from './pages/Admin/Students'
-import Staff from './pages/Admin/Staff'
-import Fees from './pages/Admin/Fees'
-import Payroll from './pages/Admin/Payroll'
-import Admissions from './pages/Admin/Admissions'
-import Attendance from './pages/Admin/Attendance'
-import Grades from './pages/Admin/Grades'
-import Timetable from './pages/Admin/Timetable'
-import Notices from './pages/Admin/Notices'
-import Library from './pages/Admin/Library'
-import Classes from './pages/Admin/Classes'
-import Promotions from './pages/Admin/Promotions'
-import Calendar from './pages/Admin/Calendar'
-import ZraSmartInvoice from './pages/Admin/ZraSmartInvoice'
-import StaffAttendance from './pages/Admin/StaffAttendance'
-import TeacherDashboard from './pages/Teacher/Dashboard'
-import TeacherMyStudents from './pages/Teacher/MyStudents'
-import TeacherAttendance from './pages/Teacher/Attendance'
-import TeacherGrades from './pages/Teacher/Grades'
-import ParentDashboard from './pages/Parent/Dashboard'
-import ParentGrades from './pages/Parent/Grades'
-import ParentAttendance from './pages/Parent/Attendance'
-import ParentFees from './pages/Parent/Fees'
-import ParentNotices from './pages/Parent/Notices'
-import StudentDashboard from './pages/Student/Dashboard'
-import StudentGrades from './pages/Student/Grades'
-import StudentAttendance from './pages/Student/Attendance'
-import StudentTimetable from './pages/Student/Timetable'
-import StudentNotices from './pages/Student/Notices'
-import Transport from './pages/Admin/Transport'
-import ParentTransport from './pages/Parent/Transport'
-import DriverDashboard from './pages/Driver/Dashboard'
-import StudentProfile from './pages/Admin/StudentProfile'
-import StaffProfile from './pages/Admin/StaffProfile'
-import Leave from './pages/Admin/Leave'
-import TeacherLeave from './pages/Teacher/Leave'
-import StaffDocuments from './pages/Admin/StaffDocuments'
-import StaffRecords from './pages/Admin/StaffRecords'
-import Expenses from './pages/Admin/Expenses'
-import ChartOfAccounts from './pages/Admin/ChartOfAccounts'
-import JournalEntries from './pages/Admin/JournalEntries'
-import IncomeExpenditure from './pages/Admin/IncomeExpenditure'
+
+const AdminDashboard = lazy(() => import('./pages/Admin/Dashboard'))
+const Students = lazy(() => import('./pages/Admin/Students'))
+const Staff = lazy(() => import('./pages/Admin/Staff'))
+const Fees = lazy(() => import('./pages/Admin/Fees'))
+const Payroll = lazy(() => import('./pages/Admin/Payroll'))
+const Admissions = lazy(() => import('./pages/Admin/Admissions'))
+const Attendance = lazy(() => import('./pages/Admin/Attendance'))
+const Grades = lazy(() => import('./pages/Admin/Grades'))
+const Timetable = lazy(() => import('./pages/Admin/Timetable'))
+const Notices = lazy(() => import('./pages/Admin/Notices'))
+const Library = lazy(() => import('./pages/Admin/Library'))
+const Classes = lazy(() => import('./pages/Admin/Classes'))
+const Promotions = lazy(() => import('./pages/Admin/Promotions'))
+const Calendar = lazy(() => import('./pages/Admin/Calendar'))
+const ZraSmartInvoice = lazy(() => import('./pages/Admin/ZraSmartInvoice'))
+const AuditLog = lazy(() => import('./pages/Admin/AuditLog'))
+const StaffAttendance = lazy(() => import('./pages/Admin/StaffAttendance'))
+const TeacherDashboard = lazy(() => import('./pages/Teacher/Dashboard'))
+const TeacherMyStudents = lazy(() => import('./pages/Teacher/MyStudents'))
+const TeacherAttendance = lazy(() => import('./pages/Teacher/Attendance'))
+const TeacherGrades = lazy(() => import('./pages/Teacher/Grades'))
+const ParentDashboard = lazy(() => import('./pages/Parent/Dashboard'))
+const ParentGrades = lazy(() => import('./pages/Parent/Grades'))
+const ParentAttendance = lazy(() => import('./pages/Parent/Attendance'))
+const ParentFees = lazy(() => import('./pages/Parent/Fees'))
+const ParentNotices = lazy(() => import('./pages/Parent/Notices'))
+const StudentDashboard = lazy(() => import('./pages/Student/Dashboard'))
+const StudentGrades = lazy(() => import('./pages/Student/Grades'))
+const StudentAttendance = lazy(() => import('./pages/Student/Attendance'))
+const StudentTimetable = lazy(() => import('./pages/Student/Timetable'))
+const StudentNotices = lazy(() => import('./pages/Student/Notices'))
+const Transport = lazy(() => import('./pages/Admin/Transport'))
+const ParentTransport = lazy(() => import('./pages/Parent/Transport'))
+const DriverDashboard = lazy(() => import('./pages/Driver/Dashboard'))
+const StudentProfile = lazy(() => import('./pages/Admin/StudentProfile'))
+const StaffProfile = lazy(() => import('./pages/Admin/StaffProfile'))
+const Leave = lazy(() => import('./pages/Admin/Leave'))
+const TeacherLeave = lazy(() => import('./pages/Teacher/Leave'))
+const StaffDocuments = lazy(() => import('./pages/Admin/StaffDocuments'))
+const StaffRecords = lazy(() => import('./pages/Admin/StaffRecords'))
+const Expenses = lazy(() => import('./pages/Admin/Expenses'))
+const ChartOfAccounts = lazy(() => import('./pages/Admin/ChartOfAccounts'))
+const JournalEntries = lazy(() => import('./pages/Admin/JournalEntries'))
+const IncomeExpenditure = lazy(() => import('./pages/Admin/IncomeExpenditure'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -96,6 +102,7 @@ export default function App() {
       <ConfirmProvider>
       <PdfPreviewProvider>
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
+      <Suspense fallback={<div className="loading">Loading...</div>}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -130,6 +137,7 @@ export default function App() {
           <Route path="journal-entries" element={<JournalEntries />} />
           <Route path="income-expenditure" element={<IncomeExpenditure />} />
           <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
+          <Route path="audit-log" element={<AuditLog />} />
         </Route>
 
         {/* Teacher */}
@@ -185,6 +193,7 @@ export default function App() {
 
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
+      </Suspense>
       </PdfPreviewProvider>
       </ConfirmProvider>
     </AuthProvider>

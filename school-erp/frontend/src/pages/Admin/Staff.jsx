@@ -5,13 +5,6 @@ import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
 
-const DEMO = [
-  { id:'1', staff_number:'STF-001', first_name:'James', last_name:'Banda', position:'HOD Mathematics', department:'Mathematics', phone:'+260 977 001001', basic_salary:8500, is_active:true, employment_type:'permanent' },
-  { id:'2', staff_number:'STF-002', first_name:'Agnes', last_name:'Mutale', position:'English Teacher', department:'Languages', phone:'+260 966 002002', basic_salary:6800, is_active:true, employment_type:'permanent' },
-  { id:'3', staff_number:'STF-003', first_name:'Kennedy', last_name:'Phiri', position:'Science Teacher', department:'Sciences', phone:'+260 955 003003', basic_salary:7200, is_active:false, employment_type:'permanent' },
-  { id:'4', staff_number:'STF-004', first_name:'Patricia', last_name:'Zulu', position:'Class Teacher', department:'Primary', phone:'+260 979 004004', basic_salary:5500, is_active:true, employment_type:'contract' },
-]
-
 export default function Staff() {
   const navigate = useNavigate()
   const [staff, setStaff] = useState([])
@@ -20,7 +13,7 @@ export default function Staff() {
   const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'teacher' })
 
   useEffect(() => {
-    api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff(DEMO)).finally(() => setLoading(false))
+    api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
   }, [])
 
   const handleCreate = async (e) => {

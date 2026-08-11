@@ -140,6 +140,7 @@ CREATE TABLE students (
   emergency_contact_name VARCHAR(150),
   emergency_contact_phone VARCHAR(20),
   medical_notes TEXT,
+  house VARCHAR(30),
   created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -654,6 +655,27 @@ CREATE INDEX idx_expenses_school_date ON expenses(school_id, expense_date);
 CREATE INDEX idx_journal_lines_entry ON journal_lines(journal_entry_id);
 CREATE INDEX idx_journal_lines_account ON journal_lines(account_id);
 CREATE INDEX idx_accounts_school ON accounts(school_id);
+
+-- ── AUDIT LOG ────────────────────────────────────────
+-- Who changed what, from what to what, on every critical business mutation
+-- (students, fees, grades, payroll, admissions). before_data/after_data hold
+-- just the fields that actually changed, not full row dumps.
+CREATE TABLE audit_logs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id),
+  user_email VARCHAR(150),
+  action VARCHAR(50) NOT NULL,
+  entity_type VARCHAR(50) NOT NULL,
+  entity_id UUID,
+  entity_label VARCHAR(200),
+  before_data JSONB,
+  after_data JSONB,
+  ip_address VARCHAR(64),
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_audit_logs_school_date ON audit_logs(school_id, created_at DESC);
+CREATE INDEX idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 
 -- ── SEED: Demo school & super admin ──────────────────
 INSERT INTO schools (id, name, address, phone, email, latitude, longitude, geofence_radius_m)

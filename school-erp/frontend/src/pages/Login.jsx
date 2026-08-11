@@ -1,26 +1,30 @@
 import { useState, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { ShieldCheck, GraduationCap, Users, Bus, Contact, BookOpen, UserRound } from 'lucide-react'
+import { ShieldCheck, Landmark, ClipboardList, GraduationCap, Wallet, Users, Bus, BookOpen, UserRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
 import logo from '../assets/pebbles-logo.svg'
 
 const ROLE_ROUTES = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', receptionist: '/receptionist', librarian: '/librarian' }
 
-// Prefills the email field only — never a password. Credentials must never be
-// compiled into the frontend bundle (anyone can read shipped JS).
+// email is only used as a fallback prefill if the server's Demo Mode is off —
+// the primary path (demoLogin) never sends or receives a password at all.
+// `role` here is a demo persona key (see backend DEMO_ACCOUNTS), not
+// necessarily the same as the account's actual database role.
 const QUICK_ROLES = [
-  { role: 'admin', label: 'Admin', icon: ShieldCheck, email: 'admin@pebblescollege.edu.zm' },
-  { role: 'teacher', label: 'Teacher', icon: GraduationCap, email: 'grace@stmichaels.edu.zm' },
+  { role: 'super_admin', label: 'Super Admin', icon: ShieldCheck, email: 'superadmin@pebblescollege.edu.zm' },
+  { role: 'principal', label: 'Principal', icon: Landmark, email: 'admin@pebblescollege.edu.zm' },
+  { role: 'registrar', label: 'Registrar', icon: ClipboardList, email: 'reception@pebblescollege.edu.zm' },
+  { role: 'teacher', label: 'Teacher', icon: GraduationCap, email: 'teacher@pebblescollege.edu.zm' },
+  { role: 'finance', label: 'Finance Officer', icon: Wallet, email: 'finance@pebblescollege.edu.zm' },
+  { role: 'parent', label: 'Parent', icon: Users, email: 'parent@stmichaels.edu.zm' },
   { role: 'student', label: 'Student', icon: UserRound, email: 'chipo@stmichaels.edu.zm' },
-  { role: 'receptionist', label: 'Receptionist', icon: Contact, email: 'reception@pebblescollege.edu.zm' },
   { role: 'driver', label: 'Driver', icon: Bus, email: 'peter.driver@stmichaels.edu.zm' },
   { role: 'librarian', label: 'Librarian', icon: BookOpen, email: 'librarian@pebblescollege.edu.zm' },
-  { role: 'parent', label: 'Parent', icon: Users, email: 'parent@stmichaels.edu.zm' },
 ]
 
 export default function Login() {
-  const { login } = useAuth()
+  const { login, demoLogin } = useAuth()
   const navigate = useNavigate()
   const [form, setForm] = useState({ email: '', password: '' })
   const [loading, setLoading] = useState(false)
@@ -45,10 +49,24 @@ export default function Login() {
     }
   }
 
-  const handleSelectRole = (r) => {
+  const handleSelectRole = async (r) => {
     setSelectedRole(r.role)
-    setForm({ ...form, email: r.email })
-    passwordRef.current?.focus()
+    try {
+      const user = await demoLogin(r.role)
+      navigate(ROLE_ROUTES[user.role] || '/admin')
+      toast.success(`Signed in as ${r.label} (demo)`)
+    } catch (err) {
+      if (err.response?.status === 404) {
+        // Demo Mode is off on this deployment — fall back to just prefilling
+        // the email so the button is still useful, real password required.
+        setForm({ ...form, email: r.email })
+        passwordRef.current?.focus()
+      } else {
+        toast.error(err.response?.data?.error || 'Demo login failed')
+      }
+    } finally {
+      setSelectedRole(null)
+    }
   }
 
   return (
@@ -69,26 +87,29 @@ export default function Login() {
           <p style={{ color: 'rgba(255,255,255,.5)', fontSize: 13, marginTop: 6 }}>School Management System</p>
         </div>
 
-        {/* Quick role select — prefills the email field only; you still need the real password */}
+        {/* Demo Mode role select — issues a real server-side session for the seeded
+            demo account, no password ever sent to or stored in the browser */}
         <div style={{ marginBottom: 16 }}>
-          <p style={{ color: 'rgba(255,255,255,.5)', fontSize: 12, marginBottom: 10, textAlign: 'center' }}>Sign in as</p>
+          <p style={{ color: 'rgba(255,255,255,.5)', fontSize: 12, marginBottom: 10, textAlign: 'center' }}>Sign in as (Demo Mode)</p>
           <div className="quick-role-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
             {QUICK_ROLES.map(r => (
               <button
                 key={r.role}
                 type="button"
                 onClick={() => handleSelectRole(r)}
+                disabled={selectedRole !== null}
                 style={{
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
                   padding: '12px 6px', borderRadius: 10,
                   border: selectedRole === r.role ? '1px solid rgba(255,255,255,.5)' : '1px solid rgba(255,255,255,.12)',
                   background: selectedRole === r.role ? 'rgba(255,255,255,.14)' : 'rgba(255,255,255,.06)',
-                  color: '#fff', cursor: 'pointer', transition: 'all .15s',
+                  color: '#fff', cursor: selectedRole ? 'default' : 'pointer',
+                  opacity: selectedRole && selectedRole !== r.role ? 0.4 : 1, transition: 'all .15s',
                   transform: 'translateZ(0)', WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden',
                 }}
               >
                 <r.icon size={18} strokeWidth={1.75} />
-                <span style={{ fontSize: 11, fontWeight: 600 }}>{r.label}</span>
+                <span style={{ fontSize: 11, fontWeight: 600 }}>{selectedRole === r.role ? '...' : r.label}</span>
               </button>
             ))}
           </div>

@@ -4,6 +4,7 @@ const QRCode = require('qrcode');
 const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
 const zra = require('../services/zraService');
+const { logAudit } = require('../utils/auditLog');
 
 router.use(authenticate);
 
@@ -159,6 +160,12 @@ router.post('/payment', authorize('admin','super_admin'), async (req, res) => {
 
     await client.query('COMMIT');
     res.status(201).json({ payment: paymentRes.rows[0], invoice: invoiceRes.rows[0] });
+
+    logAudit(req, {
+      action: 'create', entityType: 'fee_payment', entityId: paymentRes.rows[0].id,
+      entityLabel: `K ${amt.toFixed(2)} — ${invoiceRes.rows[0].fee_type}`,
+      after: paymentRes.rows[0],
+    });
 
     // Fire-and-forget: report the sale to ZRA if VSDC is configured. The
     // response is already sent above, so nothing here can affect the

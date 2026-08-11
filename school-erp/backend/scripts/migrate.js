@@ -67,6 +67,76 @@ async function runPatches(client) {
     ALTER TABLE fee_payments ADD COLUMN IF NOT EXISTS zra_qr_url TEXT;
     ALTER TABLE fee_payments ADD COLUMN IF NOT EXISTS zra_synced_at TIMESTAMP;
     ALTER TABLE fee_payments ADD COLUMN IF NOT EXISTS zra_sync_error TEXT;
+
+    CREATE TABLE IF NOT EXISTS calendar_events (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      title VARCHAR(200) NOT NULL,
+      description TEXT,
+      event_date DATE NOT NULL,
+      end_date DATE,
+      type VARCHAR(20) DEFAULT 'other' CHECK (type IN ('holiday','exam','meeting','sports','event','other')),
+      audience VARCHAR(20) DEFAULT 'all' CHECK (audience IN ('all','students','parents','staff','admin')),
+      class_id UUID REFERENCES classes(id),
+      created_by UUID REFERENCES users(id),
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_calendar_events_school_date ON calendar_events(school_id, event_date);
+
+    CREATE TABLE IF NOT EXISTS vehicles (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      plate_number VARCHAR(30) NOT NULL,
+      capacity INTEGER DEFAULT 30,
+      driver_user_id UUID REFERENCES users(id),
+      driver_name VARCHAR(150),
+      driver_phone VARCHAR(20),
+      is_active BOOLEAN DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS bus_routes (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      vehicle_id UUID REFERENCES vehicles(id),
+      name VARCHAR(150) NOT NULL,
+      description TEXT,
+      monthly_fee DECIMAL(10,2) DEFAULT 0,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS route_stops (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      route_id UUID REFERENCES bus_routes(id) ON DELETE CASCADE,
+      name VARCHAR(150) NOT NULL,
+      latitude DECIMAL(10,7),
+      longitude DECIMAL(10,7),
+      sequence_order INTEGER DEFAULT 0,
+      pickup_time TIME
+    );
+    CREATE TABLE IF NOT EXISTS student_transport (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      student_id UUID REFERENCES students(id) ON DELETE CASCADE,
+      route_id UUID REFERENCES bus_routes(id),
+      stop_id UUID REFERENCES route_stops(id),
+      is_active BOOLEAN DEFAULT true,
+      UNIQUE(student_id)
+    );
+    CREATE TABLE IF NOT EXISTS transport_manifest (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      route_id UUID REFERENCES bus_routes(id) ON DELETE CASCADE,
+      student_id UUID REFERENCES students(id) ON DELETE CASCADE,
+      date DATE NOT NULL DEFAULT CURRENT_DATE,
+      boarded_at TIMESTAMP,
+      dropped_at TIMESTAMP,
+      marked_by UUID REFERENCES users(id),
+      UNIQUE(student_id, date)
+    );
+    CREATE TABLE IF NOT EXISTS vehicle_locations (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      vehicle_id UUID REFERENCES vehicles(id) ON DELETE CASCADE,
+      latitude DECIMAL(10,7) NOT NULL,
+      longitude DECIMAL(10,7) NOT NULL,
+      recorded_at TIMESTAMP DEFAULT NOW()
+    );
   `);
   console.log('[migrate] Patches applied.');
 }

@@ -50,6 +50,23 @@ router.post('/vehicles', authorize('admin', 'super_admin'), async (req, res) => 
   } finally { client.release(); }
 });
 
+router.put('/vehicles/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { plate_number, capacity, driver_name, driver_phone, is_active } = req.body;
+    const result = await pool.query(`
+      UPDATE vehicles SET
+        plate_number = COALESCE($1, plate_number),
+        capacity = COALESCE($2, capacity),
+        driver_name = $3,
+        driver_phone = $4,
+        is_active = COALESCE($5, is_active)
+      WHERE id = $6 AND school_id = $7 RETURNING *
+    `, [plate_number, capacity ? parseInt(capacity) : null, driver_name, driver_phone, is_active, req.params.id, req.user.school_id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Vehicle not found' });
+    res.json(result.rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
 // ── ROUTES + STOPS (admin) ──────────────────────────
 router.get('/routes', authorize('admin', 'super_admin'), async (req, res) => {
   try {
@@ -82,6 +99,22 @@ router.post('/routes', authorize('admin', 'super_admin'), async (req, res) => {
     `, [req.user.school_id, vehicle_id || null, name, description, parseFloat(monthly_fee) || 0]);
     res.status(201).json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+router.put('/routes/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const { name, description, vehicle_id, monthly_fee } = req.body;
+    const result = await pool.query(`
+      UPDATE bus_routes SET
+        name = COALESCE($1, name),
+        description = $2,
+        vehicle_id = $3,
+        monthly_fee = COALESCE($4, monthly_fee)
+      WHERE id = $5 AND school_id = $6 RETURNING *
+    `, [name, description, vehicle_id || null, monthly_fee !== undefined ? parseFloat(monthly_fee) : null, req.params.id, req.user.school_id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Route not found' });
+    res.json(result.rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 
 router.post('/routes/:id/stops', authorize('admin', 'super_admin'), async (req, res) => {

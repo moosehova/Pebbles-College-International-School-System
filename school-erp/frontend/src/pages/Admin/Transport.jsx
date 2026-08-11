@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Pencil } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
+
+const EMPTY_VEHICLE = { plate_number: '', capacity: 30, driver_name: '', driver_phone: '', driver_email: '', driver_password: '' }
+const EMPTY_ROUTE = { name: '', description: '', vehicle_id: '', monthly_fee: '' }
 
 export default function Transport() {
   const [vehicles, setVehicles] = useState([])
@@ -10,10 +13,12 @@ export default function Transport() {
   const [students, setStudents] = useState([])
 
   const [showVehicleForm, setShowVehicleForm] = useState(false)
-  const [vehicleForm, setVehicleForm] = useState({ plate_number: '', capacity: 30, driver_name: '', driver_phone: '', driver_email: '', driver_password: '' })
+  const [editingVehicleId, setEditingVehicleId] = useState(null)
+  const [vehicleForm, setVehicleForm] = useState(EMPTY_VEHICLE)
 
   const [showRouteForm, setShowRouteForm] = useState(false)
-  const [routeForm, setRouteForm] = useState({ name: '', description: '', vehicle_id: '', monthly_fee: '' })
+  const [editingRouteId, setEditingRouteId] = useState(null)
+  const [routeForm, setRouteForm] = useState(EMPTY_ROUTE)
 
   const [stopForms, setStopForms] = useState({}) // routeId -> { name, latitude, longitude, pickup_time }
 
@@ -28,26 +33,50 @@ export default function Transport() {
   useEffect(() => { load() }, [])
   useEffect(() => { api.get('/students', { params: { limit: 500 } }).then(r => setStudents(r.data.students)).catch(() => setStudents([])) }, [])
 
-  const handleAddVehicle = async (e) => {
+  const handleSaveVehicle = async (e) => {
     e.preventDefault()
     try {
-      await api.post('/transport/vehicles', vehicleForm)
-      toast.success('Vehicle added')
+      if (editingVehicleId) {
+        await api.put(`/transport/vehicles/${editingVehicleId}`, vehicleForm)
+        toast.success('Vehicle updated')
+      } else {
+        await api.post('/transport/vehicles', vehicleForm)
+        toast.success('Vehicle added')
+      }
       setShowVehicleForm(false)
-      setVehicleForm({ plate_number: '', capacity: 30, driver_name: '', driver_phone: '', driver_email: '', driver_password: '' })
+      setEditingVehicleId(null)
+      setVehicleForm(EMPTY_VEHICLE)
       load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add vehicle') }
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save vehicle') }
   }
 
-  const handleAddRoute = async (e) => {
+  const startEditVehicle = (v) => {
+    setEditingVehicleId(v.id)
+    setVehicleForm({ plate_number: v.plate_number, capacity: v.capacity, driver_name: v.driver_name || '', driver_phone: v.driver_phone || '', driver_email: '', driver_password: '' })
+    setShowVehicleForm(true)
+  }
+
+  const handleSaveRoute = async (e) => {
     e.preventDefault()
     try {
-      await api.post('/transport/routes', routeForm)
-      toast.success('Route created')
+      if (editingRouteId) {
+        await api.put(`/transport/routes/${editingRouteId}`, routeForm)
+        toast.success('Route updated')
+      } else {
+        await api.post('/transport/routes', routeForm)
+        toast.success('Route created')
+      }
       setShowRouteForm(false)
-      setRouteForm({ name: '', description: '', vehicle_id: '', monthly_fee: '' })
+      setEditingRouteId(null)
+      setRouteForm(EMPTY_ROUTE)
       load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to create route') }
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save route') }
+  }
+
+  const startEditRoute = (r) => {
+    setEditingRouteId(r.id)
+    setRouteForm({ name: r.name, description: r.description || '', vehicle_id: r.vehicle_id || '', monthly_fee: r.monthly_fee || '' })
+    setShowRouteForm(true)
   }
 
   const handleAddStop = async (routeId, e) => {
@@ -89,16 +118,16 @@ export default function Transport() {
           <p className="page-subtitle">Fleet, routes & live bus tracking</p>
         </div>
         <div className="flex gap-2">
-          <button className="btn btn-secondary" onClick={() => setShowRouteForm(!showRouteForm)}><Plus size={15} strokeWidth={2} /> Add route</button>
-          <button className="btn btn-primary" onClick={() => setShowVehicleForm(!showVehicleForm)}><Plus size={15} strokeWidth={2} /> Add vehicle</button>
+          <button className="btn btn-secondary" onClick={() => { setEditingRouteId(null); setRouteForm(EMPTY_ROUTE); setShowRouteForm(!showRouteForm) }}><Plus size={15} strokeWidth={2} /> Add route</button>
+          <button className="btn btn-primary" onClick={() => { setEditingVehicleId(null); setVehicleForm(EMPTY_VEHICLE); setShowVehicleForm(!showVehicleForm) }}><Plus size={15} strokeWidth={2} /> Add vehicle</button>
         </div>
       </div>
 
       {showVehicleForm && (
         <div className="card mb-4">
-          <div className="card-header"><span className="card-title">Add Vehicle</span></div>
+          <div className="card-header"><span className="card-title">{editingVehicleId ? 'Edit Vehicle' : 'Add Vehicle'}</span></div>
           <div className="card-body">
-            <form onSubmit={handleAddVehicle}>
+            <form onSubmit={handleSaveVehicle}>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Plate Number *</label><input className="form-control" required value={vehicleForm.plate_number} onChange={e => setVehicleForm({ ...vehicleForm, plate_number: e.target.value })} /></div>
                 <div className="form-group"><label className="form-label">Capacity</label><input className="form-control" type="number" value={vehicleForm.capacity} onChange={e => setVehicleForm({ ...vehicleForm, capacity: e.target.value })} /></div>
@@ -107,13 +136,15 @@ export default function Transport() {
                 <div className="form-group"><label className="form-label">Driver Name</label><input className="form-control" value={vehicleForm.driver_name} onChange={e => setVehicleForm({ ...vehicleForm, driver_name: e.target.value })} /></div>
                 <div className="form-group"><label className="form-label">Driver Phone</label><input className="form-control" value={vehicleForm.driver_phone} onChange={e => setVehicleForm({ ...vehicleForm, driver_phone: e.target.value })} /></div>
               </div>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">Driver Portal Email</label><input className="form-control" type="email" placeholder="driver@school.edu.zm" value={vehicleForm.driver_email} onChange={e => setVehicleForm({ ...vehicleForm, driver_email: e.target.value })} /></div>
-                <div className="form-group"><label className="form-label">Driver Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={vehicleForm.driver_password} onChange={e => setVehicleForm({ ...vehicleForm, driver_password: e.target.value })} /></div>
-              </div>
+              {!editingVehicleId && (
+                <div className="form-row">
+                  <div className="form-group"><label className="form-label">Driver Portal Email</label><input className="form-control" type="email" placeholder="driver@school.edu.zm" value={vehicleForm.driver_email} onChange={e => setVehicleForm({ ...vehicleForm, driver_email: e.target.value })} /></div>
+                  <div className="form-group"><label className="form-label">Driver Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={vehicleForm.driver_password} onChange={e => setVehicleForm({ ...vehicleForm, driver_password: e.target.value })} /></div>
+                </div>
+              )}
               <div className="flex gap-2">
-                <button type="submit" className="btn btn-primary">Add vehicle</button>
-                <button type="button" className="btn btn-ghost" onClick={() => setShowVehicleForm(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">{editingVehicleId ? 'Save changes' : 'Add vehicle'}</button>
+                <button type="button" className="btn btn-ghost" onClick={() => { setShowVehicleForm(false); setEditingVehicleId(null) }}>Cancel</button>
               </div>
             </form>
           </div>
@@ -122,9 +153,9 @@ export default function Transport() {
 
       {showRouteForm && (
         <div className="card mb-4">
-          <div className="card-header"><span className="card-title">Add Route</span></div>
+          <div className="card-header"><span className="card-title">{editingRouteId ? 'Edit Route' : 'Add Route'}</span></div>
           <div className="card-body">
-            <form onSubmit={handleAddRoute}>
+            <form onSubmit={handleSaveRoute}>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Route Name *</label><input className="form-control" placeholder="e.g. Route A — Kabulonga" required value={routeForm.name} onChange={e => setRouteForm({ ...routeForm, name: e.target.value })} /></div>
                 <div className="form-group">
@@ -140,8 +171,8 @@ export default function Transport() {
                 <div className="form-group"><label className="form-label">Monthly Fee (ZMW)</label><input className="form-control" type="number" min={0} placeholder="0 = no charge" value={routeForm.monthly_fee} onChange={e => setRouteForm({ ...routeForm, monthly_fee: e.target.value })} /></div>
               </div>
               <div className="flex gap-2">
-                <button type="submit" className="btn btn-primary">Create route</button>
-                <button type="button" className="btn btn-ghost" onClick={() => setShowRouteForm(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">{editingRouteId ? 'Save changes' : 'Create route'}</button>
+                <button type="button" className="btn btn-ghost" onClick={() => { setShowRouteForm(false); setEditingRouteId(null) }}>Cancel</button>
               </div>
             </form>
           </div>
@@ -152,10 +183,10 @@ export default function Transport() {
         <div className="card-header"><span className="card-title">Fleet</span></div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Plate</th><th>Driver</th><th>Phone</th><th>Capacity</th><th>Route</th></tr></thead>
+            <thead><tr><th>Plate</th><th>Driver</th><th>Phone</th><th>Capacity</th><th>Route</th><th></th></tr></thead>
             <tbody>
               {vehicles.length === 0 ? (
-                <tr><td colSpan={5} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No vehicles yet</td></tr>
+                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No vehicles yet</td></tr>
               ) : vehicles.map(v => (
                 <tr key={v.id}>
                   <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{v.plate_number}</td>
@@ -163,6 +194,7 @@ export default function Transport() {
                   <td style={{ fontSize: 12 }}>{v.driver_phone || '—'}</td>
                   <td>{v.capacity}</td>
                   <td>{v.route_name ? <span className="badge badge-blue">{v.route_name}</span> : <span className="text-muted text-sm">Unassigned</span>}</td>
+                  <td><button className="btn btn-ghost btn-sm" onClick={() => startEditVehicle(v)}><Pencil size={13} strokeWidth={2} /> Edit</button></td>
                 </tr>
               ))}
             </tbody>
@@ -183,6 +215,7 @@ export default function Transport() {
                   {r.plate_number && <span className="badge badge-blue" style={{ marginLeft: 8 }}>{r.plate_number}</span>}
                   {parseFloat(r.monthly_fee) > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>K {parseFloat(r.monthly_fee).toLocaleString()}/term</span>}
                 </div>
+                <button className="btn btn-ghost btn-sm" onClick={() => startEditRoute(r)}><Pencil size={13} strokeWidth={2} /> Edit</button>
               </div>
               {r.stops.length > 0 && (
                 <div style={{ marginBottom: 10 }}>

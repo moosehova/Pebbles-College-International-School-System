@@ -22,6 +22,7 @@ import Library from './pages/Admin/Library'
 import Classes from './pages/Admin/Classes'
 import Promotions from './pages/Admin/Promotions'
 import Calendar from './pages/Admin/Calendar'
+import ZraSmartInvoice from './pages/Admin/ZraSmartInvoice'
 import StaffAttendance from './pages/Admin/StaffAttendance'
 import TeacherDashboard from './pages/Teacher/Dashboard'
 import TeacherMyStudents from './pages/Teacher/MyStudents'
@@ -126,6 +127,7 @@ export default function App() {
           <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
           <Route path="journal-entries" element={<JournalEntries />} />
           <Route path="income-expenditure" element={<IncomeExpenditure />} />
+          <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
         </Route>
 
         {/* Teacher */}

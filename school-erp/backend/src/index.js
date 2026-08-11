@@ -27,6 +27,7 @@ const transportRoutes = require('./routes/transport');
 const hrRoutes = require('./routes/hr');
 const accountsRoutes = require('./routes/accounts');
 const calendarRoutes = require('./routes/calendar');
+const zraRoutes = require('./routes/zra');
 
 const app = express();
 
@@ -84,6 +85,7 @@ app.use('/api/transport', transportRoutes);
 app.use('/api/hr', hrRoutes);
 app.use('/api/accounts', accountsRoutes);
 app.use('/api/calendar', calendarRoutes);
+app.use('/api/zra', zraRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }));

@@ -9,6 +9,7 @@ export default function Fees() {
   const [summary, setSummary] = useState(null)
   const [payments, setPayments] = useState([])
   const [structures, setStructures] = useState([])
+  const [zraEnabled, setZraEnabled] = useState(false)
   const [gradeLevels, setGradeLevels] = useState([])
   const [showStructureForm, setShowStructureForm] = useState(false)
   const [structureForm, setStructureForm] = useState({ grade_level_id: '', fee_type: 'Tuition Fee', amount: '', is_mandatory: true })
@@ -19,6 +20,7 @@ export default function Fees() {
     api.get('/fees/payments').catch(() => setPayments([])).then(r => r?.data && setPayments(r.data))
     api.get('/fees/structures').catch(() => setStructures([])).then(r => r?.data && setStructures(r.data))
     api.get('/classes/grade-levels').catch(() => setGradeLevels([])).then(r => r?.data && setGradeLevels(r.data))
+    api.get('/zra/status').catch(() => null).then(r => setZraEnabled(!!r?.data?.initialized))
   }
 
   useEffect(() => { load() }, [])
@@ -66,6 +68,14 @@ export default function Fees() {
 
   const handleExportCsv = () => downloadBlob('/fees/payments/export.csv', `fee-payments-${new Date().toISOString().split('T')[0]}.csv`)
   const handleReceipt = (p) => previewPdf(`/fees/payments/${p.id}/receipt.pdf`, `receipt-${p.reference_number || p.id}.pdf`)
+
+  const handleZraResync = async (p) => {
+    try {
+      await api.post(`/fees/payments/${p.id}/zra-resync`)
+      toast.success('ZRA resync attempted')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'ZRA resync failed') }
+  }
 
   return (
     <div>
@@ -156,7 +166,7 @@ export default function Fees() {
         </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Date</th><th>Student</th><th>ID</th><th>Fee Type</th><th>Amount</th><th>Method</th><th>Reference</th><th>Receipt</th></tr></thead>
+            <thead><tr><th>Date</th><th>Student</th><th>ID</th><th>Fee Type</th><th>Amount</th><th>Method</th><th>Reference</th>{zraEnabled && <th>ZRA</th>}<th>Receipt</th></tr></thead>
             <tbody>
               {payments.map(p => (
                 <tr key={p.id}>
@@ -167,6 +177,15 @@ export default function Fees() {
                   <td style={{ fontWeight: 700, color: 'var(--ink)' }}>K {parseFloat(p.amount).toLocaleString()}</td>
                   <td><span className="badge badge-blue">{p.payment_method}</span></td>
                   <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{p.reference_number}</td>
+                  {zraEnabled && (
+                    <td>
+                      {p.zra_synced_at ? (
+                        <span className="badge badge-green">Synced</span>
+                      ) : (
+                        <button className="btn btn-ghost btn-sm" title={p.zra_sync_error || 'Not yet synced'} onClick={() => handleZraResync(p)}>Resync</button>
+                      )}
+                    </td>
+                  )}
                   <td><button className="btn btn-ghost btn-sm" onClick={() => handleReceipt(p)}><Eye size={13} strokeWidth={2} /> Preview</button></td>
                 </tr>
               ))}

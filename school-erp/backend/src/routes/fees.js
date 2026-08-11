@@ -1,9 +1,39 @@
 const router = require('express').Router();
 const PDFDocument = require('pdfkit');
+const QRCode = require('qrcode');
 const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+const zra = require('../services/zraService');
 
 router.use(authenticate);
+
+// Best-effort ZRA sale submission — never throws, always resolves.
+// Called after a payment is committed; failures are recorded on the
+// payment row so an admin can retry via the resync endpoint.
+async function syncPaymentToZra(schoolId, payment, studentName, feeType) {
+  try {
+    const settings = await zra.getSettings(schoolId);
+    if (!zra.isInitialized(settings)) return;
+
+    const result = await zra.submitSale(settings, {
+      amount: payment.amount,
+      payment_method: payment.payment_method,
+      student_name: studentName,
+      fee_type: feeType,
+    });
+
+    await pool.query(`
+      UPDATE fee_payments SET
+        zra_rcpt_no = $1, zra_intrl_data = $2, zra_rcpt_sign = $3,
+        zra_sdc_id = $4, zra_mrc_no = $5, zra_synced_at = NOW(), zra_sync_error = NULL
+      WHERE id = $6
+    `, [result.rcptNo, result.intrlData, result.rcptSign, result.sdcId, result.mrcNo, payment.id]);
+
+    await pool.query('UPDATE zra_settings SET last_sales_no = $1 WHERE school_id = $2', [result.invcNo, schoolId]);
+  } catch (err) {
+    await pool.query('UPDATE fee_payments SET zra_sync_error = $1 WHERE id = $2', [err.message, payment.id]).catch(() => {});
+  }
+}
 
 const csvCell = (v) => {
   const s = v === null || v === undefined ? '' : String(v);
@@ -96,11 +126,47 @@ router.post('/payment', authorize('admin','super_admin'), async (req, res) => {
 
     await client.query('COMMIT');
     res.status(201).json({ payment: paymentRes.rows[0], invoice: invoiceRes.rows[0] });
+
+    // Fire-and-forget: report the sale to ZRA if VSDC is configured. The
+    // response is already sent above, so nothing here can affect the
+    // client-visible payment result — a ZRA outage never blocks fee
+    // collection, it just leaves zra_synced_at null for later retry.
+    pool.query('SELECT first_name, last_name, school_id FROM students WHERE id = $1', [student_id])
+      .then(studentRes => {
+        const student = studentRes.rows[0];
+        if (student) {
+          return syncPaymentToZra(student.school_id, paymentRes.rows[0], `${student.first_name} ${student.last_name}`, invoiceRes.rows[0]?.fee_type);
+        }
+      })
+      .catch(err => console.error('ZRA sync lookup failed:', err.message));
   } catch (err) {
     await client.query('ROLLBACK');
     res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();
+  }
+});
+
+// POST /api/fees/payments/:id/zra-resync — retry ZRA submission for a payment
+router.post('/payments/:id/zra-resync', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT fp.*, s.first_name, s.last_name, s.school_id, fi.fee_type
+      FROM fee_payments fp
+      JOIN students s ON s.id = fp.student_id
+      JOIN fee_invoices fi ON fi.id = fp.invoice_id
+      WHERE fp.id = $1 AND s.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+    const p = result.rows[0];
+    if (!p) return res.status(404).json({ error: 'Payment not found' });
+
+    await syncPaymentToZra(p.school_id, p, `${p.first_name} ${p.last_name}`, p.fee_type);
+
+    const updated = await pool.query('SELECT * FROM fee_payments WHERE id = $1', [req.params.id]);
+    res.json(updated.rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
   }
 });
 
@@ -169,6 +235,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
       JOIN schools sc ON sc.id = s.school_id
       WHERE fp.id = $1 AND s.school_id = $2
     `, [req.params.id, req.user.school_id]);
+    const zraSettings = await zra.getSettings(req.user.school_id);
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payment not found' });
 
@@ -211,6 +278,27 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     doc.moveDown(1);
     doc.font('Helvetica-Bold').fontSize(16).fillColor('#1C4ED8').text(`Amount Paid: K ${parseFloat(p.amount).toLocaleString()}`);
     doc.moveDown(2);
+
+    if (p.zra_sdc_id) {
+      const qrPayload = `TPIN:${zraSettings?.tpin || ''}|SDC:${p.zra_sdc_id}|RCPT:${p.zra_rcpt_no}|SIGN:${p.zra_rcpt_sign}`;
+      const qrPng = await QRCode.toBuffer(qrPayload, { width: 110, margin: 1 });
+
+      const boxTop = doc.y;
+      doc.roundedRect(50, boxTop, doc.page.width - 100, 100, 6).fillAndStroke('#F1F5F9', '#E2E8F0');
+      doc.image(qrPng, 60, boxTop + 10, { width: 80, height: 80 });
+
+      const textX = 155;
+      doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(10).text('ZRA Smart Invoice — Fiscal Receipt', textX, boxTop + 10);
+      doc.font('Helvetica').fontSize(8).fillColor('#475569');
+      doc.text(`SDC ID: ${p.zra_sdc_id}   MRC No: ${p.zra_mrc_no || '—'}`, textX, boxTop + 28);
+      doc.text(`Receipt No: ${p.zra_rcpt_no}`, textX, boxTop + 42);
+      doc.text(`Signature: ${p.zra_rcpt_sign || '—'}`, textX, boxTop + 56, { width: doc.page.width - textX - 60 });
+      doc.y = boxTop + 110;
+    } else if (zraSettings?.vsdc_base_url) {
+      doc.font('Helvetica').fontSize(8).fillColor('#94A3B8').text('ZRA fiscalisation pending — this receipt has not yet been confirmed by Smart Invoice.', { align: 'center' });
+      doc.moveDown(0.5);
+    }
+
     doc.font('Helvetica').fontSize(9).fillColor('#94A3B8').text('This is a system-generated receipt.', { align: 'center' });
 
     doc.end();

@@ -434,7 +434,32 @@ CREATE TABLE fee_payments (
   reference_number VARCHAR(100),
   received_by UUID REFERENCES users(id),
   payment_date TIMESTAMP DEFAULT NOW(),
-  notes TEXT
+  notes TEXT,
+  zra_rcpt_no INTEGER,
+  zra_intrl_data VARCHAR(255),
+  zra_rcpt_sign VARCHAR(255),
+  zra_sdc_id VARCHAR(50),
+  zra_mrc_no VARCHAR(50),
+  zra_qr_url TEXT,
+  zra_synced_at TIMESTAMP,
+  zra_sync_error TEXT
+);
+
+-- ── ZRA SMART INVOICE (VSDC) ────────────────────────
+CREATE TABLE zra_settings (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID REFERENCES schools(id) ON DELETE CASCADE UNIQUE,
+  vsdc_base_url VARCHAR(255),
+  tpin VARCHAR(20),
+  bhf_id VARCHAR(10) DEFAULT '000',
+  dvc_srl_no VARCHAR(50),
+  intrl_key VARCHAR(255),
+  sign_key VARCHAR(255),
+  cmc_key VARCHAR(255),
+  last_sales_no INTEGER DEFAULT 0,
+  item_registered BOOLEAN DEFAULT false,
+  initialized_at TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT NOW()
 );
 
 -- ── PAYROLL ─────────────────────────────────────────

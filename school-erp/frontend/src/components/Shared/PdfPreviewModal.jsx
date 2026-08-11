@@ -5,7 +5,7 @@ import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
-const RENDER_TIMEOUT_MS = 4000
+const RENDER_TIMEOUT_MS = 20000
 
 export default function PdfPreviewModal({ open, loading, blobUrl, filename, onClose, onDownload }) {
   const containerRef = useRef(null)
@@ -50,7 +50,7 @@ export default function PdfPreviewModal({ open, loading, blobUrl, filename, onCl
         firstPageRendered = true
         clearTimeout(timeoutId)
       }
-    }).catch(() => { if (!cancelled) setRenderError(true) })
+    }).catch((err) => { console.error('PDF preview render failed:', err); if (!cancelled) setRenderError(true) })
 
     return () => { cancelled = true; clearTimeout(timeoutId) }
   }, [open, blobUrl, useFallback])

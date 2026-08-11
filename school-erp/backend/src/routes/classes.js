@@ -264,9 +264,17 @@ router.post('/promote', authorize('admin', 'super_admin'), async (req, res) => {
 
     for (const p of promotions) {
       if (!p.student_id || !p.target_class_id) continue;
+
+      const ownsBoth = await client.query(`
+        SELECT
+          (SELECT 1 FROM students WHERE id = $1 AND school_id = $3) as owns_student,
+          (SELECT 1 FROM classes WHERE id = $2 AND school_id = $3) as owns_class
+      `, [p.student_id, p.target_class_id, req.user.school_id]);
+      if (!ownsBoth.rows[0]?.owns_student || !ownsBoth.rows[0]?.owns_class) continue;
+
       await client.query(
-        `UPDATE enrollments SET status='completed' WHERE student_id=$1 AND status='active'`,
-        [p.student_id]
+        `UPDATE enrollments e SET status='completed' FROM students s WHERE e.student_id=$1 AND e.status='active' AND e.student_id = s.id AND s.school_id = $2`,
+        [p.student_id, req.user.school_id]
       );
       await client.query(`
         INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id, status)
@@ -277,8 +285,8 @@ router.post('/promote', authorize('admin', 'super_admin'), async (req, res) => {
 
     for (const studentId of withdrawals) {
       await client.query(
-        `UPDATE enrollments SET status='completed' WHERE student_id=$1 AND status='active'`,
-        [studentId]
+        `UPDATE enrollments e SET status='completed' FROM students s WHERE e.student_id=$1 AND e.status='active' AND e.student_id = s.id AND s.school_id = $2`,
+        [studentId, req.user.school_id]
       );
       await client.query(`UPDATE students SET is_active=false WHERE id=$1 AND school_id=$2`, [studentId, req.user.school_id]);
     }

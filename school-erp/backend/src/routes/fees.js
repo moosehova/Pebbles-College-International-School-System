@@ -105,12 +105,45 @@ router.post('/payment', authorize('admin','super_admin'), async (req, res) => {
   try {
     await client.query('BEGIN');
     const { invoice_id, student_id, amount, payment_method, reference_number, notes } = req.body;
+    const amt = parseFloat(amount);
+
+    if (!invoice_id || !student_id) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'invoice_id and student_id are required' });
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'amount must be a positive number' });
+    }
+
+    // Lock the invoice row and verify it genuinely belongs to this student
+    // and this school before trusting anything else in the request body.
+    const invoiceCheck = await client.query(`
+      SELECT fi.* FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      WHERE fi.id = $1 AND fi.student_id = $2 AND s.school_id = $3
+      FOR UPDATE
+    `, [invoice_id, student_id, req.user.school_id]);
+    const invoice = invoiceCheck.rows[0];
+    if (!invoice) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Invoice not found for this student' });
+    }
+    if (invoice.status === 'paid') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'This invoice is already fully paid' });
+    }
+    const outstanding = parseFloat(invoice.amount_due) - parseFloat(invoice.amount_paid);
+    if (amt > outstanding + 0.005) { // small epsilon for float rounding
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: `Amount exceeds outstanding balance of K ${outstanding.toFixed(2)}` });
+    }
 
     // Record payment
     const paymentRes = await client.query(`
       INSERT INTO fee_payments (invoice_id, student_id, amount, payment_method, reference_number, received_by, notes)
       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *
-    `, [invoice_id, student_id, amount, payment_method, reference_number, req.user.id, notes]);
+    `, [invoice_id, student_id, amt, payment_method, reference_number, req.user.id, notes]);
 
     // Update invoice
     const invoiceRes = await client.query(`
@@ -122,7 +155,7 @@ router.post('/payment', authorize('admin','super_admin'), async (req, res) => {
           ELSE 'unpaid'
         END
       WHERE id = $2 RETURNING *
-    `, [amount, invoice_id]);
+    `, [amt, invoice_id]);
 
     await client.query('COMMIT');
     res.status(201).json({ payment: paymentRes.rows[0], invoice: invoiceRes.rows[0] });

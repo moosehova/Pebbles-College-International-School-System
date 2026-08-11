@@ -9,22 +9,68 @@ router.use(authenticate, authorize('admin','super_admin'));
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
 
-// Zambia PAYE tax bands (ZMW per month, 2024)
-const calculatePAYE = (gross) => {
-  if (gross <= 4800) return 0;
-  if (gross <= 9200) return (gross - 4800) * 0.20;
-  if (gross <= 13700) return 880 + (gross - 9200) * 0.30;
-  return 880 + 1350 + (gross - 13700) * 0.375;
+// Statutory rates (NAPSA ceiling, PAYE bands) live in payroll_statutory_config
+// so they can be corrected as ZRA updates them without a code deploy — see
+// GET/PUT /api/payroll/statutory-config. These are only a last-resort
+// fallback if a school somehow has no config row for the requested year.
+const FALLBACK_CONFIG = {
+  napsa_rate: 0.05,
+  napsa_ceiling: 1861.80,
+  paye_bands: [{ upTo: 5100, rate: 0 }, { upTo: 7100, rate: 0.20 }, { upTo: 9200, rate: 0.30 }, { upTo: null, rate: 0.37 }],
 };
 
-// NAPSA = 5% employee + 5% employer, capped at contribution ceiling
-const NAPSA_RATE = 0.05;
-const NAPSA_CEILING = 1221.80; // ZMW monthly ceiling
+async function getStatutoryConfig(schoolId, year) {
+  const result = await pool.query(`
+    SELECT * FROM payroll_statutory_config WHERE school_id = $1 AND year <= $2
+    ORDER BY year DESC LIMIT 1
+  `, [schoolId, year]);
+  return result.rows[0] || FALLBACK_CONFIG;
+}
 
-const calculateNAPSA = (gross) => {
-  const contribution = gross * NAPSA_RATE;
-  return Math.min(contribution, NAPSA_CEILING);
+const calculatePAYE = (taxableIncome, bands) => {
+  let tax = 0;
+  let lastCap = 0;
+  for (const band of bands) {
+    const cap = band.upTo === null ? Infinity : parseFloat(band.upTo);
+    if (taxableIncome <= lastCap) break;
+    const taxableInBand = Math.min(taxableIncome, cap) - lastCap;
+    if (taxableInBand > 0) tax += taxableInBand * parseFloat(band.rate);
+    lastCap = cap;
+  }
+  return tax;
 };
+
+const calculateNAPSA = (gross, config) => {
+  const contribution = gross * parseFloat(config.napsa_rate);
+  return Math.min(contribution, parseFloat(config.napsa_ceiling));
+};
+
+// GET /api/payroll/statutory-config?year=YYYY
+router.get('/statutory-config', async (req, res) => {
+  try {
+    const year = parseInt(req.query.year) || new Date().getFullYear();
+    const config = await getStatutoryConfig(req.user.school_id, year);
+    res.json({ ...config, year: config.year || year, isFallback: !config.id });
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// PUT /api/payroll/statutory-config — admin corrects NAPSA/PAYE rates for a tax year
+router.put('/statutory-config', async (req, res) => {
+  try {
+    const { year, napsa_rate, napsa_ceiling, paye_bands, notes } = req.body;
+    if (!year || !napsa_rate || !napsa_ceiling || !Array.isArray(paye_bands)) {
+      return res.status(400).json({ error: 'year, napsa_rate, napsa_ceiling and paye_bands[] are required' });
+    }
+    const result = await pool.query(`
+      INSERT INTO payroll_statutory_config (school_id, year, napsa_rate, napsa_ceiling, paye_bands, notes, updated_by, updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
+      ON CONFLICT (school_id, year) DO UPDATE SET
+        napsa_rate = $3, napsa_ceiling = $4, paye_bands = $5, notes = $6, updated_by = $7, updated_at = NOW()
+      RETURNING *
+    `, [req.user.school_id, year, napsa_rate, napsa_ceiling, JSON.stringify(paye_bands), notes || null, req.user.id]);
+    res.json(result.rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
 
 // GET /api/payroll — list runs
 router.get('/', async (req, res) => {
@@ -80,6 +126,7 @@ router.post('/generate', async (req, res) => {
     `, [req.user.school_id, month, year, req.user.id]);
 
     const run = runRes.rows[0];
+    const statutoryConfig = await getStatutoryConfig(req.user.school_id, year);
 
     // Delete existing draft items
     await client.query('DELETE FROM payroll_items WHERE payroll_run_id = $1', [run.id]);
@@ -95,9 +142,9 @@ router.post('/generate', async (req, res) => {
       const basic = parseFloat(staff.basic_salary || 0);
       const extra = parseFloat(allowances[staff.id] || 0);
       const gross = basic + extra;
-      const napsa_employee = calculateNAPSA(gross);
-      const napsa_employer = calculateNAPSA(gross);
-      const paye = calculatePAYE(gross - napsa_employee);
+      const napsa_employee = calculateNAPSA(gross, statutoryConfig);
+      const napsa_employer = calculateNAPSA(gross, statutoryConfig);
+      const paye = calculatePAYE(gross - napsa_employee, statutoryConfig.paye_bands);
       const net = gross - napsa_employee - paye;
 
       const itemRes = await client.query(`

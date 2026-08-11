@@ -115,9 +115,11 @@ router.post('/leave-requests', async (req, res) => {
 router.put('/leave-requests/:id/approve', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const result = await pool.query(`
-      UPDATE leave_requests SET status = 'approved', approved_by = $1, approved_at = NOW()
-      WHERE id = $2 AND status = 'pending' RETURNING *
-    `, [req.user.id, req.params.id]);
+      UPDATE leave_requests lr SET status = 'approved', approved_by = $1, approved_at = NOW()
+      FROM staff s
+      WHERE lr.id = $2 AND lr.status = 'pending' AND lr.staff_id = s.id AND s.school_id = $3
+      RETURNING lr.*
+    `, [req.user.id, req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Request not found or already resolved' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
@@ -126,9 +128,11 @@ router.put('/leave-requests/:id/approve', authorize('admin', 'super_admin'), asy
 router.put('/leave-requests/:id/reject', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const result = await pool.query(`
-      UPDATE leave_requests SET status = 'rejected', approved_by = $1, approved_at = NOW()
-      WHERE id = $2 AND status = 'pending' RETURNING *
-    `, [req.user.id, req.params.id]);
+      UPDATE leave_requests lr SET status = 'rejected', approved_by = $1, approved_at = NOW()
+      FROM staff s
+      WHERE lr.id = $2 AND lr.status = 'pending' AND lr.staff_id = s.id AND s.school_id = $3
+      RETURNING lr.*
+    `, [req.user.id, req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Request not found or already resolved' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
@@ -174,7 +178,8 @@ router.post('/staff/:staffId/documents', authorize('admin', 'super_admin'), (req
 
 router.delete('/documents/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM staff_documents WHERE id = $1', [req.params.id]);
+    const result = await pool.query('DELETE FROM staff_documents WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Document not found' });
     res.json({ message: 'Document removed' });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
@@ -203,7 +208,8 @@ router.post('/staff/:staffId/records', authorize('admin', 'super_admin'), async 
 
 router.delete('/records/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM staff_records WHERE id = $1', [req.params.id]);
+    const result = await pool.query('DELETE FROM staff_records WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Record not found' });
     res.json({ message: 'Record removed' });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });

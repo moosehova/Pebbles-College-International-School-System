@@ -182,7 +182,11 @@ router.post('/routes/:id/stops', authorize('admin', 'super_admin'), async (req, 
 
 router.delete('/stops/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM route_stops WHERE id = $1', [req.params.id]);
+    const result = await pool.query(`
+      DELETE FROM route_stops rs USING bus_routes br
+      WHERE rs.id = $1 AND rs.route_id = br.id AND br.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Stop not found' });
     res.json({ message: 'Stop removed' });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
@@ -243,7 +247,11 @@ router.post('/assign', authorize('admin', 'super_admin'), async (req, res) => {
 
 router.delete('/assign/:studentId', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM student_transport WHERE student_id = $1', [req.params.studentId]);
+    const result = await pool.query(`
+      DELETE FROM student_transport st USING students s
+      WHERE st.student_id = $1 AND st.student_id = s.id AND s.school_id = $2
+    `, [req.params.studentId, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Assignment not found' });
     res.json({ message: 'Unassigned' });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });

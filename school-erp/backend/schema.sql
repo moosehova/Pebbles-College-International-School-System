@@ -475,6 +475,22 @@ CREATE TABLE zra_settings (
 );
 
 -- ── PAYROLL ─────────────────────────────────────────
+-- One row per school per tax year — lets NAPSA/PAYE rates be corrected as ZRA
+-- updates them without a code deploy. paye_bands is an array of
+-- {upTo: number|null, rate: number} evaluated in order (null = no upper bound).
+CREATE TABLE payroll_statutory_config (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+  year INTEGER NOT NULL,
+  napsa_rate DECIMAL(5,4) NOT NULL DEFAULT 0.05,
+  napsa_ceiling DECIMAL(10,2) NOT NULL,
+  paye_bands JSONB NOT NULL,
+  notes TEXT,
+  updated_by UUID REFERENCES users(id),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  UNIQUE(school_id, year)
+);
+
 CREATE TABLE payroll_runs (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   school_id UUID REFERENCES schools(id) ON DELETE CASCADE,

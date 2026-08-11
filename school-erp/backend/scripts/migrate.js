@@ -151,7 +151,36 @@ async function runPatches(client) {
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS road_tax_expiry DATE;
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS last_service_date DATE;
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS next_service_date DATE;
+
+    CREATE TABLE IF NOT EXISTS payroll_statutory_config (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      year INTEGER NOT NULL,
+      napsa_rate DECIMAL(5,4) NOT NULL DEFAULT 0.05,
+      napsa_ceiling DECIMAL(10,2) NOT NULL,
+      paye_bands JSONB NOT NULL,
+      notes TEXT,
+      updated_by UUID REFERENCES users(id),
+      updated_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(school_id, year)
+    );
   `);
+
+  // Seed a current-year statutory config for every school that doesn't have
+  // one yet, using the best externally-verified 2026 ZRA/NAPSA figures at
+  // the time this was written. These are NOT guaranteed current — an admin
+  // should confirm them against the latest ZRA gazette from the Payroll
+  // Settings screen.
+  const currentYear = new Date().getFullYear();
+  await client.query(`
+    INSERT INTO payroll_statutory_config (school_id, year, napsa_rate, napsa_ceiling, paye_bands, notes)
+    SELECT id, $1, 0.05, 1861.80,
+      '[{"upTo":5100,"rate":0},{"upTo":7100,"rate":0.20},{"upTo":9200,"rate":0.30},{"upTo":null,"rate":0.37}]'::jsonb,
+      'Auto-seeded default — verify against the current ZRA PAYE gazette before relying on this for real payroll.'
+    FROM schools
+    ON CONFLICT (school_id, year) DO NOTHING
+  `, [currentYear]);
+
   console.log('[migrate] Patches applied.');
 }
 

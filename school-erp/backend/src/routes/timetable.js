@@ -60,7 +60,11 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
 
 router.delete('/:id', authorize('admin','super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM timetable_slots WHERE id=$1', [req.params.id]);
+    const result = await pool.query(`
+      DELETE FROM timetable_slots ts USING classes c
+      WHERE ts.id = $1 AND ts.class_id = c.id AND c.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Slot not found' });
     res.json({ message: 'Slot removed' });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });

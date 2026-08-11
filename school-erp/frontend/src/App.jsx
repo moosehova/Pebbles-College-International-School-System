@@ -4,6 +4,7 @@ import { Toaster } from 'react-hot-toast'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { PdfPreviewProvider } from './context/PdfPreviewContext'
+import { ConfirmProvider } from './context/ConfirmContext'
 import Layout from './components/Shared/Layout'
 import Login from './pages/Login'
 import ForgotPassword from './pages/ForgotPassword'
@@ -92,6 +93,7 @@ export default function App() {
 
   return (
     <AuthProvider>
+      <ConfirmProvider>
       <PdfPreviewProvider>
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
       <Routes>
@@ -184,6 +186,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
       </PdfPreviewProvider>
+      </ConfirmProvider>
     </AuthProvider>
   )
 }

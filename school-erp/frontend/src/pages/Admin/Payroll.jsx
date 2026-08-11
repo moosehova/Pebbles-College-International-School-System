@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Info, Eye, CheckCircle2 } from 'lucide-react'
+import { Info, Eye, CheckCircle2, Settings2 } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
@@ -12,6 +12,33 @@ export default function Payroll() {
   const [year, setYear] = useState(new Date().getFullYear())
   const [loading, setLoading] = useState(false)
   const [loadingItems, setLoadingItems] = useState(true)
+  const [showRates, setShowRates] = useState(false)
+  const [statConfig, setStatConfig] = useState(null)
+  const [savingRates, setSavingRates] = useState(false)
+
+  const loadStatConfig = (y) => {
+    api.get('/payroll/statutory-config', { params: { year: y } }).then(r => setStatConfig(r.data)).catch(() => setStatConfig(null))
+  }
+  useEffect(() => { loadStatConfig(year) }, [year])
+
+  const handleSaveRates = async (e) => {
+    e.preventDefault()
+    setSavingRates(true)
+    try {
+      const res = await api.put('/payroll/statutory-config', {
+        year, napsa_rate: statConfig.napsa_rate, napsa_ceiling: statConfig.napsa_ceiling,
+        paye_bands: statConfig.paye_bands, notes: statConfig.notes,
+      })
+      setStatConfig(res.data)
+      toast.success('Statutory rates saved')
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save rates') }
+    finally { setSavingRates(false) }
+  }
+
+  const updateBand = (idx, field, value) => {
+    const bands = statConfig.paye_bands.map((b, i) => i === idx ? { ...b, [field]: value === '' ? null : parseFloat(value) } : b)
+    setStatConfig({ ...statConfig, paye_bands: bands })
+  }
 
   const loadForPeriod = (m, y) => {
     setLoadingItems(true)
@@ -75,9 +102,56 @@ export default function Payroll() {
           <select className="form-control" style={{ width: 90 }} value={year} onChange={e => setYear(parseInt(e.target.value))}>
             {[2025,2026,2027].map(y => <option key={y}>{y}</option>)}
           </select>
+          <button className="btn btn-ghost" onClick={() => setShowRates(!showRates)}><Settings2 size={15} strokeWidth={2} /> Statutory Rates</button>
           <button className="btn btn-primary" onClick={handleGenerate} disabled={loading}>{loading ? 'Running...' : run ? 'Re-run Payroll' : 'Run Payroll'}</button>
         </div>
       </div>
+
+      {showRates && statConfig && (
+        <div className="card mb-4">
+          <div className="card-header"><span className="card-title">Statutory Rates — {year}</span></div>
+          <div className="card-body">
+            {statConfig.isFallback && (
+              <div className="alert alert-info mb-4">
+                <Info size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
+                <span>No saved rates for {year} yet — showing built-in defaults. Save once to lock them in for this year.</span>
+              </div>
+            )}
+            <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 16 }}>
+              These figures drive every payslip calculation. Verify them against the current ZRA PAYE gazette and NAPSA notice before relying on them —
+              {statConfig.notes ? ` ${statConfig.notes}` : ''}
+            </p>
+            <form onSubmit={handleSaveRates}>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">NAPSA Employee Rate</label>
+                  <input className="form-control" type="number" step="0.0001" value={statConfig.napsa_rate}
+                    onChange={e => setStatConfig({ ...statConfig, napsa_rate: e.target.value })} />
+                </div>
+                <div className="form-group"><label className="form-label">NAPSA Monthly Ceiling (ZMW)</label>
+                  <input className="form-control" type="number" step="0.01" value={statConfig.napsa_ceiling}
+                    onChange={e => setStatConfig({ ...statConfig, napsa_ceiling: e.target.value })} />
+                </div>
+              </div>
+
+              <label className="form-label" style={{ marginTop: 8, display: 'block' }}>PAYE Bands (taxable income, applied progressively)</label>
+              {statConfig.paye_bands.map((b, i) => (
+                <div className="form-row" key={i} style={{ alignItems: 'center' }}>
+                  <div className="form-group">
+                    <input className="form-control" type="number" placeholder="No upper limit" value={b.upTo ?? ''}
+                      onChange={e => updateBand(i, 'upTo', e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <input className="form-control" type="number" step="0.01" value={b.rate}
+                      onChange={e => updateBand(i, 'rate', e.target.value)} />
+                  </div>
+                </div>
+              ))}
+
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingRates}>{savingRates ? 'Saving...' : 'Save rates'}</button>
+            </form>
+          </div>
+        </div>
+      )}
 
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-label">Total Gross</div><div className="stat-value">{fmtK(totals.gross)}</div></div>

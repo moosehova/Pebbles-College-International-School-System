@@ -47,6 +47,13 @@ router.post('/bulk', authorize('admin', 'teacher'), async (req, res) => {
   try {
     await client.query('BEGIN');
     const { class_id, date, records } = req.body;
+
+    const classCheck = await client.query('SELECT 1 FROM classes WHERE id = $1 AND school_id = $2', [class_id, req.user.school_id]);
+    if (!classCheck.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Class not found' });
+    }
+
     // records: [{ student_id, status, notes }]
     for (const rec of records) {
       await client.query(`

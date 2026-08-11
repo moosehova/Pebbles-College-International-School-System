@@ -146,7 +146,10 @@ router.post('/checkin/:loanId', authorize('admin', 'super_admin', 'librarian'), 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const loanRes = await client.query('SELECT * FROM book_loans WHERE id = $1 FOR UPDATE', [req.params.loanId]);
+    const loanRes = await client.query(`
+      SELECT bl.* FROM book_loans bl JOIN books b ON b.id = bl.book_id
+      WHERE bl.id = $1 AND b.school_id = $2 FOR UPDATE OF bl
+    `, [req.params.loanId, req.user.school_id]);
     const loan = loanRes.rows[0];
     if (!loan) {
       await client.query('ROLLBACK');

@@ -94,6 +94,16 @@ router.post('/bulk', authorize('admin','teacher'), async (req, res) => {
   try {
     await client.query('BEGIN');
     const { assessment_id, scores } = req.body;
+
+    const assessmentCheck = await client.query(`
+      SELECT 1 FROM assessments a JOIN classes c ON c.id = a.class_id
+      WHERE a.id = $1 AND c.school_id = $2
+    `, [assessment_id, req.user.school_id]);
+    if (!assessmentCheck.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Assessment not found' });
+    }
+
     // scores: [{ student_id, score, remarks }]
     for (const s of scores) {
       await client.query(`

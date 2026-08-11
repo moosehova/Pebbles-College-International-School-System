@@ -325,7 +325,11 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
 // DELETE /api/students/:id/link-parent/:parentId
 router.delete('/:id/link-parent/:parentId', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM parent_student_links WHERE student_id = $1 AND parent_id = $2', [req.params.id, req.params.parentId]);
+    const result = await pool.query(`
+      DELETE FROM parent_student_links psl USING students s
+      WHERE psl.student_id = $1 AND psl.parent_id = $2 AND psl.student_id = s.id AND s.school_id = $3
+    `, [req.params.id, req.params.parentId, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Link not found' });
     res.json({ message: 'Guardian unlinked' });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });

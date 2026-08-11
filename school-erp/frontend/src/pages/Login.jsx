@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { ShieldCheck, GraduationCap, Users, Bus, Contact, BookOpen, UserRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -7,14 +7,16 @@ import logo from '../assets/pebbles-logo.svg'
 
 const ROLE_ROUTES = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', receptionist: '/receptionist', librarian: '/librarian' }
 
+// Prefills the email field only — never a password. Credentials must never be
+// compiled into the frontend bundle (anyone can read shipped JS).
 const QUICK_ROLES = [
-  { role: 'admin', label: 'Admin', icon: ShieldCheck, email: 'admin@pebblescollege.edu.zm', password: 'Admin@1234' },
-  { role: 'teacher', label: 'Teacher', icon: GraduationCap, email: 'grace@stmichaels.edu.zm', password: 'Teacher@1234' },
-  { role: 'student', label: 'Student', icon: UserRound, email: 'chipo@stmichaels.edu.zm', password: 'Student@1234' },
-  { role: 'receptionist', label: 'Receptionist', icon: Contact, email: 'reception@pebblescollege.edu.zm', password: 'Reception@1234' },
-  { role: 'driver', label: 'Driver', icon: Bus, email: 'peter.driver@stmichaels.edu.zm', password: 'Driver@1234' },
-  { role: 'librarian', label: 'Librarian', icon: BookOpen, email: 'librarian@pebblescollege.edu.zm', password: 'Librarian@1234' },
-  { role: 'parent', label: 'Parent', icon: Users, email: 'parent@stmichaels.edu.zm', password: 'Parent@1234' },
+  { role: 'admin', label: 'Admin', icon: ShieldCheck, email: 'admin@pebblescollege.edu.zm' },
+  { role: 'teacher', label: 'Teacher', icon: GraduationCap, email: 'grace@stmichaels.edu.zm' },
+  { role: 'student', label: 'Student', icon: UserRound, email: 'chipo@stmichaels.edu.zm' },
+  { role: 'receptionist', label: 'Receptionist', icon: Contact, email: 'reception@pebblescollege.edu.zm' },
+  { role: 'driver', label: 'Driver', icon: Bus, email: 'peter.driver@stmichaels.edu.zm' },
+  { role: 'librarian', label: 'Librarian', icon: BookOpen, email: 'librarian@pebblescollege.edu.zm' },
+  { role: 'parent', label: 'Parent', icon: Users, email: 'parent@stmichaels.edu.zm' },
 ]
 
 export default function Login() {
@@ -22,7 +24,8 @@ export default function Login() {
   const navigate = useNavigate()
   const [form, setForm] = useState({ email: '', password: '' })
   const [loading, setLoading] = useState(false)
-  const [quickRole, setQuickRole] = useState(null)
+  const [selectedRole, setSelectedRole] = useState(null)
+  const passwordRef = useRef(null)
 
   const doLogin = async (email, password) => {
     const user = await login(email, password)
@@ -42,15 +45,10 @@ export default function Login() {
     }
   }
 
-  const handleQuickLogin = async (r) => {
-    setQuickRole(r.role)
-    try {
-      await doLogin(r.email, r.password)
-    } catch (err) {
-      toast.error(err.response?.data?.error || 'Login failed')
-    } finally {
-      setQuickRole(null)
-    }
+  const handleSelectRole = (r) => {
+    setSelectedRole(r.role)
+    setForm({ ...form, email: r.email })
+    passwordRef.current?.focus()
   }
 
   return (
@@ -71,7 +69,7 @@ export default function Login() {
           <p style={{ color: 'rgba(255,255,255,.5)', fontSize: 13, marginTop: 6 }}>School Management System</p>
         </div>
 
-        {/* Quick role login */}
+        {/* Quick role select — prefills the email field only; you still need the real password */}
         <div style={{ marginBottom: 16 }}>
           <p style={{ color: 'rgba(255,255,255,.5)', fontSize: 12, marginBottom: 10, textAlign: 'center' }}>Sign in as</p>
           <div className="quick-role-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
@@ -79,18 +77,18 @@ export default function Login() {
               <button
                 key={r.role}
                 type="button"
-                onClick={() => handleQuickLogin(r)}
-                disabled={quickRole !== null}
+                onClick={() => handleSelectRole(r)}
                 style={{
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-                  padding: '12px 6px', borderRadius: 10, border: '1px solid rgba(255,255,255,.12)',
-                  background: 'rgba(255,255,255,.06)', color: '#fff', cursor: quickRole ? 'default' : 'pointer',
-                  opacity: quickRole && quickRole !== r.role ? 0.4 : 1, transition: 'opacity .15s',
+                  padding: '12px 6px', borderRadius: 10,
+                  border: selectedRole === r.role ? '1px solid rgba(255,255,255,.5)' : '1px solid rgba(255,255,255,.12)',
+                  background: selectedRole === r.role ? 'rgba(255,255,255,.14)' : 'rgba(255,255,255,.06)',
+                  color: '#fff', cursor: 'pointer', transition: 'all .15s',
                   transform: 'translateZ(0)', WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden',
                 }}
               >
                 <r.icon size={18} strokeWidth={1.75} />
-                <span style={{ fontSize: 11, fontWeight: 600 }}>{quickRole === r.role ? '...' : r.label}</span>
+                <span style={{ fontSize: 11, fontWeight: 600 }}>{r.label}</span>
               </button>
             ))}
           </div>
@@ -99,7 +97,7 @@ export default function Login() {
         {/* Card */}
         <div style={{ background: '#fff', borderRadius: 16, padding: 32 }}>
           <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Sign in with credentials</h2>
-          <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 24 }}>Or enter your own email and password</p>
+          <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 24 }}>Enter your email and password</p>
 
           <form onSubmit={handleSubmit}>
             <div className="form-group">
@@ -109,7 +107,7 @@ export default function Login() {
             </div>
             <div className="form-group">
               <label className="form-label">Password</label>
-              <input className="form-control" type="password" placeholder="••••••••" required
+              <input ref={passwordRef} className="form-control" type="password" placeholder="••••••••" required
                 value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
             </div>
 

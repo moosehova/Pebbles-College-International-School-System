@@ -6,6 +6,7 @@ import toast from 'react-hot-toast'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
 import { useAuth } from '../../context/AuthContext'
+import { useConfirm } from '../../context/ConfirmContext'
 
 const EMPTY_FORM = {
   first_name: '', last_name: '', gender: '', date_of_birth: '', email: '', password: '', photo_url: '',
@@ -18,6 +19,7 @@ export default function Students() {
   const { user } = useAuth()
   const basePath = user?.role === 'receptionist' ? '/receptionist' : user?.role === 'librarian' ? '/librarian' : '/admin'
   const { previewPdf } = usePdfPreview()
+  const confirm = useConfirm()
   const [students, setStudents] = useState([])
   const [search, setSearch] = useState('')
   const [showArchived, setShowArchived] = useState(false)
@@ -74,7 +76,13 @@ export default function Students() {
   }
 
   const handleArchive = async (s) => {
-    if (!confirm(`Archive ${s.first_name} ${s.last_name}? Their fee, grade and attendance history is kept and they can be restored later.`)) return
+    const ok = await confirm({
+      title: 'Archive student?',
+      message: `Archive ${s.first_name} ${s.last_name}? Their fee, grade and attendance history is kept and they can be restored later.`,
+      confirmLabel: 'Archive',
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api.delete(`/students/${s.id}`)
       toast.success('Student archived')

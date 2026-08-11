@@ -5,6 +5,7 @@ import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
 import { useAuth } from '../../context/AuthContext'
+import { useConfirm } from '../../context/ConfirmContext'
 
 const EMPTY_MEDICAL = { blood_type: '', allergies: '', medical_conditions: '', medications: '', emergency_contact_name: '', emergency_contact_phone: '', medical_notes: '' }
 
@@ -13,6 +14,7 @@ export default function StudentProfile() {
   const { user } = useAuth()
   const basePath = user?.role === 'receptionist' ? '/receptionist' : user?.role === 'librarian' ? '/librarian' : '/admin'
   const { previewPdf } = usePdfPreview()
+  const confirm = useConfirm()
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [showLinkForm, setShowLinkForm] = useState(false)
@@ -49,7 +51,13 @@ export default function StudentProfile() {
   }
 
   const handleArchive = async () => {
-    if (!confirm('Archive this student? Their history is kept and they can be restored later.')) return
+    const ok = await confirm({
+      title: 'Archive student?',
+      message: 'Archive this student? Their history is kept and they can be restored later.',
+      confirmLabel: 'Archive',
+      danger: true,
+    })
+    if (!ok) return
     try { await api.delete(`/students/${id}`); toast.success('Student archived'); load() }
     catch (err) { toast.error(err.response?.data?.error || 'Failed to archive') }
   }

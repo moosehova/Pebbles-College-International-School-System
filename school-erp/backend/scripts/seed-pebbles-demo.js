@@ -52,6 +52,7 @@ async function main() {
   const classesByYear = await seedClasses(years, gradeLevelIds, teachers);
   const students = await seedStudentsAndEnrollments(years, terms, gradeLevelIds, classesByYear);
   const guardianCount = await seedGuardiansAndLinks(students);
+  await linkPortalPersonas();
   await seedAdmissions(students, gradeLevelIds);
   const feeByGrade = await seedFeeStructures(gradeLevelIds, terms[2026][1]);
   await seedFeesAndPayments(students, terms[2026][1], feeByGrade);
@@ -63,7 +64,7 @@ async function main() {
   console.log('\n[seed] Done. Row counts created this run:');
   console.log(counts);
   console.log(`\n[seed] Guardians with portal logins: ${guardianCount}`);
-  console.log('[seed] Demo persona accounts ready: super_admin, principal (existing), registrar (existing), teacher, finance, parent (existing), student (existing), driver (existing), librarian (existing).');
+  console.log('[seed] Demo persona accounts ready: super_admin, principal, registrar, teacher, finance, parent, student, driver, librarian.');
   await pool.end();
 }
 
@@ -218,15 +219,29 @@ async function seedStaff(subjectIds) {
     });
     allStaff.push(staffId);
   }
-  // Registrar — attach a staff record to the EXISTING receptionist login (reception@pebblescollege.edu.zm)
+  // Registrar. This used to only ATTACH to a pre-existing reception@ login and
+  // silently skip if it was absent — fine locally, but on a fresh deploy the
+  // account never got created, so the Registrar demo button 404'd. Every demo
+  // persona is now created by this script rather than assumed.
   {
-    const existingUser = await pool.query("SELECT id FROM users WHERE email='reception@pebblescollege.edu.zm'");
     const { first, last } = fullName(rng, 'female');
     const staffId = await findOrCreateStaff('STF-D0102', {
       first_name: first, last_name: last, gender: 'female', position: 'Registrar', department: 'Admissions',
       employment_type: 'permanent', basic_salary: 7800,
     });
-    if (existingUser.rows[0]) await pool.query('UPDATE staff SET user_id=$1 WHERE id=$2 AND user_id IS NULL', [existingUser.rows[0].id, staffId]);
+    const userId = await findOrCreateUser('reception@pebblescollege.edu.zm', await passwordHash('Reception@1234'), 'receptionist');
+    await pool.query('UPDATE staff SET user_id=$1 WHERE id=$2 AND user_id IS NULL', [userId, staffId]);
+    allStaff.push(staffId);
+  }
+  // Librarian (portal login — Library module)
+  {
+    const { first, last } = fullName(rng, 'female');
+    const staffId = await findOrCreateStaff('STF-D0103', {
+      first_name: first, last_name: last, gender: 'female', position: 'Librarian', department: 'Library',
+      employment_type: 'permanent', basic_salary: 6800,
+    });
+    const userId = await findOrCreateUser('librarian@pebblescollege.edu.zm', await passwordHash('Librarian@1234'), 'librarian');
+    await pool.query('UPDATE staff SET user_id=$1 WHERE id=$2 AND user_id IS NULL', [userId, staffId]);
     allStaff.push(staffId);
   }
   // Support staff — no logins
@@ -273,8 +288,39 @@ async function findOrCreateUser(email, passwordHashVal, role) {
 // ── PHASE 5: New named demo personas (super admin) ───
 async function seedDemoPersonaUsers() {
   await findOrCreateUser('superadmin@pebblescollege.edu.zm', await passwordHash('SuperAdmin@1234'), 'super_admin');
-  console.log('[seed] Demo persona users ready (super admin)');
+  // Driver login for the transport manifest. No staff record on purpose —
+  // drivers are managed through the transport module, not HR payroll.
+  await findOrCreateUser('peter.driver@stmichaels.edu.zm', await passwordHash('Driver@1234'), 'driver');
+  console.log('[seed] Demo persona users ready (super admin, driver)');
   return {};
+}
+
+// ── PHASE 5b: Student & parent portal personas ────────
+// Runs after students and guardians exist, because these two logins are only
+// useful when attached to a real student record — an unlinked student login
+// lands on an empty portal. Kept idempotent like everything else here.
+async function linkPortalPersonas() {
+  const student = (await pool.query(
+    `SELECT id, first_name, last_name FROM students
+     WHERE school_id=$1 AND student_number LIKE 'STU-2026-D%' AND user_id IS NULL
+     ORDER BY student_number LIMIT 1`, [SCHOOL_ID])).rows[0];
+  if (student) {
+    const userId = await findOrCreateUser('chipo@stmichaels.edu.zm', await passwordHash('Student@1234'), 'student');
+    await pool.query('UPDATE students SET user_id=$1 WHERE id=$2 AND user_id IS NULL', [userId, student.id]);
+    console.log(`[seed] Student portal persona linked to ${student.first_name} ${student.last_name}`);
+  }
+
+  const parent = (await pool.query(
+    `SELECT p.id, p.first_name, p.last_name FROM parents p
+     WHERE p.school_id=$1 AND p.user_id IS NOT NULL
+     ORDER BY p.created_at LIMIT 1`, [SCHOOL_ID])).rows[0];
+  if (parent) {
+    const userId = await findOrCreateUser('parent@stmichaels.edu.zm', await passwordHash('Parent@1234'), 'parent');
+    // Point the demo parent login at a guardian who already has children linked,
+    // so the portal shows real students instead of an empty list.
+    await pool.query('UPDATE parents SET user_id=$1 WHERE id=$2', [userId, parent.id]);
+    console.log(`[seed] Parent portal persona linked to ${parent.first_name} ${parent.last_name}`);
+  }
 }
 
 // ── PHASE 6: Classes per year ─────────────────────────

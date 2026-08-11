@@ -1,5 +1,5 @@
 {
-  "buildCommand": "node scripts/migrate.js",
+  "buildCommand": "node scripts/deploy-setup.js",
   "rewrites": [
     { "source": "/(.*)", "destination": "/api/index" }
   ],

@@ -8,18 +8,31 @@ export default function Fees() {
   const { previewPdf } = usePdfPreview()
   const [summary, setSummary] = useState(null)
   const [payments, setPayments] = useState([])
+  const [structures, setStructures] = useState([])
+  const [gradeLevels, setGradeLevels] = useState([])
+  const [showStructureForm, setShowStructureForm] = useState(false)
+  const [structureForm, setStructureForm] = useState({ grade_level_id: '', fee_type: 'Tuition Fee', amount: '', is_mandatory: true })
   const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'MTN Mobile Money', reference_number: '' })
 
   const load = () => {
-    api.get('/fees/summary').catch(() => setSummary({ total_billed: 1200000, total_collected: 842000, total_outstanding: 358000, unpaid_count: 31, partial_count: 16, paid_count: 201 })).then(r => r?.data && setSummary(r.data))
-    api.get('/fees/payments').catch(() => setPayments([
-      { id: '1', payment_date: '2026-06-24', student_name: 'Esther Kamwendo', student_number: 'STU-2026-001', fee_type: 'Tuition Fee', amount: 3650, payment_method: 'MTN Mobile Money', reference_number: 'MTN-2026-001' },
-      { id: '2', payment_date: '2026-06-23', student_name: 'Bwalya Lungu', student_number: 'STU-2026-004', fee_type: 'Tuition Fee', amount: 4250, payment_method: 'Bank Transfer', reference_number: 'ZNB-4521' },
-      { id: '3', payment_date: '2026-06-22', student_name: 'Chanda Mulenga', student_number: 'STU-2026-005', fee_type: 'Tuition Fee', amount: 2000, payment_method: 'Cash', reference_number: 'CASH-0045' },
-    ])).then(r => r?.data && setPayments(r.data))
+    api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
+    api.get('/fees/payments').catch(() => setPayments([])).then(r => r?.data && setPayments(r.data))
+    api.get('/fees/structures').catch(() => setStructures([])).then(r => r?.data && setStructures(r.data))
+    api.get('/classes/grade-levels').catch(() => setGradeLevels([])).then(r => r?.data && setGradeLevels(r.data))
   }
 
   useEffect(() => { load() }, [])
+
+  const handleAddStructure = async (e) => {
+    e.preventDefault()
+    try {
+      await api.post('/fees/structures', structureForm)
+      toast.success('Fee structure added')
+      setShowStructureForm(false)
+      setStructureForm({ grade_level_id: '', fee_type: 'Tuition Fee', amount: '', is_mandatory: true })
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add fee structure') }
+  }
 
   const handlePayment = async (e) => {
     e.preventDefault()
@@ -96,13 +109,39 @@ export default function Fees() {
         </div>
 
         <div className="card mb-4">
-          <div className="card-header"><span className="card-title">Fee Structure — Term 2</span></div>
+          <div className="card-header">
+            <span className="card-title">Fee Structure</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => setShowStructureForm(!showStructureForm)}>{showStructureForm ? 'Cancel' : '+ Add'}</button>
+          </div>
+          {showStructureForm && (
+            <div className="card-body" style={{ borderBottom: '1px solid var(--border)' }}>
+              <form onSubmit={handleAddStructure}>
+                <div className="form-row">
+                  <div className="form-group"><label className="form-label">Grade Level *</label>
+                    <select className="form-control" required value={structureForm.grade_level_id} onChange={e => setStructureForm({ ...structureForm, grade_level_id: e.target.value })}>
+                      <option value="">Select grade level</option>
+                      {gradeLevels.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-group"><label className="form-label">Fee Type *</label>
+                    <select className="form-control" value={structureForm.fee_type} onChange={e => setStructureForm({ ...structureForm, fee_type: e.target.value })}>
+                      <option>Tuition Fee</option><option>Activity Fee</option><option>Boarding Fee</option><option>Transport Fee</option><option>Exam Fee</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="form-group" style={{ maxWidth: 160 }}><label className="form-label">Amount (ZMW) *</label><input className="form-control" type="number" required value={structureForm.amount} onChange={e => setStructureForm({ ...structureForm, amount: e.target.value })} /></div>
+                <button type="submit" className="btn btn-primary btn-sm">Add fee structure</button>
+              </form>
+            </div>
+          )}
           <div className="card-body" style={{ padding: 0 }}>
             <table>
-              <thead><tr><th>Grade Level</th><th>Tuition</th><th>Activity</th><th>Total/Term</th></tr></thead>
+              <thead><tr><th>Grade Level</th><th>Fee Type</th><th>Amount</th></tr></thead>
               <tbody>
-                {[['Grades 7–9','K 3,200','K 450','K 3,650'],['Grades 10–11','K 3,800','K 450','K 4,250'],['Grade 12','K 4,500','K 500','K 5,000'],['Boarding (add)','K 2,800','—','K 2,800']].map(([g,t,a,tot]) => (
-                  <tr key={g}><td>{g}</td><td>{t}</td><td>{a}</td><td style={{ fontWeight: 700, color: 'var(--ink)' }}>{tot}</td></tr>
+                {structures.length === 0 ? (
+                  <tr><td colSpan={3} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No fee structure set up yet</td></tr>
+                ) : structures.map(s => (
+                  <tr key={s.id}><td>{s.grade_name || 'All grades'}</td><td>{s.fee_type}</td><td style={{ fontWeight: 700, color: 'var(--ink)' }}>K {parseFloat(s.amount).toLocaleString()}</td></tr>
                 ))}
               </tbody>
             </table>

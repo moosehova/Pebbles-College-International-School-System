@@ -1,7 +1,11 @@
 const router = require('express').Router();
+const path = require('path');
 const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+
+const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
+const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669' };
 
 router.use(authenticate);
 
@@ -147,7 +151,8 @@ router.get('/student/:id', requireStudentAccess(), async (req, res) => {
 router.get('/student/:id/report-card.pdf', requireStudentAccess(), async (req, res) => {
   try {
     const studentRes = await pool.query(`
-      SELECT s.first_name, s.last_name, s.student_number, sc.name as school_name,
+      SELECT s.first_name, s.last_name, s.student_number, s.photo_url, s.date_of_birth, s.gender,
+             sc.name as school_name, sc.address as school_address,
              gl.name as grade_name, c.name as class_name, t.name as term_name
       FROM students s
       JOIN schools sc ON sc.id = s.school_id
@@ -162,54 +167,101 @@ router.get('/student/:id/report-card.pdf', requireStudentAccess(), async (req, r
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
     const subjects = await getReportCard(req.params.id, req.query.term_id);
+    const overall = subjects.filter(s => s.average !== null).map(s => s.average);
+    const overallAvg = overall.length ? Math.round(overall.reduce((a, b) => a + b, 0) / overall.length * 10) / 10 : null;
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="report-card-${student.student_number}.pdf"`);
 
-    const doc = new PDFDocument({ size: 'A4', margin: 50 });
+    const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    doc.fontSize(18).font('Helvetica-Bold').fillColor('#0F172A').text(student.school_name, { align: 'center' });
-    doc.fontSize(13).font('Helvetica-Bold').fillColor('#1C4ED8').text('Student Report Card', { align: 'center' });
-    doc.moveDown(1);
+    const pageW = doc.page.width;
+    const marginX = 50;
+    const contentW = pageW - marginX * 2;
 
-    doc.font('Helvetica').fontSize(11).fillColor('#475569');
-    doc.text(`Student: ${student.first_name} ${student.last_name}  (${student.student_number})`);
-    doc.text(`Class: ${student.class_name || '—'}  ·  Grade: ${student.grade_name || '—'}  ·  Term: ${student.term_name || '—'}`);
-    doc.moveDown(1);
+    // ── Header banner ──────────────────────────────────
+    const bannerH = 110;
+    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
+    // White badge behind the logo so it reads on the dark banner regardless of the logo's own colors.
+    doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
+    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
 
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text(student.school_name, marginX + 68, 30, { width: contentW - 68 });
+    if (student.school_address) {
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7).text(student.school_address, marginX + 68, 52, { width: contentW - 68 });
+    }
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#93C5FD').text('STUDENT REPORT CARD', marginX + 68, 72);
+
+    doc.y = bannerH + 30;
+
+    // ── Student info box ────────────────────────────────
+    const infoY = doc.y;
+    const infoH = 70;
+    doc.roundedRect(marginX, infoY, contentW, infoH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
+
+    const field = (label, value, x, y, w) => {
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.5 });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w });
+    };
+    const col1 = marginX + 16, col2 = marginX + contentW / 2 + 8;
+    field('Student Name', `${student.first_name} ${student.last_name}`, col1, infoY + 12, contentW / 2 - 24);
+    field('Student Number', student.student_number, col2, infoY + 12, contentW / 2 - 24);
+    field('Class / Grade', `${student.class_name || '—'} · ${student.grade_name || '—'}`, col1, infoY + 40, contentW / 2 - 24);
+    field('Term', student.term_name || '—', col2, infoY + 40, contentW / 2 - 24);
+
+    doc.y = infoY + infoH + 24;
+
+    // ── Subject performance table ───────────────────────
     if (subjects.length === 0) {
-      doc.font('Helvetica').fontSize(11).fillColor('#94A3B8').text('No grades recorded yet.');
+      doc.font('Helvetica').fontSize(11).fillColor(BRAND.muted).text('No grades recorded yet.', marginX, doc.y);
     } else {
-      const colX = [50, 260, 340, 420, 500];
-      doc.font('Helvetica-Bold').fontSize(10).fillColor('#0F172A');
-      doc.text('Subject', colX[0], doc.y, { width: 200 });
-      doc.text('Assessments', colX[1], doc.y - doc.currentLineHeight(), { width: 70 });
-      doc.text('Average', colX[2], doc.y - doc.currentLineHeight(), { width: 70 });
-      doc.text('Grade', colX[3], doc.y - doc.currentLineHeight(), { width: 70 });
-      doc.moveDown(0.5);
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).strokeColor('#E2E8F0').stroke();
-      doc.moveDown(0.5);
+      const colX = [marginX + 12, marginX + 250, marginX + 340, marginX + 430];
+      const colW = [230, 80, 80, 80];
+      const rowH = 26;
+      let y = doc.y;
 
-      for (const sub of subjects) {
-        const y = doc.y;
-        doc.font('Helvetica').fontSize(10).fillColor('#0F172A').text(sub.subject, colX[0], y, { width: 200 });
-        doc.text(String(sub.assessments.length), colX[1], y, { width: 70 });
-        doc.text(sub.average !== null ? `${sub.average}%` : '—', colX[2], y, { width: 70 });
-        doc.font('Helvetica-Bold').text(sub.letter_grade || '—', colX[3], y, { width: 70 });
-        doc.moveDown(0.6);
+      doc.rect(marginX, y, contentW, rowH).fill(BRAND.navy);
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF');
+      doc.text('SUBJECT', colX[0], y + 9, { width: colW[0] });
+      doc.text('ASSESSMENTS', colX[1], y + 9, { width: colW[1] });
+      doc.text('AVERAGE', colX[2], y + 9, { width: colW[2] });
+      doc.text('GRADE', colX[3], y + 9, { width: colW[3] });
+      y += rowH;
+
+      subjects.forEach((sub, i) => {
+        if (i % 2 === 1) doc.rect(marginX, y, contentW, rowH).fill('#F8FAFC');
+        doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy);
+        doc.text(sub.subject, colX[0], y + 8, { width: colW[0] });
+        doc.fillColor(BRAND.slate).text(String(sub.assessments.length), colX[1], y + 8, { width: colW[1] });
+        doc.text(sub.average !== null ? `${sub.average}%` : '—', colX[2], y + 8, { width: colW[2] });
+        const gradeColor = !sub.letter_grade ? BRAND.muted : sub.letter_grade.startsWith('A') ? BRAND.green : sub.letter_grade === 'F' ? '#DC2626' : BRAND.blue;
+        doc.font('Helvetica-Bold').fillColor(gradeColor).text(sub.letter_grade || '—', colX[3], y + 8, { width: colW[3] });
+        y += rowH;
+      });
+      doc.moveTo(marginX, y).lineTo(marginX + contentW, y).strokeColor(BRAND.border).stroke();
+      doc.y = y + 20;
+
+      // ── Overall average summary ────────────────────────
+      const summaryH = 54;
+      const sy = doc.y;
+      doc.roundedRect(marginX, sy, contentW, summaryH, 8).fill(BRAND.navy);
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.6).text('OVERALL AVERAGE', marginX + 20, sy + 14);
+      doc.font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF').text(overallAvg !== null ? `${overallAvg}%` : '—', marginX + 20, sy + 26);
+      if (overallAvg !== null) {
+        const letter = getLetterGrade(overallAvg);
+        const badgeW = 60;
+        doc.roundedRect(marginX + contentW - badgeW - 20, sy + 14, badgeW, summaryH - 28, 6).fill('#FFFFFF');
+        doc.font('Helvetica-Bold').fontSize(18).fillColor(BRAND.navy).text(letter, marginX + contentW - badgeW - 20, sy + 22, { width: badgeW, align: 'center' });
       }
-
-      const overall = subjects.filter(s => s.average !== null).map(s => s.average);
-      const overallAvg = overall.length ? Math.round(overall.reduce((a, b) => a + b, 0) / overall.length * 10) / 10 : null;
-      doc.moveDown(1);
-      doc.moveTo(50, doc.y).lineTo(545, doc.y).strokeColor('#E2E8F0').stroke();
-      doc.moveDown(0.5);
-      doc.font('Helvetica-Bold').fontSize(12).fillColor('#1C4ED8').text(`Overall Average: ${overallAvg !== null ? overallAvg + '%' : '—'}  (${overallAvg !== null ? getLetterGrade(overallAvg) : '—'})`);
+      doc.y = sy + summaryH + 20;
     }
 
-    doc.moveDown(2);
-    doc.font('Helvetica').fontSize(9).fillColor('#94A3B8').text('This is a system-generated report card.', { align: 'center' });
+    // ── Footer ──────────────────────────────────────────
+    const footerY = doc.page.height - 50;
+    doc.moveTo(marginX, footerY).lineTo(marginX + contentW, footerY).strokeColor(BRAND.border).stroke();
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
+      .text(`Generated on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · System-generated document`, marginX, footerY + 10, { width: contentW, align: 'center' });
 
     doc.end();
   } catch (err) {

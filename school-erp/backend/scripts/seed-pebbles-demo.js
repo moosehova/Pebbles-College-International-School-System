@@ -31,6 +31,7 @@ const counts = {
   timetableSlots: 0, attendance: 0, payrollItems: 0,
   vehicles: 0, routes: 0, stops: 0, transportAssignments: 0,
   notices: 0, calendarEvents: 0,
+  books: 0, loans: 0,
 };
 
 async function passwordHash(pw) { return bcrypt.hash(pw, 10); }
@@ -64,6 +65,7 @@ async function main() {
   await seedPayroll(allStaff);
   await seedLeave(allStaff);
   await seedStaffAttendance(allStaff);
+  await seedLibrary(students);
   await seedTransport(students);
   await seedNoticesAndEvents();
 
@@ -880,7 +882,94 @@ async function seedStaffAttendance(allStaffIds) {
   console.log(`[seed] Staff attendance: ${created} check-in records across ${days.length} working days`);
 }
 
-// ── PHASE 16: Transport (vehicles, routes, stops, student assignments) ──
+// ── PHASE 16: Library (books catalog + sample loans) ──────────────────
+async function seedLibrary(students) {
+  const existing = await pool.query('SELECT COUNT(*) FROM books WHERE school_id=$1', [SCHOOL_ID]);
+  if (parseInt(existing.rows[0].count) > 0) {
+    console.log('[seed] Library already seeded — skipping');
+    return;
+  }
+
+  // 20 books across 5 categories appropriate for a Zambian primary school
+  const BOOKS = [
+    //  [category,           title,                                              author,                        isbn,               total, available]
+    ['Early Reader', 'My First ABC Book',                            'Pebbles College Press',       '978-99902-58-00-1',  4, 3],
+    ['Early Reader', 'The Very Hungry Caterpillar',                  'Eric Carle',                  '978-0-399-22690-2',  3, 2],
+    ['Early Reader', 'Pat the Bunny',                                'Dorothy Kunhardt',            '978-0-307-12009-5',  3, 3],
+    ['Early Reader', 'Goodnight Moon',                               'Margaret Wise Brown',         '978-0-06-207525-2',  2, 2],
+    ['Fiction',      'The Boy Who Harnessed the Wind',               'William Kamkwamba',           '978-0-06-173538-2',  2, 2],
+    ['Fiction',      'Things Fall Apart',                            'Chinua Achebe',               '978-0-385-47454-2',  3, 1],
+    ['Fiction',      "Charlotte's Web",                              'E.B. White',                  '978-0-06-196213-0',  2, 0],
+    ['Fiction',      'Treasure Island',                              'Robert Louis Stevenson',      '978-0-14-062713-5',  2, 2],
+    ['Fiction',      'Kwacha the Brave',                             'K. Mwale',                    '978-99902-58-10-0',  2, 2],
+    ['Science',      'Science for Zambian Primary Schools — Book 1', 'Ministry of General Education','978-99902-00-11-2', 4, 3],
+    ['Science',      'Science for Zambian Primary Schools — Book 2', 'Ministry of General Education','978-99902-00-12-9', 4, 4],
+    ['Science',      'The DK Science Encyclopedia',                  'DK Publishing',               '978-1-4654-4527-2',  2, 2],
+    ['Science',      'How Things Work',                              'David Macaulay',              '978-0-395-93847-8',  2, 2],
+    ['Religious Studies', 'Holy Bible — New International Version',  'Zondervan',                   '978-0-310-43070-9',  6, 3],
+    ['Religious Studies', 'Religious Education for Primary Schools — Grade 4', 'ZEPH',             '978-99902-01-40-7',  4, 4],
+    ['Religious Studies', 'Stories from the Bible for Children',     'Compiled',                    '978-0-340-00000-0',  3, 3],
+    ['Reference',    'Oxford Primary Dictionary',                    'Oxford University Press',     '978-0-19-848985-0',  5, 3],
+    ['Reference',    'Junior Atlas of Zambia',                       'Government of Zambia',        '978-99902-00-30-3',  3, 3],
+    ['Reference',    "DK Children's Encyclopedia",                   'DK Publishing',               '978-1-4654-7804-1',  2, 2],
+    ['Reference',    'Zambia: Our Nation — Civic Education',         'Ministry of General Education','978-99902-01-55-1', 4, 4],
+  ];
+
+  const bookIds = [];
+  for (const [category, title, author, isbn, total, available] of BOOKS) {
+    const r = await pool.query(`
+      INSERT INTO books (school_id, title, author, isbn, category, total_copies, available_copies)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id
+    `, [SCHOOL_ID, title, author, isbn, category, total, available]);
+    bookIds.push(r.rows[0].id);
+    counts.books++;
+  }
+
+  // Loan records — indices reference BOOKS array above
+  // available_copies above already accounts for active (un-returned) loans
+  // Dates relative to demo seed date of 2026-08-12
+  const active = students.filter(s => s.active2026);
+  if (active.length < 10) { console.log('[seed] Not enough active students for library loans'); return; }
+
+  const LOANS = [
+    // [bookIdx, studentIdx, issuedDate, dueDate, returnedDate, status, fineAmt]
+    // Active — due in future
+    [16, 0, '2026-07-29', '2026-08-26', null, 'issued', 0],   // Oxford Dictionary
+    [16, 1, '2026-07-29', '2026-08-26', null, 'issued', 0],   // Oxford Dictionary
+    [1,  2, '2026-08-05', '2026-08-19', null, 'issued', 0],   // The Very Hungry Caterpillar
+    [13, 3, '2026-07-29', '2026-08-26', null, 'issued', 0],   // Holy Bible
+    [13, 4, '2026-08-05', '2026-08-19', null, 'issued', 0],   // Holy Bible
+    [0,  5, '2026-08-05', '2026-08-26', null, 'issued', 0],   // My First ABC
+    [6,  6, '2026-07-22', '2026-08-19', null, 'issued', 0],   // Charlotte's Web
+    // Overdue (status is still 'issued', due_date in the past)
+    [13, 7, '2026-07-07', '2026-07-21', null, 'issued', 0],   // Holy Bible — 22d overdue
+    [5,  8, '2026-07-01', '2026-07-15', null, 'issued', 0],   // Things Fall Apart — 28d overdue
+    [5,  9, '2026-07-07', '2026-07-21', null, 'issued', 0],   // Things Fall Apart — 22d overdue
+    [9, 10, '2026-07-07', '2026-07-21', null, 'issued', 0],   // Science Book 1 — 22d overdue
+    [6, 11, '2026-07-14', '2026-07-28', null, 'issued', 0],   // Charlotte's Web — 15d overdue
+    // Returned — borrowing history
+    [16, 12, '2026-06-10', '2026-06-24', '2026-06-22', 'returned', 0],
+    [1,  13, '2026-06-01', '2026-06-15', '2026-06-14', 'returned', 0],
+    [7,  14, '2026-06-15', '2026-06-29', '2026-06-27', 'returned', 0],
+    [10,  0, '2026-05-20', '2026-06-03', '2026-06-10', 'returned', 14], // returned late, fine charged
+    [6,  15, '2026-06-01', '2026-06-15', '2026-06-13', 'returned', 0],
+  ];
+
+  for (const [bIdx, sIdx, issued, due, returned, status, fine] of LOANS) {
+    const bookId = bookIds[bIdx];
+    const studentId = active[sIdx % active.length]?.id;
+    if (!bookId || !studentId) continue;
+    await pool.query(`
+      INSERT INTO book_loans (book_id, student_id, issued_date, due_date, returned_date, status, fine_amount, issued_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    `, [bookId, studentId, issued, due, returned || null, status, fine, PRINCIPAL_USER_ID]);
+    counts.loans++;
+  }
+
+  console.log(`[seed] Library: ${counts.books} books, ${counts.loans} loan records seeded`);
+}
+
+// ── PHASE 17: Transport (vehicles, routes, stops, student assignments) ──
 async function seedTransport(students) {
   // Check if already seeded
   const existing = await pool.query('SELECT COUNT(*) FROM vehicles WHERE school_id=$1', [SCHOOL_ID]);

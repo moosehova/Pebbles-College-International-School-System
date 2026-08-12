@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Bus, MapPin, Clock, User, AlertCircle, CheckCircle2, Navigation } from 'lucide-react'
-import { useMe } from '../../hooks/useMe'
+import useMe from '../../hooks/useMe'
 import api from '../../utils/api'
 
 function StatCard({ label, value, icon: Icon }) {

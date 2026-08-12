@@ -62,6 +62,8 @@ async function main() {
   await seedAssessmentsAndGrades(classesByYear[2026], timetable, terms[2026][1], students);
   await seedAttendance(students, classesByYear[2026], terms[2026][1]);
   await seedPayroll(allStaff);
+  await seedLeave(allStaff);
+  await seedStaffAttendance(allStaff);
   await seedTransport(students);
   await seedNoticesAndEvents();
 
@@ -753,34 +755,129 @@ async function seedAttendance(students, classes2026, term2026Id) {
 // ── PHASE 15: Payroll (current month, real engine) ─────
 async function seedPayroll(allStaffIds) {
   const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
-
-  const existingRun = await pool.query('SELECT id FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3', [SCHOOL_ID, month, year]);
-  let runId;
-  if (existingRun.rows[0]) {
-    console.log('[seed] Payroll run for current month already exists — skipping');
-    return;
-  }
-  const runRes = await pool.query(`
-    INSERT INTO payroll_runs (school_id, month, year, status, processed_by, processed_at)
-    VALUES ($1,$2,$3,'processed',$4,NOW()) RETURNING id
-  `, [SCHOOL_ID, month, year, PRINCIPAL_USER_ID]);
-  runId = runRes.rows[0].id;
-
-  const config = await getStatutoryConfig(SCHOOL_ID, year);
   const staffRes = await pool.query('SELECT * FROM staff WHERE id = ANY($1) AND is_active=true AND basic_salary IS NOT NULL', [allStaffIds]);
+  if (!staffRes.rows.length) { console.log('[seed] No active staff — skipping payroll'); return; }
 
-  for (const staff of staffRes.rows) {
-    const gross = parseFloat(staff.basic_salary);
-    const { napsa_employee, napsa_employer, paye_tax, net_salary } = computePayrollItem(gross, config);
-    await pool.query(`
-      INSERT INTO payroll_items (payroll_run_id, staff_id, basic_salary, allowances, gross_salary, napsa_employee, napsa_employer, paye_tax, net_salary)
-      VALUES ($1,$2,$3,0,$3,$4,$5,$6,$7)
-    `, [runId, staff.id, gross, napsa_employee, napsa_employer, paye_tax, net_salary]);
-    counts.payrollItems++;
+  // Seed the last 6 calendar months so the Payroll page is never empty regardless
+  // of when this script runs. Earlier months = 'processed'; current = 'draft'.
+  for (let offset = 5; offset >= 0; offset--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const month = d.getMonth() + 1;
+    const year = d.getFullYear();
+    const status = offset > 0 ? 'processed' : 'draft';
+
+    const existing = await pool.query('SELECT id FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3', [SCHOOL_ID, month, year]);
+    let runId;
+    if (existing.rows[0]) {
+      runId = existing.rows[0].id;
+      const ct = await pool.query('SELECT COUNT(*) FROM payroll_items WHERE payroll_run_id=$1', [runId]);
+      if (parseInt(ct.rows[0].count) > 0) continue;
+    } else {
+      const r = await pool.query(`
+        INSERT INTO payroll_runs (school_id, month, year, status, processed_by, processed_at)
+        VALUES ($1,$2,$3,$4,$5,NOW()) RETURNING id
+      `, [SCHOOL_ID, month, year, status, PRINCIPAL_USER_ID]);
+      runId = r.rows[0].id;
+    }
+
+    const config = await getStatutoryConfig(SCHOOL_ID, year);
+    for (const staff of staffRes.rows) {
+      const gross = parseFloat(staff.basic_salary);
+      const { napsa_employee, napsa_employer, paye_tax, net_salary } = computePayrollItem(gross, config);
+      await pool.query(`
+        INSERT INTO payroll_items (payroll_run_id, staff_id, basic_salary, allowances, gross_salary, napsa_employee, napsa_employer, paye_tax, net_salary)
+        VALUES ($1,$2,$3,0,$3,$4,$5,$6,$7)
+      `, [runId, staff.id, gross, napsa_employee, napsa_employer, paye_tax, net_salary]);
+      counts.payrollItems++;
+    }
   }
-  console.log(`[seed] Payroll ready: run for ${month}/${year}, ${counts.payrollItems} payslips generated via the real payroll engine`);
+  console.log(`[seed] Payroll: 6-month history ready, ${counts.payrollItems} payslip items`);
+}
+
+async function seedLeave(allStaffIds) {
+  const TYPES = [
+    { name: 'Annual Leave',        days_per_year: 24, is_paid: true },
+    { name: 'Sick Leave',          days_per_year: 12, is_paid: true },
+    { name: 'Maternity Leave',     days_per_year: 84, is_paid: true },
+    { name: 'Paternity Leave',     days_per_year: 5,  is_paid: true },
+    { name: 'Compassionate Leave', days_per_year: 5,  is_paid: true },
+  ];
+  const typeIds = {};
+  for (const lt of TYPES) {
+    const ex = await pool.query('SELECT id FROM leave_types WHERE school_id=$1 AND name=$2', [SCHOOL_ID, lt.name]);
+    if (ex.rows[0]) { typeIds[lt.name] = ex.rows[0].id; continue; }
+    const r = await pool.query('INSERT INTO leave_types (school_id,name,days_per_year,is_paid) VALUES ($1,$2,$3,$4) RETURNING id', [SCHOOL_ID, lt.name, lt.days_per_year, lt.is_paid]);
+    typeIds[lt.name] = r.rows[0].id;
+  }
+
+  const existing = await pool.query('SELECT COUNT(*) FROM leave_requests lr JOIN staff s ON s.id=lr.staff_id WHERE s.school_id=$1', [SCHOOL_ID]);
+  if (parseInt(existing.rows[0].count) > 0) { console.log('[seed] Leave requests already seeded — skipping'); return; }
+
+  const staffRes = await pool.query('SELECT id FROM staff WHERE id = ANY($1) AND is_active=true', [allStaffIds]);
+  const ids = staffRes.rows.map(r => r.id);
+  if (ids.length < 5) return;
+
+  const REQUESTS = [
+    { i: 0, type: 'Annual Leave',        start: '2026-06-16', end: '2026-06-25', days: 8,  reason: 'Annual leave — family trip',         status: 'approved' },
+    { i: 1, type: 'Sick Leave',          start: '2026-07-07', end: '2026-07-09', days: 3,  reason: 'Medical appointment and recovery',    status: 'approved' },
+    { i: 5, type: 'Annual Leave',        start: '2026-05-12', end: '2026-05-23', days: 10, reason: 'Annual leave — home village',         status: 'approved' },
+    { i: 2, type: 'Annual Leave',        start: '2026-08-18', end: '2026-08-22', days: 5,  reason: 'Annual leave',                        status: 'pending'  },
+    { i: 3, type: 'Sick Leave',          start: '2026-08-11', end: '2026-08-12', days: 2,  reason: 'Unwell — fever and fatigue',          status: 'pending'  },
+    { i: 4, type: 'Compassionate Leave', start: '2026-07-21', end: '2026-07-21', days: 1,  reason: 'Family bereavement',                  status: 'rejected' },
+  ];
+  for (const req of REQUESTS) {
+    const staffId = ids[req.i % ids.length];
+    const typeId = typeIds[req.type];
+    if (!typeId) continue;
+    if (req.status === 'approved') {
+      await pool.query(`INSERT INTO leave_requests (staff_id,leave_type_id,start_date,end_date,days,reason,status,approved_by,approved_at) VALUES ($1,$2,$3,$4,$5,$6,'approved',$7,NOW())`, [staffId, typeId, req.start, req.end, req.days, req.reason, PRINCIPAL_USER_ID]);
+    } else {
+      await pool.query(`INSERT INTO leave_requests (staff_id,leave_type_id,start_date,end_date,days,reason,status) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [staffId, typeId, req.start, req.end, req.days, req.reason, req.status]);
+    }
+  }
+  console.log(`[seed] Leave types (${TYPES.length}) and sample requests (${REQUESTS.length}) seeded`);
+}
+
+async function seedStaffAttendance(allStaffIds) {
+  const existing = await pool.query('SELECT COUNT(*) FROM staff_attendance WHERE school_id=$1', [SCHOOL_ID]);
+  if (parseInt(existing.rows[0].count) > 0) { console.log('[seed] Staff attendance already seeded — skipping'); return; }
+
+  // Ensure the school has a geofence so the staff attendance UI isn't stuck on setup
+  await pool.query('UPDATE schools SET latitude=-15.4167, longitude=28.2833, geofence_radius_m=500 WHERE id=$1 AND latitude IS NULL', [SCHOOL_ID]);
+
+  const staffRes = await pool.query('SELECT id FROM staff WHERE id = ANY($1) AND is_active=true', [allStaffIds]);
+  const ids = staffRes.rows.map(r => r.id);
+
+  // Last 10 working days (Mon–Fri), excluding today (in progress)
+  const days = [];
+  const d = new Date(); d.setDate(d.getDate() - 1);
+  while (days.length < 10) {
+    const dow = d.getDay();
+    if (dow !== 0 && dow !== 6) days.push(d.toISOString().split('T')[0]);
+    d.setDate(d.getDate() - 1);
+  }
+
+  const SCHOOL_LAT = -15.4167, SCHOOL_LNG = 28.2833;
+  let created = 0;
+  for (const date of days) {
+    for (let i = 0; i < ids.length; i++) {
+      const h = (i * 31 + parseInt(date.replace(/-/g, '')) % 1000 * 7) % 100;
+      if (h >= 85) continue; // ~15% absent
+      const isLate = h % 5 === 0;
+      const hour = isLate ? 8 : 7;
+      const min = isLate ? 5 + (h % 25) : 15 + (h % 45);
+      const checkInAt = `${date} ${String(hour).padStart(2,'0')}:${String(min).padStart(2,'0')}:00`;
+      const status = isLate ? 'late' : 'present';
+      const jLat = ((h % 10) - 5) * 0.00004;
+      const jLng = ((h % 7) - 3) * 0.00004;
+      await pool.query(`
+        INSERT INTO staff_attendance (staff_id,school_id,date,check_in_at,check_in_lat,check_in_lng,check_in_distance_m,check_in_within_geofence,status)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8)
+      `, [ids[i], SCHOOL_ID, date, checkInAt, SCHOOL_LAT + jLat, SCHOOL_LNG + jLng, Math.round(Math.sqrt((jLat*111320)**2+(jLng*88500)**2)), status]);
+      created++;
+    }
+  }
+  console.log(`[seed] Staff attendance: ${created} check-in records across ${days.length} working days`);
 }
 
 // ── PHASE 16: Transport (vehicles, routes, stops, student assignments) ──

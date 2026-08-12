@@ -272,11 +272,13 @@ async function seedStaff(subjectIds) {
 async function findOrCreateStaff(staffNumber, fields) {
   const existing = await pool.query('SELECT id FROM staff WHERE staff_number=$1', [staffNumber]);
   if (existing.rows[0]) return existing.rows[0].id;
+  const phone = randomPhone(rng);
+  const photo_url = `https://i.pravatar.cc/80?u=${staffNumber}`;
   const r = await pool.query(`
-    INSERT INTO staff (school_id, staff_number, first_name, last_name, gender, position, department, employment_date, employment_type, basic_salary, nrc_number, is_active)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true) RETURNING id
+    INSERT INTO staff (school_id, staff_number, first_name, last_name, gender, position, department, employment_date, employment_type, basic_salary, nrc_number, phone, photo_url, is_active)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true) RETURNING id
   `, [SCHOOL_ID, staffNumber, fields.first_name, fields.last_name, fields.gender, fields.position, fields.department,
-      `${2020 + randInt(rng, 0, 5)}-0${randInt(rng, 1, 8)}-1${randInt(rng, 0, 9)}`, fields.employment_type, fields.basic_salary, randomNrc(rng)]);
+      `${2020 + randInt(rng, 0, 5)}-0${randInt(rng, 1, 8)}-1${randInt(rng, 0, 9)}`, fields.employment_type, fields.basic_salary, randomNrc(rng), phone, photo_url]);
   counts.staff++;
   return r.rows[0].id;
 }

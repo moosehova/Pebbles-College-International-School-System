@@ -31,6 +31,7 @@ if (process.env.DEMO_MODE === 'true') {
   run('seed-pebbles-demo.js');
   run('seed-pebbles-extras.js');
   run('migrate-pebbles-grades.js');
+  run('migrate-staff-photos-phones.js');
 } else {
   console.log('[deploy] DEMO_MODE is not "true" — skipping demo seed.');
 }

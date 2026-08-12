@@ -97,7 +97,7 @@ export default function Staff() {
                       <div style={{ width: 26, height: 26, borderRadius: '50%', overflow: 'hidden', background: '#F1F5F9', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
                         {s.photo_url ? <img src={resolveMediaUrl(s.photo_url)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User size={13} strokeWidth={1.75} />}
                       </div>
-                      <span style={{ fontWeight:600, color:'var(--ink)' }}>{s.first_name} {s.last_name}</span>
+                      <span style={{ fontWeight:600, color:'var(--ink)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.first_name} {s.last_name}</span>
                     </div>
                   </td>
                   <td>{s.position}</td>

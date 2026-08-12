@@ -131,7 +131,7 @@ export default function StudentTransport() {
       )}
 
       {/* Route Details */}
-      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', marginBottom: 16 }}>
+      <div className="stat-grid" style={{ marginBottom: 16 }}>
         <StatCard label="Route" value={route?.name} icon={Bus} />
         <StatCard label="Your Stop" value={assignment?.stop_name} icon={MapPin} />
         <StatCard label="Driver" value={driver ? `${driver.first_name} ${driver.last_name}` : null} icon={User} />
@@ -195,7 +195,7 @@ export default function StudentTransport() {
                   }}>
                     <Bus size={20} strokeWidth={2} color="#1C4ED8" />
                   </div>
-                  <div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{vehicle?.plate_number || 'Bus'}</div>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
                       {location.status === 'in_transit' ? 'In Transit' :

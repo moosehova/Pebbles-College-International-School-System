@@ -182,7 +182,7 @@ export default function Transport() {
       </div>
 
       {/* ── Summary Cards ─────────────────────────────────────────── */}
-      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', marginBottom: 20 }}>
+      <div className="stat-grid" style={{ marginBottom: 20 }}>
         <SummaryCard label="Total Vehicles" value={vehicles.length} icon={Bus} accent="#1C4ED8" sub={`${activeVehicles} on routes`} />
         <SummaryCard label="Routes" value={routes.length} icon={Route} accent="#059669" />
         <SummaryCard label="Students Assigned" value={assignments.length} icon={Users} accent="#D97706" />
@@ -198,7 +198,7 @@ export default function Transport() {
               {expiredAlerts > 0 ? `${expiredAlerts} Expired — Action Required` : 'Compliance Alerts'}
             </span>
           </div>
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr><th>Vehicle</th><th>Driver</th><th>Alert Type</th><th>Date</th><th>Status</th></tr>
@@ -352,7 +352,7 @@ export default function Transport() {
             </div>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr><th>Plate</th><th>Driver</th><th>Phone</th><th>Cap.</th><th>Route</th><th>Compliance</th><th></th></tr>
@@ -417,7 +417,7 @@ export default function Transport() {
                 {/* Route header row */}
                 <div
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 12,
+                    display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
                     padding: '14px 20px', cursor: 'pointer',
                     background: isOpen ? 'var(--surface)' : 'transparent',
                     transition: 'background .15s',
@@ -535,7 +535,7 @@ export default function Transport() {
             </div>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr><th>Student</th><th>Student No.</th><th>Route</th><th>Stop</th><th></th></tr>

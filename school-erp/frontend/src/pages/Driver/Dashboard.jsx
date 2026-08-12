@@ -296,9 +296,11 @@ export default function DriverDashboard() {
           </div>
 
           {lastPing && (
-            <div style={{ marginTop: 10, fontSize: 11, color: 'rgba(255,255,255,.4)', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Navigation size={10} strokeWidth={2} />
-              Last location ping: {lastPing.lat.toFixed(5)}, {lastPing.lng.toFixed(5)} at {fmtTime(lastPing.at)}
+            <div style={{ marginTop: 10, fontSize: 11, color: 'rgba(255,255,255,.4)', display: 'flex', alignItems: 'center', gap: 4, overflow: 'hidden' }}>
+              <Navigation size={10} strokeWidth={2} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Last ping: {lastPing.lat.toFixed(3)}, {lastPing.lng.toFixed(3)} at {fmtTime(lastPing.at)}
+              </span>
             </div>
           )}
         </div>
@@ -338,7 +340,7 @@ export default function DriverDashboard() {
       )}
 
       {/* ── Quick Stats Row ──────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: 10, marginBottom: 14 }}>
         {[
           { label: 'Waiting', count: waiting.length, color: '#64748B', bg: 'var(--surface)' },
           { label: 'On Bus', count: boarded.length - dropped.length, color: '#059669', bg: '#F0FDF4' },

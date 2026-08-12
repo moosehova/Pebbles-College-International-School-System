@@ -2,7 +2,8 @@ const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 
-const FINE_PER_DAY = 2; // ZMW per day overdue
+const FINE_PER_DAY = 2;       // ZMW per day overdue
+const REPLACEMENT_FINE = 200; // ZMW for a lost book
 
 router.use(authenticate);
 
@@ -33,7 +34,7 @@ router.get('/summary', async (req, res) => {
   }
 });
 
-// GET /api/library/books — list/search catalog
+// GET /api/library/books
 router.get('/books', async (req, res) => {
   try {
     const { search } = req.query;
@@ -53,7 +54,7 @@ router.get('/books', async (req, res) => {
   }
 });
 
-// POST /api/library/books — add a book
+// POST /api/library/books
 router.post('/books', authorize('admin', 'super_admin', 'librarian'), async (req, res) => {
   try {
     const { title, author, isbn, category, total_copies } = req.body;
@@ -71,10 +72,11 @@ router.post('/books', authorize('admin', 'super_admin', 'librarian'), async (req
   }
 });
 
-// GET /api/library/loans — active/history loans
+// GET /api/library/loans
+// ?status=issued | overdue | returned   ?limit=N
 router.get('/loans', async (req, res) => {
   try {
-    const { status } = req.query;
+    const { status, limit } = req.query;
     let query = `
       SELECT bl.*, b.title as book_title, b.author as book_author,
              s.first_name || ' ' || s.last_name as student_name, s.student_number,
@@ -90,8 +92,16 @@ router.get('/loans', async (req, res) => {
       query += ` AND bl.status = 'issued'`;
     } else if (status === 'overdue') {
       query += ` AND bl.status = 'issued' AND bl.due_date < CURRENT_DATE`;
+    } else if (status === 'returned') {
+      query += ` AND bl.status IN ('returned', 'lost')`;
     }
+
     query += ` ORDER BY bl.issued_date DESC`;
+
+    if (limit) {
+      params.push(parseInt(limit));
+      query += ` LIMIT $${params.length}`;
+    }
 
     const result = await pool.query(query, params);
     res.json(result.rows);
@@ -101,7 +111,7 @@ router.get('/loans', async (req, res) => {
   }
 });
 
-// POST /api/library/checkout — issue a book to a student
+// POST /api/library/checkout
 router.post('/checkout', authorize('admin', 'super_admin', 'librarian'), async (req, res) => {
   const client = await pool.connect();
   try {
@@ -114,14 +124,8 @@ router.post('/checkout', authorize('admin', 'super_admin', 'librarian'), async (
 
     const bookRes = await client.query('SELECT * FROM books WHERE id = $1 AND school_id = $2 FOR UPDATE', [book_id, req.user.school_id]);
     const book = bookRes.rows[0];
-    if (!book) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Book not found' });
-    }
-    if (book.available_copies < 1) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'No copies available' });
-    }
+    if (!book) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Book not found' }); }
+    if (book.available_copies < 1) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'No copies available' }); }
 
     const loanRes = await client.query(`
       INSERT INTO book_loans (book_id, student_id, due_date, issued_by)
@@ -141,37 +145,45 @@ router.post('/checkout', authorize('admin', 'super_admin', 'librarian'), async (
   }
 });
 
-// POST /api/library/checkin/:loanId — return a book
+// POST /api/library/checkin/:loanId
+// Body: { condition: 'good' | 'damaged' | 'lost' }
 router.post('/checkin/:loanId', authorize('admin', 'super_admin', 'librarian'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const condition = ['good', 'damaged', 'lost'].includes(req.body.condition) ? req.body.condition : 'good';
+
     const loanRes = await client.query(`
       SELECT bl.* FROM book_loans bl JOIN books b ON b.id = bl.book_id
       WHERE bl.id = $1 AND b.school_id = $2 FOR UPDATE OF bl
     `, [req.params.loanId, req.user.school_id]);
     const loan = loanRes.rows[0];
-    if (!loan) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Loan not found' });
+    if (!loan) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Loan not found' }); }
+    if (loan.status !== 'issued') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Book already returned' }); }
+
+    const isLost = condition === 'lost';
+    const overdueDays = isLost ? 0 : Math.max(0, Math.floor((new Date() - new Date(loan.due_date)) / 86400000));
+    const fine = isLost ? REPLACEMENT_FINE : overdueDays * FINE_PER_DAY;
+    const newStatus = isLost ? 'lost' : 'returned';
+
+    const updated = await client.query(`
+      UPDATE book_loans
+      SET status = $1,
+          returned_date = CASE WHEN $2 THEN NULL ELSE CURRENT_DATE END,
+          fine_amount = $3,
+          returned_condition = $4
+      WHERE id = $5 RETURNING *
+    `, [newStatus, isLost, fine, condition, req.params.loanId]);
+
+    if (isLost) {
+      // Remove the lost copy from the total; available_copies is unaffected
+      await client.query('UPDATE books SET total_copies = GREATEST(0, total_copies - 1) WHERE id = $1', [loan.book_id]);
+    } else {
+      await client.query('UPDATE books SET available_copies = available_copies + 1 WHERE id = $1', [loan.book_id]);
     }
-    if (loan.status !== 'issued') {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Book already returned' });
-    }
-
-    const overdueDays = Math.max(0, Math.floor((new Date() - new Date(loan.due_date)) / 86400000));
-    const fine = overdueDays * FINE_PER_DAY;
-
-    const updatedLoan = await client.query(`
-      UPDATE book_loans SET status = 'returned', returned_date = CURRENT_DATE, fine_amount = $1
-      WHERE id = $2 RETURNING *
-    `, [fine, req.params.loanId]);
-
-    await client.query('UPDATE books SET available_copies = available_copies + 1 WHERE id = $1', [loan.book_id]);
 
     await client.query('COMMIT');
-    res.json(updatedLoan.rows[0]);
+    res.json(updated.rows[0]);
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);

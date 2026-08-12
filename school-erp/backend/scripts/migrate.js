@@ -153,6 +153,8 @@ async function runPatches(client) {
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS last_service_date DATE;
     ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS next_service_date DATE;
 
+    ALTER TABLE book_loans ADD COLUMN IF NOT EXISTS returned_condition VARCHAR(20) DEFAULT 'good';
+
     CREATE TABLE IF NOT EXISTS audit_logs (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
       school_id UUID REFERENCES schools(id) ON DELETE CASCADE,

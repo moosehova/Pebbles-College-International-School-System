@@ -26,6 +26,21 @@ async function main() {
     }
   }
 
+  // Ensure demo bus is linked to the driver account (may have been seeded with null
+  // driver_user_id because the pebblescollege email didn't exist yet at seed time).
+  const driverRes = await pool.query(
+    "SELECT id FROM users WHERE email='peter.driver@pebblescollege.edu.zm'"
+  );
+  if (driverRes.rows[0]) {
+    const driverId = driverRes.rows[0].id;
+    const upd = await pool.query(
+      "UPDATE vehicles SET driver_user_id=$1 WHERE plate_number='ABB 1234 ZM' AND (driver_user_id IS NULL OR driver_user_id <> $1)",
+      [driverId]
+    );
+    if (upd.rowCount) console.log('[fix] Linked ABB 1234 ZM to driver user');
+    else console.log('[fix] Vehicle driver link already correct');
+  }
+
   await pool.end();
   console.log('[fix] Done.');
 }

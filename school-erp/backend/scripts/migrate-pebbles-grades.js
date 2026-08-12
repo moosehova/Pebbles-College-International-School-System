@@ -17,6 +17,9 @@ async function main() {
     await client.query('BEGIN');
 
     // ── 1. Rename Grade 1-7 → Year 1-7 in place ──────────────────────────
+    // If Year N already exists (e.g. the seed already ran with the new names),
+    // merge Grade N's classes/fees into Year N and delete Grade N instead of
+    // doing a simple rename that would create a duplicate.
     const gradeRenames = [
       ['Grade 1', 'Year 1', 0],
       ['Grade 2', 'Year 2', 1],
@@ -27,11 +30,42 @@ async function main() {
       ['Grade 7', 'Year 7', 6],
     ];
     for (const [oldName, newName, sortOrder] of gradeRenames) {
-      const r = await client.query(
-        'UPDATE grade_levels SET name=$1, sort_order=$2 WHERE school_id=$3 AND name=$4',
-        [newName, sortOrder, SCHOOL, oldName]
+      const srcRes = await client.query(
+        'SELECT id FROM grade_levels WHERE school_id=$1 AND name=$2', [SCHOOL, oldName]
       );
-      if (r.rowCount) console.log(`[migrate] ${oldName} → ${newName}`);
+      const tgtRes = await client.query(
+        'SELECT id FROM grade_levels WHERE school_id=$1 AND name=$2', [SCHOOL, newName]
+      );
+      if (!srcRes.rows[0]) {
+        // Grade N doesn't exist — already migrated or never existed
+        if (tgtRes.rows[0]) {
+          await client.query('UPDATE grade_levels SET sort_order=$1 WHERE id=$2', [sortOrder, tgtRes.rows[0].id]);
+        }
+        continue;
+      }
+      const srcId = srcRes.rows[0].id;
+      if (tgtRes.rows[0]) {
+        // Both Grade N and Year N exist — merge Grade N into Year N then delete it
+        const tgtId = tgtRes.rows[0].id;
+        await client.query(
+          'UPDATE classes SET grade_level_id=$1 WHERE grade_level_id=$2 AND school_id=$3',
+          [tgtId, srcId, SCHOOL]
+        );
+        await client.query(
+          'UPDATE fee_structures SET grade_level_id=$1 WHERE grade_level_id=$2',
+          [tgtId, srcId]
+        );
+        await client.query('DELETE FROM grade_levels WHERE id=$1', [srcId]);
+        await client.query('UPDATE grade_levels SET sort_order=$1 WHERE id=$2', [sortOrder, tgtId]);
+        console.log(`[migrate] ${oldName} merged into existing ${newName}`);
+      } else {
+        // Only Grade N exists — simple rename
+        await client.query(
+          'UPDATE grade_levels SET name=$1, sort_order=$2 WHERE id=$3',
+          [newName, sortOrder, srcId]
+        );
+        console.log(`[migrate] ${oldName} → ${newName}`);
+      }
     }
 
     // ── 2. Add ELC grade level (sort_order -1, appears first) ─────────────

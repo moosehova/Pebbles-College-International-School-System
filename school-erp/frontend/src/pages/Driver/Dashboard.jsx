@@ -65,6 +65,7 @@ export default function DriverDashboard() {
   const [, tick] = useState(0)
   const [lastPing, setLastPing] = useState(null)
   const [roster, setRoster] = useState([])
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 640)
   const watchIdRef = useRef(null)
   const lastSentRef = useRef(0)
   const tripStartRef = useRef(null)
@@ -81,7 +82,9 @@ export default function DriverDashboard() {
       .catch(() => setInfo(null))
       .finally(() => setLoading(false))
     loadRoster()
-    return () => stopTrackingCleanup()
+    const onResize = () => setIsMobile(window.innerWidth < 640)
+    window.addEventListener('resize', onResize)
+    return () => { stopTrackingCleanup(); window.removeEventListener('resize', onResize) }
   }, [])
 
   // Re-render elapsed timer every 30s while tracking
@@ -355,7 +358,7 @@ export default function DriverDashboard() {
         ))}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 240px', gap: 14, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 240px', gap: 14, alignItems: 'start' }}>
         {/* ── Roster ──────────────────────────────────────────────── */}
         <div className="card" style={{ overflow: 'hidden' }}>
           <div className="card-header" style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
@@ -384,8 +387,8 @@ export default function DriverDashboard() {
 
               return (
                 <div key={s.student_id} style={{
-                  display: 'flex', alignItems: 'center', gap: 12,
-                  padding: '11px 16px',
+                  display: 'flex', alignItems: 'center', gap: 8,
+                  padding: isMobile ? '10px 12px' : '11px 16px',
                   borderBottom: idx < roster.length - 1 ? '1px solid var(--border)' : 'none',
                   borderLeft: `3px solid ${accentColor}`,
                   background: rowBg,
@@ -443,8 +446,10 @@ export default function DriverDashboard() {
                       <button
                         onClick={() => handleBoard(s.student_id)}
                         style={{
-                          padding: '6px 14px', borderRadius: 7, fontSize: 12, fontWeight: 700,
+                          padding: isMobile ? '5px 10px' : '6px 14px',
+                          borderRadius: 7, fontSize: isMobile ? 11 : 12, fontWeight: 700,
                           background: '#1C4ED8', color: '#fff', border: 'none', cursor: 'pointer',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         Board
@@ -454,11 +459,13 @@ export default function DriverDashboard() {
                       <button
                         onClick={() => handleDrop(s.student_id)}
                         style={{
-                          padding: '6px 14px', borderRadius: 7, fontSize: 12, fontWeight: 700,
+                          padding: isMobile ? '5px 8px' : '6px 14px',
+                          borderRadius: 7, fontSize: isMobile ? 11 : 12, fontWeight: 700,
                           background: '#059669', color: '#fff', border: 'none', cursor: 'pointer',
+                          whiteSpace: 'nowrap',
                         }}
                       >
-                        Drop off
+                        {isMobile ? 'Drop' : 'Drop off'}
                       </button>
                     )}
                     {s.dropped_at && (

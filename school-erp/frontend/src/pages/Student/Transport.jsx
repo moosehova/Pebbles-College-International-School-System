@@ -139,7 +139,7 @@ export default function StudentTransport() {
         <StatCard label="Pickup Time" value={assignment?.pickup_time} icon={Clock} />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      <div className="grid-2" style={{ gap: 16 }}>
         {/* Route Info */}
         <div className="card">
           <div className="card-header"><span className="card-title">Route Details</span></div>

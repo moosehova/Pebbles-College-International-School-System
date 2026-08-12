@@ -36,7 +36,7 @@ export default function ParentDashboard() {
 
   return (
     <div>
-      <div className="page-header flex justify-between items-center">
+      <div className="page-header flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div>
           <h1 className="page-title">Parent Dashboard</h1>
           <p className="page-subtitle">Monitoring: {selectedChild ? `${selectedChild.first_name} ${selectedChild.last_name}` : '—'}</p>

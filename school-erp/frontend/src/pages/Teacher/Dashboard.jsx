@@ -63,6 +63,7 @@ export default function TeacherDashboard() {
         <div className="card mb-4">
           <div className="card-header"><span className="card-title">Recently Graded</span></div>
           <div className="card-body" style={{ padding:0 }}>
+            <div className="table-wrap">
             <table>
               <thead><tr><th>Student</th><th>Assessment</th><th>Score</th><th>Grade</th></tr></thead>
               <tbody>
@@ -80,6 +81,7 @@ export default function TeacherDashboard() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       </div>

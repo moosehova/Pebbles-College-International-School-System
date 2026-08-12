@@ -145,6 +145,7 @@ export default function Fees() {
             </div>
           )}
           <div className="card-body" style={{ padding: 0 }}>
+            <div className="table-wrap">
             <table>
               <thead><tr><th>Grade Level</th><th>Fee Type</th><th>Amount</th></tr></thead>
               <tbody>
@@ -155,6 +156,7 @@ export default function Fees() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       </div>

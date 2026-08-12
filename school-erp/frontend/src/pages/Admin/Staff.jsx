@@ -32,7 +32,7 @@ export default function Staff() {
 
   return (
     <div>
-      <div className="page-header flex justify-between items-center">
+      <div className="page-header flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div><h1 className="page-title">Staff Management</h1><p className="page-subtitle">{staff.length} staff members registered</p></div>
         <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={15} strokeWidth={2} /> Add staff</button>
       </div>

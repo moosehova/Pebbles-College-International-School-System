@@ -59,7 +59,7 @@ export default function Admissions() {
 
   return (
     <div>
-      <div className="page-header flex justify-between items-center">
+      <div className="page-header flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div>
           <h1 className="page-title">Admissions</h1>
           <p className="page-subtitle">{admissions.filter(a => a.status === 'pending').length} applications pending review</p>
@@ -100,7 +100,7 @@ export default function Admissions() {
         </div>
       )}
 
-      <div className="flex gap-2 mb-4">
+      <div className="flex gap-2 mb-4" style={{ flexWrap: 'wrap' }}>
         {['all', 'pending', 'approved', 'rejected', 'waitlisted'].map(s => (
           <button key={s} className={`btn ${filter === s ? 'btn-primary' : 'btn-ghost'} btn-sm`} onClick={() => setFilter(s)} style={{ textTransform: 'capitalize' }}>{s}</button>
         ))}

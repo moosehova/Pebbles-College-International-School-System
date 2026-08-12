@@ -215,7 +215,7 @@ export default function ParentTransport() {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="grid-2" style={{ gap: 14 }}>
             {/* ── Route & Stop Info ─────────────────────────────────── */}
             <div className="card">
               <div className="card-header" style={{ background: 'var(--surface)' }}>

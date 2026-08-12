@@ -104,7 +104,7 @@ export default function Students() {
 
   return (
     <div>
-      <div className="page-header flex justify-between items-center">
+      <div className="page-header flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div>
           <h1 className="page-title">Students</h1>
           <p className="page-subtitle">{students.length} students enrolled</p>
@@ -182,7 +182,7 @@ export default function Students() {
       )}
 
       {/* Search */}
-      <div className="flex gap-2 mb-4 items-center">
+      <div className="flex gap-2 mb-4 items-center" style={{ flexWrap: 'wrap' }}>
         <input className="form-control" placeholder="Search by name or ID..." style={{ maxWidth: 280 }} value={search} onChange={e => setSearch(e.target.value)} />
         <label className="flex items-center gap-2" style={{ fontSize: 13, color: 'var(--muted)', cursor: 'pointer' }}>
           <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived

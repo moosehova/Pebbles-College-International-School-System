@@ -149,6 +149,47 @@ async function main() {
       console.log('[migrate] Removed CSRF Test Grade');
     }
 
+    // ── 7. Simplify all class names to match their grade level name ──────
+    // Renames "Year 1A", "Year 1B", "2A", "1A", etc. → "Year 1", "Year 2", etc.
+    // Also handles ELC. Idempotent: if name already matches, 0 rows updated.
+    const simplify = await client.query(`
+      UPDATE classes c
+      SET name = gl.name
+      FROM grade_levels gl
+      WHERE c.grade_level_id = gl.id
+        AND c.school_id = $1
+        AND gl.school_id = $1
+        AND c.name <> gl.name
+    `, [SCHOOL]);
+    if (simplify.rowCount) console.log(`[migrate] Simplified ${simplify.rowCount} class name(s) to match grade level`);
+
+    // ── 8. Fix admissions grade_applied text ──────────────────────────────
+    // Maps old "Grade N" text to the new "Year N" / "ELC" naming.
+    // Idempotent — WHERE clause never matches if already updated.
+    const admissionsMap = [
+      ['Grade 1',  'Year 1'],
+      ['Grade 2',  'Year 2'],
+      ['Grade 3',  'Year 3'],
+      ['Grade 4',  'Year 4'],
+      ['Grade 5',  'Year 5'],
+      ['Grade 6',  'Year 6'],
+      ['Grade 7',  'Year 7'],
+      ['Grade 8',  'Year 7'],
+      ['Grade 9',  'Year 6'],
+      ['Grade 10', 'Year 5'],
+      ['Grade 11', 'Year 4'],
+      ['Grade 12', 'Year 3'],
+    ];
+    let admFixed = 0;
+    for (const [old, next] of admissionsMap) {
+      const r = await client.query(
+        'UPDATE admissions SET grade_applied=$1 WHERE school_id=$2 AND grade_applied=$3',
+        [next, SCHOOL, old]
+      );
+      admFixed += r.rowCount;
+    }
+    if (admFixed) console.log(`[migrate] Fixed ${admFixed} admissions grade_applied value(s)`);
+
     await client.query('COMMIT');
 
     // ── Verify ────────────────────────────────────────────────────────────

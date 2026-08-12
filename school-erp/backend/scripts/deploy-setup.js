@@ -27,6 +27,7 @@ run('migrate.js');
 
 if (process.env.DEMO_MODE === 'true') {
   console.log('[deploy] DEMO_MODE=true — ensuring demo accounts and dataset exist.');
+  run('fix-demo-emails.js');
   run('seed-pebbles-demo.js');
   run('seed-pebbles-extras.js');
   run('migrate-pebbles-grades.js');

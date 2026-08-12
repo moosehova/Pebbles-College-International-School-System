@@ -8,6 +8,9 @@
     "migrate": "node scripts/migrate.js",
     "seed:pebbles-demo": "node scripts/seed-pebbles-demo.js",
     "reset:pebbles-demo": "node scripts/reset-pebbles-demo.js",
+    "fix:demo-emails": "node scripts/fix-demo-emails.js",
+    "migrate:pebbles-grades": "node scripts/migrate-pebbles-grades.js",
+    "seed:pebbles-extras": "node scripts/seed-pebbles-extras.js",
     "verify:pebbles-demo": "node scripts/verify-pebbles-demo.js",
     "test": "jest --runInBand"
   },

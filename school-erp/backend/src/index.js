@@ -29,6 +29,7 @@ const accountsRoutes = require('./routes/accounts');
 const calendarRoutes = require('./routes/calendar');
 const zraRoutes = require('./routes/zra');
 const auditRoutes = require('./routes/audit');
+const reportsRoutes = require('./routes/reports');
 
 const app = express();
 
@@ -45,9 +46,12 @@ app.use(cors({
 
 // Rate limiting
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200 });
+// Strict limit on real credential endpoints; demo-login has no secrets to brute-force
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too many login attempts' });
 
-app.use('/api/auth', authLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
 app.use(limiter);
 
 // Parsing & logging
@@ -92,6 +96,7 @@ app.use('/api/accounts', accountsRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/zra', zraRoutes);
 app.use('/api/audit-logs', auditRoutes);
+app.use('/api/reports', reportsRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }));

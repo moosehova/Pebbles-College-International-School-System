@@ -49,7 +49,30 @@ async function main() {
     await client.query(`
       DELETE FROM payroll_runs WHERE school_id=$1 AND id NOT IN (SELECT DISTINCT payroll_run_id FROM payroll_items WHERE payroll_run_id IS NOT NULL)
     `, [SCHOOL_ID]);
-    await client.query("DELETE FROM users WHERE email IN ('superadmin@pebblescollege.edu.zm','teacher@pebblescollege.edu.zm','finance@pebblescollege.edu.zm') OR email LIKE '%.%@pebblescollege.edu.zm'");
+    await client.query(`DELETE FROM users WHERE email IN (
+      'superadmin@pebblescollege.edu.zm','teacher@pebblescollege.edu.zm','finance@pebblescollege.edu.zm',
+      'peter.driver@pebblescollege.edu.zm','chipo@pebblescollege.edu.zm','parent@pebblescollege.edu.zm',
+      'peter.driver@stmichaels.edu.zm','chipo@stmichaels.edu.zm','parent@stmichaels.edu.zm'
+    ) OR email LIKE '%.%@pebblescollege.edu.zm'`);
+
+    // Transport data created by the seed
+    if (studentIds.length) {
+      await client.query('DELETE FROM transport_manifest WHERE student_id = ANY($1)', [studentIds]);
+      await client.query('DELETE FROM student_transport WHERE student_id = ANY($1)', [studentIds]);
+    }
+    await client.query(`DELETE FROM vehicle_locations WHERE vehicle_id IN (SELECT id FROM vehicles WHERE school_id=$1 AND plate_number IN ('ABB 1234 ZM','AAZ 8765 ZM'))`, [SCHOOL_ID]);
+    await client.query(`DELETE FROM route_stops WHERE route_id IN (SELECT id FROM bus_routes WHERE school_id=$1 AND name IN ('Route A — Kabulonga','Route B — Chilenje & Makeni','Route C — Woodlands'))`, [SCHOOL_ID]);
+    await client.query(`DELETE FROM bus_routes WHERE school_id=$1 AND name IN ('Route A — Kabulonga','Route B — Chilenje & Makeni','Route C — Woodlands')`, [SCHOOL_ID]);
+    await client.query(`DELETE FROM vehicles WHERE school_id=$1 AND plate_number IN ('ABB 1234 ZM','AAZ 8765 ZM')`, [SCHOOL_ID]);
+
+    // Notices and calendar events created by the seed
+    await client.query(`DELETE FROM notices WHERE school_id=$1 AND posted_by=(SELECT id FROM users WHERE email='admin@pebblescollege.edu.zm') AND body LIKE '%Pebbles%'`, [SCHOOL_ID]);
+    await client.query(`DELETE FROM calendar_events WHERE school_id=$1 AND title IN (
+      'Annual Sports Day','Computer Club Showcase','Swimming Gala','Creative Arts Exhibition',
+      'School Choir Rehearsal','Agriculture Day — School Farm','Parent–Teacher Conference',
+      'Educational Tour — Livingstone','Zambia Schools Music Festival',
+      'End of Term 2 Examinations','End of Term 2 — School Closes'
+    )`, [SCHOOL_ID]);
 
     // Classes/subjects/grade levels created for the demo years — only remove
     // classes tied to the 2024/2025 demo academic years (2026 classes may

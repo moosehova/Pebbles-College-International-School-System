@@ -85,10 +85,10 @@ const DEMO_ACCOUNTS = {
   registrar: 'reception@pebblescollege.edu.zm',
   teacher: 'teacher@pebblescollege.edu.zm',
   finance: 'finance@pebblescollege.edu.zm',
-  student: 'chipo@stmichaels.edu.zm',
-  driver: 'peter.driver@stmichaels.edu.zm',
+  student: 'chipo@pebblescollege.edu.zm',
+  driver: 'peter.driver@pebblescollege.edu.zm',
   librarian: 'librarian@pebblescollege.edu.zm',
-  parent: 'parent@stmichaels.edu.zm',
+  parent: 'parent@pebblescollege.edu.zm',
 };
 
 // POST /api/auth/demo-login — issues a real session for a seeded demo

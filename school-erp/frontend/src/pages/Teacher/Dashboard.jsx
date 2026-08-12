@@ -39,7 +39,7 @@ export default function TeacherDashboard() {
 
   return (
     <div>
-      <div className="page-header"><h1 className="page-title">Teacher Dashboard</h1><p className="page-subtitle">Welcome, {user?.email} — {classNames}</p></div>
+      <div className="page-header"><h1 className="page-title">Teacher Dashboard</h1><p className="page-subtitle">Welcome, {data?.teacher_name || user?.email} — {classNames}</p></div>
       <StaffCheckIn />
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-label">My Students</div><div className="stat-value">{loading ? '—' : data?.my_students_count ?? 0}</div></div>

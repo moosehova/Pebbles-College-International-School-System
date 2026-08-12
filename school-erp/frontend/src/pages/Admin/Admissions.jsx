@@ -80,7 +80,7 @@ export default function Admissions() {
                 <div className="form-group"><label className="form-label">Grade Applied</label>
                   <select className="form-control" value={form.grade_applied} onChange={e => setForm({ ...form, grade_applied: e.target.value })}>
                     <option value="">Select grade</option>
-                    {['Grade 7', 'Grade 8', 'Grade 9', 'Grade 10', 'Grade 11', 'Grade 12'].map(g => <option key={g}>{g}</option>)}
+                    {['ELC', 'Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6', 'Year 7'].map(g => <option key={g}>{g}</option>)}
                   </select>
                 </div>
                 <div className="form-group"><label className="form-label">Date of Birth</label><input className="form-control" type="date" value={form.date_of_birth} onChange={e => setForm({ ...form, date_of_birth: e.target.value })} /></div>

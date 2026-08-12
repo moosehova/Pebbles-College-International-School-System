@@ -17,9 +17,9 @@ const QUICK_ROLES = [
   { role: 'registrar', label: 'Registrar', icon: ClipboardList, email: 'reception@pebblescollege.edu.zm' },
   { role: 'teacher', label: 'Teacher', icon: GraduationCap, email: 'teacher@pebblescollege.edu.zm' },
   { role: 'finance', label: 'Finance Officer', icon: Wallet, email: 'finance@pebblescollege.edu.zm' },
-  { role: 'parent', label: 'Parent', icon: Users, email: 'parent@stmichaels.edu.zm' },
-  { role: 'student', label: 'Student', icon: UserRound, email: 'chipo@stmichaels.edu.zm' },
-  { role: 'driver', label: 'Driver', icon: Bus, email: 'peter.driver@stmichaels.edu.zm' },
+  { role: 'parent', label: 'Parent', icon: Users, email: 'parent@pebblescollege.edu.zm' },
+  { role: 'student', label: 'Student', icon: UserRound, email: 'chipo@pebblescollege.edu.zm' },
+  { role: 'driver', label: 'Driver', icon: Bus, email: 'peter.driver@pebblescollege.edu.zm' },
   { role: 'librarian', label: 'Librarian', icon: BookOpen, email: 'librarian@pebblescollege.edu.zm' },
 ]
 

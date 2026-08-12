@@ -60,6 +60,7 @@ router.get('/teacher', authorize('teacher','admin'), async (req, res) => {
     if (!staff_id) return res.status(404).json({ error: 'Staff record not found' });
 
     const today = new Date().toISOString().split('T')[0];
+    const nameRes = await pool.query('SELECT first_name, last_name FROM staff WHERE user_id=$1', [req.user.id]);
     const [classes, students, attendance, homework, recentGrades] = await Promise.all([
       pool.query(`
         SELECT DISTINCT c.id, c.name FROM timetable_slots ts JOIN classes c ON c.id=ts.class_id WHERE ts.staff_id=$1
@@ -86,7 +87,9 @@ router.get('/teacher', authorize('teacher','admin'), async (req, res) => {
       `, [staff_id]),
     ]);
 
+    const n = nameRes.rows[0];
     res.json({
+      teacher_name: n ? `${n.first_name} ${n.last_name}` : null,
       my_classes: classes.rows,
       my_students_count: parseInt(students.rows[0].total) || 0,
       present_today: parseInt(attendance.rows[0].present_today) || 0,

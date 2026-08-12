@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert,
+  QrCode, ShieldAlert, BarChart3,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/pebbles-logo.svg'
@@ -22,6 +22,8 @@ const navConfig = {
       { to: '/admin/grades', label: 'Grades', icon: Award },
       { to: '/admin/timetable', label: 'Timetable', icon: Calendar },
       { to: '/admin/library', label: 'Library', icon: BookOpen },
+    ]},
+    { label: 'Transport', items: [
       { to: '/admin/transport', label: 'Transport', icon: Bus },
     ]},
     { label: 'HR', items: [
@@ -44,6 +46,7 @@ const navConfig = {
       { to: '/admin/admissions', label: 'Admissions', icon: ClipboardList },
       { to: '/admin/notices', label: 'Notices', icon: Megaphone },
       { to: '/admin/calendar', label: 'Calendar', icon: CalendarDays },
+      { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
       { to: '/admin/audit-log', label: 'Audit Log', icon: ShieldAlert },
     ]},
   ],
@@ -103,6 +106,7 @@ const navConfig = {
       { to: '/student/attendance', label: 'Attendance', icon: CheckSquare },
       { to: '/student/timetable', label: 'Timetable', icon: Calendar },
       { to: '/student/notices', label: 'Notices', icon: Megaphone },
+      { to: '/student/transport', label: 'Bus Tracking', icon: Bus },
     ]},
   ],
 }

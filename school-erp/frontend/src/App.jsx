@@ -58,6 +58,8 @@ const Expenses = lazy(() => import('./pages/Admin/Expenses'))
 const ChartOfAccounts = lazy(() => import('./pages/Admin/ChartOfAccounts'))
 const JournalEntries = lazy(() => import('./pages/Admin/JournalEntries'))
 const IncomeExpenditure = lazy(() => import('./pages/Admin/IncomeExpenditure'))
+const Reports = lazy(() => import('./pages/Admin/Reports'))
+const StudentTransport = lazy(() => import('./pages/Student/Transport'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -138,6 +140,7 @@ export default function App() {
           <Route path="income-expenditure" element={<IncomeExpenditure />} />
           <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
           <Route path="audit-log" element={<AuditLog />} />
+          <Route path="reports" element={<Reports />} />
         </Route>
 
         {/* Teacher */}
@@ -189,6 +192,7 @@ export default function App() {
           <Route path="attendance" element={<StudentAttendance />} />
           <Route path="timetable" element={<StudentTimetable />} />
           <Route path="notices" element={<StudentNotices />} />
+          <Route path="transport" element={<StudentTransport />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" />} />

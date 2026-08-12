@@ -64,8 +64,7 @@ function randInt(rng, min, max) { return min + Math.floor(rng() * (max - min + 1
 const HOUSES = ['Chilimba', 'Zambezi', 'Mosi-oa-Tunya', 'Luangwa'];
 
 const GRADE_NAMES = [
-  'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7',
-  'Grade 8', 'Grade 9', 'Grade 10', 'Grade 11', 'Grade 12',
+  'ELC', 'Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6', 'Year 7',
 ];
 
 const SUBJECTS = [

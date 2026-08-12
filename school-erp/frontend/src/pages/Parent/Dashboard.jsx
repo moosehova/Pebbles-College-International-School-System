@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Users, Award, CheckSquare, CreditCard } from 'lucide-react'
+import { Users, Award, CheckSquare, CreditCard, Bus } from 'lucide-react'
 import api from '../../utils/api'
 import useChildren from '../../hooks/useChildren'
 import ChildPicker from '../../components/Shared/ChildPicker'
@@ -85,6 +85,7 @@ export default function ParentDashboard() {
             <Link to="/parent/grades" className="btn btn-secondary btn-sm"><Award size={14} strokeWidth={2} /> Grades</Link>
             <Link to="/parent/attendance" className="btn btn-secondary btn-sm"><CheckSquare size={14} strokeWidth={2} /> Attendance</Link>
             <Link to="/parent/fees" className="btn btn-secondary btn-sm"><CreditCard size={14} strokeWidth={2} /> Fees</Link>
+            <Link to="/parent/transport" className="btn btn-secondary btn-sm"><Bus size={14} strokeWidth={2} /> Transport</Link>
           </div>
         </div>
       </div>

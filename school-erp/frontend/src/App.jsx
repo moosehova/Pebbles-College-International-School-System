@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { PdfPreviewProvider } from './context/PdfPreviewContext'
 import { ConfirmProvider } from './context/ConfirmContext'
 import Layout from './components/Shared/Layout'
+import UpdateBanner from './components/UpdateBanner'
 // Login/password pages stay eager — they're on the critical path for every
 // unauthenticated visit and are tiny. Everything behind a role (Admin/
 // Teacher/Parent/Student/Driver) is lazy-loaded per route so the initial
@@ -104,6 +105,7 @@ export default function App() {
       <ConfirmProvider>
       <PdfPreviewProvider>
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
+      <UpdateBanner />
       <Suspense fallback={<div className="loading">Loading...</div>}>
       <Routes>
         <Route path="/login" element={<Login />} />

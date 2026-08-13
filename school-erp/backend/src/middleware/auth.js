@@ -5,7 +5,15 @@ const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
 const authenticate = async (req, res, next) => {
   try {
-    const token = req.cookies?.token;
+    // Native Capacitor clients send a Bearer token (WKWebView doesn't reliably
+    // persist cross-origin Set-Cookie from XHR responses). Web clients use the
+    // httpOnly cookie. Prefer Bearer so a stale cookie never wins over a fresh
+    // stored token.
+    const authHeader = req.headers.authorization;
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const token = bearerToken || req.cookies?.token;
+    const isBearer = !!bearerToken;
+
     if (!token) return res.status(401).json({ error: 'No token provided' });
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -14,11 +22,10 @@ const authenticate = async (req, res, next) => {
     if (!result.rows[0]) return res.status(401).json({ error: 'User not found' });
     if (!result.rows[0].is_active) return res.status(401).json({ error: 'Account is inactive' });
 
-    // Cookie-based auth needs its own CSRF defense — the browser attaches
-    // the auth cookie to any cross-site request automatically, so mutating
-    // requests must also prove they can read the (non-httpOnly) csrfToken
-    // cookie, which a cross-site page cannot do (double-submit pattern).
-    if (!SAFE_METHODS.includes(req.method)) {
+    // Bearer auth via a custom Authorization header is inherently CSRF-safe —
+    // cross-site scripts cannot set arbitrary headers (CORS preflight blocks it).
+    // Cookie-based auth still needs the double-submit CSRF check.
+    if (!isBearer && !SAFE_METHODS.includes(req.method)) {
       const csrfCookie = req.cookies?.csrfToken;
       const csrfHeader = req.headers['x-csrf-token'];
       if (!csrfCookie || !csrfHeader || csrfCookie !== csrfHeader) {

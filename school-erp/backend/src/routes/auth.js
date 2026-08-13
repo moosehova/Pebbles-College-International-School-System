@@ -21,10 +21,12 @@ function durationToMs(str, fallbackMs) {
 
 function setAuthCookies(res, token) {
   const maxAge = durationToMs(process.env.JWT_EXPIRES_IN, 7 * 86400000);
-  // In production the frontend and backend are on different Render subdomains,
-  // which browsers treat as cross-site — that requires SameSite=None, and
-  // SameSite=None requires Secure. Locally, frontend/backend share an origin
-  // via the Vite proxy, so Lax (and no Secure, since dev is plain HTTP) works.
+  // Web clients reach the backend through a Vercel rewrite (/api → backend),
+  // so cookies are first-party and Lax would suffice. SameSite=None is kept
+  // for the native Capacitor path (which calls the backend directly) and for
+  // any future direct-origin integrations. SameSite=None requires Secure.
+  // Locally, Lax + no Secure works because frontend and backend share an
+  // origin via the Vite proxy.
   const isProd = process.env.NODE_ENV === 'production';
   const secure = isProd;
   const sameSite = isProd ? 'none' : 'lax';
@@ -68,6 +70,10 @@ router.post('/login', [
     res.json({
       user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name },
       csrfToken,
+      // Vercel's edge proxy strips Set-Cookie from external backend responses,
+      // so cookies never reach the browser. The JWT is returned in the body so
+      // every client (web and native) can store it and send it as Bearer.
+      token,
     });
   } catch (err) {
     console.error(err);
@@ -122,6 +128,7 @@ router.post('/demo-login', async (req, res) => {
     res.json({
       user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name },
       csrfToken,
+      token,
     });
   } catch (err) {
     console.error(err);

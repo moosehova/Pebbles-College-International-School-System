@@ -169,7 +169,8 @@ router.get('/student/:id/report-card.pdf', requireStudentAccess(), async (req, r
     const studentRes = await pool.query(`
       SELECT s.first_name, s.last_name, s.student_number, s.photo_url, s.date_of_birth, s.gender,
              sc.name as school_name, sc.address as school_address,
-             gl.name as grade_name, c.name as class_name, t.name as term_name
+             gl.name as grade_name, c.name as class_name,
+             t.name as term_name, t.start_date as term_start, t.end_date as term_end
       FROM students s
       JOIN schools sc ON sc.id = s.school_id
       LEFT JOIN enrollments e ON e.student_id = s.id
@@ -224,7 +225,12 @@ router.get('/student/:id/report-card.pdf', requireStudentAccess(), async (req, r
     field('Student Name', `${student.first_name} ${student.last_name}`, col1, infoY + 12, contentW / 2 - 24);
     field('Student Number', student.student_number, col2, infoY + 12, contentW / 2 - 24);
     field('Class / Grade', `${student.class_name || '—'} · ${student.grade_name || '—'}`, col1, infoY + 40, contentW / 2 - 24);
-    field('Term', student.term_name || '—', col2, infoY + 40, contentW / 2 - 24);
+    const termLabel = student.term_name
+      ? (student.term_start && student.term_end
+          ? `${student.term_name}  (${new Date(student.term_start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${new Date(student.term_end).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })})`
+          : student.term_name)
+      : '—';
+    field('Term', termLabel, col2, infoY + 40, contentW / 2 - 24);
 
     doc.y = infoY + infoH + 24;
 

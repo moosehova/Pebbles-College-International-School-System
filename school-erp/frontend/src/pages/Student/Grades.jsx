@@ -7,14 +7,29 @@ import { usePdfPreview } from '../../context/PdfPreviewContext'
 export default function StudentGrades() {
   const { me, loading } = useMe()
   const { previewPdf } = usePdfPreview()
+  const [terms, setTerms] = useState([])
+  const [selectedTermId, setSelectedTermId] = useState(null)
   const [subjects, setSubjects] = useState([])
 
   useEffect(() => {
-    if (!me) return
-    api.get(`/grades/student/${me.id}`).then(r => setSubjects(r.data)).catch(() => setSubjects([]))
-  }, [me])
+    api.get('/classes/terms').then(r => {
+      setTerms(r.data)
+      const current = r.data.find(t => t.is_current)
+      if (current) setSelectedTermId(current.id)
+    }).catch(() => {})
+  }, [])
 
-  const handleDownload = () => previewPdf(`/grades/student/${me.id}/report-card.pdf`, `report-card-${me.student_number}.pdf`)
+  useEffect(() => {
+    if (!me) return
+    const params = selectedTermId ? `?term_id=${selectedTermId}` : ''
+    api.get(`/grades/student/${me.id}${params}`).then(r => setSubjects(r.data)).catch(() => setSubjects([]))
+  }, [me, selectedTermId])
+
+  const activeTerm = terms.find(t => t.id === selectedTermId)
+  const handleDownload = () => {
+    const params = selectedTermId ? `?term_id=${selectedTermId}` : ''
+    previewPdf(`/grades/student/${me.id}/report-card.pdf${params}`, `report-card-${me.student_number}.pdf`)
+  }
 
   if (loading) return <div className="loading">Loading...</div>
   if (!me) return null
@@ -29,7 +44,10 @@ export default function StudentGrades() {
           <h1 className="page-title">My Grades</h1>
           <p className="page-subtitle">{me.class_name || 'No class'} · {me.student_number}</p>
         </div>
-        <button className="btn btn-secondary" onClick={handleDownload}><Download size={14} strokeWidth={2} /> Report card</button>
+        <button className="btn btn-secondary" onClick={handleDownload}>
+          <Download size={14} strokeWidth={2} />
+          {activeTerm ? `Report card — ${activeTerm.name}` : 'Report card'}
+        </button>
       </div>
 
       {overallAvg !== null && (
@@ -40,7 +58,19 @@ export default function StudentGrades() {
       )}
 
       <div className="card">
-        <div className="card-header"><span className="card-title">Subject Performance</span></div>
+        <div className="card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <span className="card-title">Subject Performance</span>
+          {terms.length > 0 && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <button className={`btn btn-sm ${!selectedTermId ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setSelectedTermId(null)}>All terms</button>
+              {terms.map(t => (
+                <button key={t.id} className={`btn btn-sm ${selectedTermId === t.id ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setSelectedTermId(t.id)}>
+                  {t.name} {t.year_name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>Subject</th><th>Assessments</th><th>Average</th><th>Grade</th></tr></thead>
@@ -50,7 +80,7 @@ export default function StudentGrades() {
               ) : subjects.map(s => (
                 <tr key={s.subject}>
                   <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{s.subject}</td>
-                  <td>{s.assessments.length}</td>
+                  <td>{s.assessments?.length ?? s.assessment_count ?? '—'}</td>
                   <td>{s.average !== null ? `${s.average}%` : '—'}</td>
                   <td>{s.letter_grade ? <span className="badge badge-blue">{s.letter_grade}</span> : '—'}</td>
                 </tr>

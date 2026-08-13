@@ -12,9 +12,9 @@ router.get('/meta', async (req, res) => {
     const [grades, years, terms, routes] = await Promise.all([
       pool.query('SELECT id, name FROM grade_levels WHERE school_id=$1 ORDER BY sort_order', [sid(req)]),
       pool.query('SELECT id, name FROM academic_years WHERE school_id=$1 ORDER BY name DESC', [sid(req)]),
-      pool.query(`SELECT t.id, t.name, ay.name as year FROM terms t
+      pool.query(`SELECT t.id, t.name, t.start_date, t.end_date, t.is_current, ay.name as year, ay.id as academic_year_id FROM terms t
                   JOIN academic_years ay ON ay.id=t.academic_year_id
-                  WHERE ay.school_id=$1 ORDER BY ay.name DESC, t.start_date`, [sid(req)]),
+                  WHERE ay.school_id=$1 ORDER BY ay.start_date DESC, t.start_date`, [sid(req)]),
       pool.query('SELECT id, name FROM bus_routes WHERE school_id=$1 ORDER BY name', [sid(req)]),
     ]);
     res.json({ grades: grades.rows, years: years.rows, terms: terms.rows, routes: routes.rows });

@@ -301,10 +301,12 @@ async function main() {
 
 async function fixPaymentMethods() {
   const result = await pool.query(`
-    UPDATE fee_payments
+    UPDATE fee_payments fp
     SET payment_method = 'Lenco'
-    WHERE school_id = $1
-      AND payment_method IN ('MTN Mobile Money', 'Airtel Money')
+    FROM students s
+    WHERE s.id = fp.student_id
+      AND s.school_id = $1
+      AND fp.payment_method IN ('MTN Mobile Money', 'Airtel Money')
   `, [SCHOOL_ID]);
   console.log(`[migrate] Payment methods: ${result.rowCount} row(s) normalised to Lenco`);
 }

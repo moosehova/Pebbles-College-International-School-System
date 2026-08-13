@@ -155,7 +155,7 @@ export default function Transport() {
     catch { toast.error('Failed to unassign') }
   }
 
-  const selectedRouteStops = routes.find(r => r.id === assignForm.route_id)?.stops || []
+  const selectedRouteStops = routes.find(r => String(r.id) === String(assignForm.route_id))?.stops || []
   const studentsOnRoute = (routeId) => assignments.filter(a => a.route_id === routeId).length
   const activeVehicles = vehicles.filter(v => v.route_id).length
   const expiredAlerts = alerts.filter(a => a.severity === 'expired').length
@@ -328,7 +328,7 @@ export default function Transport() {
                 </select>
               </div>
               <div className="form-group">
-                <button type="submit" className="btn btn-primary">Assign</button>
+                <button type="submit" className="btn btn-primary" disabled={!assignForm.student_id || !assignForm.route_id}>Assign</button>
               </div>
             </form>
           </div>
@@ -485,7 +485,7 @@ export default function Transport() {
                     {/* Add stop form */}
                     <form onSubmit={(e) => handleAddStop(r.id, e)} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                       <input
-                        className="form-control" placeholder="Stop name" style={{ maxWidth: 160, flex: '1 1 120px' }}
+                        className="form-control" placeholder="Stop name" required style={{ maxWidth: 160, flex: '1 1 120px' }}
                         value={stopForms[r.id]?.name || ''}
                         onChange={e => setStopForms({ ...stopForms, [r.id]: { ...stopForms[r.id], name: e.target.value } })}
                       />
@@ -504,7 +504,7 @@ export default function Transport() {
                         value={stopForms[r.id]?.pickup_time || ''}
                         onChange={e => setStopForms({ ...stopForms, [r.id]: { ...stopForms[r.id], pickup_time: e.target.value } })}
                       />
-                      <button type="submit" className="btn btn-secondary btn-sm">
+                      <button type="submit" className="btn btn-secondary btn-sm" disabled={!stopForms[r.id]?.name}>
                         <Plus size={12} strokeWidth={2} /> Add stop
                       </button>
                     </form>

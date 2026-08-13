@@ -218,7 +218,7 @@ export default function Library() {
                   onChange={e => setCheckoutForm({ ...checkoutForm, due_date: e.target.value })} />
               </div>
               <div className="flex gap-2">
-                <button type="submit" className="btn btn-primary">Check out</button>
+                <button type="submit" className="btn btn-primary" disabled={!checkoutForm.book_id || !checkoutForm.student_id}>Check out</button>
                 <button type="button" className="btn btn-ghost" onClick={() => setShowCheckoutForm(false)}>Cancel</button>
               </div>
             </form>
@@ -252,8 +252,11 @@ export default function Library() {
                 </div>
                 <div className="form-group">
                   <label className="form-label">Category</label>
-                  <input className="form-control" placeholder="Fiction, Science, Early Reader…" value={bookForm.category}
-                    onChange={e => setBookForm({ ...bookForm, category: e.target.value })} />
+                  <select className="form-control" value={bookForm.category}
+                    onChange={e => setBookForm({ ...bookForm, category: e.target.value })}>
+                    <option value="">— select —</option>
+                    {CATEGORIES.filter(c => c !== 'All').map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
                 </div>
               </div>
               <div className="form-group" style={{ maxWidth: 160 }}>

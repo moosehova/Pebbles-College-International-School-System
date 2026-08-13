@@ -16,6 +16,7 @@ export default function Admissions() {
   const [form, setForm] = useState({ first_name: '', last_name: '', date_of_birth: '', gender: '', grade_applied: '', parent_name: '', parent_phone: '', parent_email: '', previous_school: '' })
   const [approvingId, setApprovingId] = useState(null)
   const [approveClassId, setApproveClassId] = useState('')
+  const [approving, setApproving] = useState(false)
 
   const load = () => {
     api.get('/admissions').then(r => setAdmissions(r.data)).catch(() => setAdmissions([])).finally(() => setLoading(false))
@@ -28,12 +29,15 @@ export default function Admissions() {
   const startApprove = (id) => { setApprovingId(id); setApproveClassId('') }
 
   const confirmApprove = async (id) => {
+    if (approving) return
+    setApproving(true)
     try {
       const res = await api.put(`/admissions/${id}/status`, { status: 'approved', class_id: approveClassId || undefined })
       toast.success(res.data.student ? `Enrolled as ${res.data.student.student_number}` : 'Application approved')
       setApprovingId(null)
       load()
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to approve') }
+    finally { setApproving(false) }
   }
 
   const handleReject = async (id) => {
@@ -130,7 +134,7 @@ export default function Admissions() {
                           <option value="">No class yet</option>
                           {classes.map(c => <option key={c.id} value={c.id}>{c.name} — {c.grade_name}</option>)}
                         </select>
-                        <button className="btn btn-primary btn-sm" onClick={() => confirmApprove(a.id)}><Check size={12} strokeWidth={2} /></button>
+                        <button className="btn btn-primary btn-sm" disabled={approving} onClick={() => confirmApprove(a.id)}><Check size={12} strokeWidth={2} /></button>
                         <button className="btn btn-ghost btn-sm" onClick={() => setApprovingId(null)}><X size={12} strokeWidth={2} /></button>
                       </div>
                     ) : (

@@ -16,6 +16,8 @@ export default function Fees() {
   const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
   const [allStudents, setAllStudents] = useState([])
   const [studentInvoices, setStudentInvoices] = useState([])
+  const [studentSearch, setStudentSearch] = useState('')
+  const [showStudentList, setShowStudentList] = useState(false)
 
   const load = () => {
     api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
@@ -68,6 +70,7 @@ export default function Fees() {
       toast.success('Payment recorded successfully')
       setForm({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
       setStudentInvoices([])
+      setStudentSearch('')
       load()
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to record payment')
@@ -122,14 +125,59 @@ export default function Fees() {
           <div className="card-header"><span className="card-title">Record Payment</span></div>
           <div className="card-body">
             <form onSubmit={handlePayment}>
-              <div className="form-group">
+              <div className="form-group" style={{ position: 'relative' }}>
                 <label className="form-label">Student</label>
-                <select className="form-control" required value={form.student_id} onChange={e => handleStudentChange(e.target.value)}>
-                  <option value="">— select student —</option>
-                  {allStudents.map(s => (
-                    <option key={s.id} value={s.id}>{s.first_name} {s.last_name} ({s.student_number})</option>
-                  ))}
-                </select>
+                <input
+                  className="form-control"
+                  placeholder="Search by name or student number…"
+                  autoComplete="off"
+                  value={studentSearch}
+                  onFocus={() => setShowStudentList(true)}
+                  onBlur={() => setTimeout(() => setShowStudentList(false), 150)}
+                  onChange={e => {
+                    setStudentSearch(e.target.value)
+                    setShowStudentList(true)
+                    if (!e.target.value) handleStudentChange('')
+                  }}
+                />
+                {/* hidden input keeps form validation working */}
+                <input type="hidden" required value={form.student_id} />
+                {showStudentList && (
+                  <div style={{
+                    position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200,
+                    background: 'var(--surface)', border: '1px solid var(--border)',
+                    borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,.12)',
+                    maxHeight: 220, overflowY: 'auto', marginTop: 2,
+                  }}>
+                    {allStudents
+                      .filter(s => !studentSearch || `${s.first_name} ${s.last_name} ${s.student_number}`.toLowerCase().includes(studentSearch.toLowerCase()))
+                      .slice(0, 60)
+                      .map(s => (
+                        <div
+                          key={s.id}
+                          onMouseDown={() => {
+                            setStudentSearch(`${s.first_name} ${s.last_name}`)
+                            setShowStudentList(false)
+                            handleStudentChange(s.id)
+                          }}
+                          style={{
+                            padding: '8px 12px', cursor: 'pointer', fontSize: 13,
+                            borderBottom: '1px solid var(--border)',
+                            background: form.student_id === s.id ? 'var(--primary-light, #EFF6FF)' : undefined,
+                          }}
+                          onMouseEnter={e => e.currentTarget.style.background = 'var(--surface-hover, #F8FAFC)'}
+                          onMouseLeave={e => e.currentTarget.style.background = form.student_id === s.id ? 'var(--primary-light, #EFF6FF)' : ''}
+                        >
+                          <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{s.first_name} {s.last_name}</span>
+                          <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--muted)', fontFamily: 'monospace' }}>{s.student_number}</span>
+                        </div>
+                      ))
+                    }
+                    {allStudents.filter(s => !studentSearch || `${s.first_name} ${s.last_name} ${s.student_number}`.toLowerCase().includes(studentSearch.toLowerCase())).length === 0 && (
+                      <div style={{ padding: '10px 12px', fontSize: 13, color: 'var(--muted)' }}>No students found</div>
+                    )}
+                  </div>
+                )}
               </div>
               {form.student_id && (
                 <div className="form-group">

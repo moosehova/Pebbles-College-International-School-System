@@ -265,13 +265,13 @@ router.get('/payroll', async (req, res) => {
 
     const runs = await pool.query(`
       SELECT pr.id, pr.month, pr.year, pr.status,
-             COALESCE(pr.total_gross, SUM(pi.amount)) gross,
-             COALESCE(pr.total_net, SUM(pi.amount) * 0.85) net,
+             COALESCE(SUM(pi.gross_salary), 0) gross,
+             COALESCE(SUM(pi.net_salary), 0) net,
              COUNT(DISTINCT pi.staff_id) staff_count
       FROM payroll_runs pr
       LEFT JOIN payroll_items pi ON pi.payroll_run_id=pr.id
       WHERE pr.school_id=$1
-      GROUP BY pr.id, pr.month, pr.year, pr.status, pr.total_gross, pr.total_net
+      GROUP BY pr.id, pr.month, pr.year, pr.status
       ORDER BY pr.year DESC, pr.month DESC
       LIMIT 12
     `, [school]);
@@ -282,7 +282,7 @@ router.get('/payroll', async (req, res) => {
       byDept = await pool.query(`
         SELECT COALESCE(s.department, 'Other') dept,
                COUNT(DISTINCT pi.staff_id) staff,
-               SUM(pi.amount) gross
+               COALESCE(SUM(pi.gross_salary), 0) gross
         FROM payroll_items pi
         JOIN staff s ON s.id=pi.staff_id
         WHERE pi.payroll_run_id=$1

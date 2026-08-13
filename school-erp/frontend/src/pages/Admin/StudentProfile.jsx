@@ -21,11 +21,24 @@ export default function StudentProfile() {
   const [linkForm, setLinkForm] = useState({ email: '', first_name: '', last_name: '', phone: '', relationship: 'guardian', password: '' })
   const [editingMedical, setEditingMedical] = useState(false)
   const [medicalForm, setMedicalForm] = useState(EMPTY_MEDICAL)
+  const [terms, setTerms] = useState([])
+  const [selectedTermId, setSelectedTermId] = useState(null)
+  const [termGrades, setTermGrades] = useState(null)
 
   const load = () => {
     api.get(`/students/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [id])
+
+  useEffect(() => {
+    api.get('/reports/meta').then(r => setTerms(r.data.terms || [])).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!id || !profile) return
+    if (selectedTermId === null) { setTermGrades(null); return }
+    api.get(`/grades/student/${id}?term_id=${selectedTermId}`).then(r => setTermGrades(r.data)).catch(() => setTermGrades([]))
+  }, [id, selectedTermId, profile])
 
   const startEditMedical = () => {
     const s = profile.student
@@ -83,13 +96,17 @@ export default function StudentProfile() {
     catch { toast.error('Failed to unlink guardian') }
   }
 
-  const handleReportCard = () => previewPdf(`/grades/student/${id}/report-card.pdf`, `report-card-${profile.student.student_number}.pdf`)
+  const handleReportCard = () => {
+    const termParam = selectedTermId ? `?term_id=${selectedTermId}` : ''
+    previewPdf(`/grades/student/${id}/report-card.pdf${termParam}`, `report-card-${profile.student.student_number}.pdf`)
+  }
 
   if (loading) return <div className="loading">Loading...</div>
   if (!profile) return <div className="empty"><div className="empty-title">Student not found</div></div>
 
   const { student, parents, attendance, grades, fees, transport } = profile
-  const overall = grades.filter(g => g.average !== null)
+  const displayGrades = termGrades ?? grades
+  const overall = displayGrades.filter(g => g.average !== null)
   const overallAvg = overall.length ? Math.round(overall.reduce((a, b) => a + parseFloat(b.average), 0) / overall.length * 10) / 10 : null
 
   return (
@@ -113,7 +130,10 @@ export default function StudentProfile() {
           </div>
         </div>
         <div className="flex gap-2">
-          <button className="btn btn-secondary" onClick={handleReportCard}><Download size={14} strokeWidth={2} /> Report card</button>
+          <button className="btn btn-secondary" onClick={handleReportCard}>
+            <Download size={14} strokeWidth={2} />
+            {selectedTermId ? `Report card — ${terms.find(t => t.id === selectedTermId)?.name ?? ''}` : 'Report card'}
+          </button>
           {student.is_active ? (
             <button className="btn btn-ghost" onClick={handleArchive}><Archive size={14} strokeWidth={2} /> Archive</button>
           ) : (
@@ -126,7 +146,7 @@ export default function StudentProfile() {
         <div className="stat-card"><div className="stat-label">Attendance Rate</div><div className="stat-value" style={{ color: 'var(--green)' }}>{attendance.rate ?? '—'}%</div></div>
         <div className="stat-card"><div className="stat-label">Overall Average</div><div className="stat-value">{overallAvg !== null ? `${overallAvg}%` : '—'}</div></div>
         <div className="stat-card"><div className="stat-label">Fee Balance</div><div className="stat-value" style={{ color: fees.balance > 0 ? 'var(--red)' : 'var(--green)' }}>K {fees.balance.toLocaleString()}</div></div>
-        <div className="stat-card"><div className="stat-label">Subjects Graded</div><div className="stat-value">{grades.length}</div></div>
+        <div className="stat-card"><div className="stat-label">Subjects Graded</div><div className="stat-value">{displayGrades.length}</div></div>
       </div>
 
       <div className="grid-2">
@@ -235,17 +255,34 @@ export default function StudentProfile() {
       </div>
 
       <div className="card mb-4">
-        <div className="card-header"><span className="card-title">Subject Performance</span></div>
+        <div className="card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <span className="card-title">Subject Performance</span>
+          {terms.length > 0 && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <button
+                className={`btn btn-sm ${!selectedTermId ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setSelectedTermId(null)}
+              >All terms</button>
+              {terms.map(t => (
+                <button
+                  key={t.id}
+                  className={`btn btn-sm ${selectedTermId === t.id ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => setSelectedTermId(t.id)}
+                >{t.name} {t.year}</button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="table-wrap">
           <table>
             <thead><tr><th>Subject</th><th>Assessments</th><th>Average</th></tr></thead>
             <tbody>
-              {grades.length === 0 ? (
+              {displayGrades.length === 0 ? (
                 <tr><td colSpan={3} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No grades recorded yet</td></tr>
-              ) : grades.map(g => (
+              ) : displayGrades.map(g => (
                 <tr key={g.subject}>
                   <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{g.subject}</td>
-                  <td>{g.assessment_count}</td>
+                  <td>{g.assessment_count ?? g.assessments?.length ?? '—'}</td>
                   <td>{g.average !== null ? `${g.average}%` : '—'}</td>
                 </tr>
               ))}

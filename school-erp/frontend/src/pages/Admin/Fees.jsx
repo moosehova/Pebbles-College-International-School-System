@@ -14,6 +14,8 @@ export default function Fees() {
   const [showStructureForm, setShowStructureForm] = useState(false)
   const [structureForm, setStructureForm] = useState({ grade_level_id: '', fee_type: 'Tuition Fee', amount: '', is_mandatory: true })
   const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
+  const [allStudents, setAllStudents] = useState([])
+  const [studentInvoices, setStudentInvoices] = useState([])
 
   const load = () => {
     api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
@@ -21,6 +23,29 @@ export default function Fees() {
     api.get('/fees/structures').catch(() => setStructures([])).then(r => r?.data && setStructures(r.data))
     api.get('/classes/grade-levels').catch(() => setGradeLevels([])).then(r => r?.data && setGradeLevels(r.data))
     api.get('/zra/status').catch(() => null).then(r => setZraEnabled(!!r?.data?.initialized))
+    api.get('/students?limit=500&status=active').catch(() => null).then(r => r?.data?.students && setAllStudents(r.data.students))
+  }
+
+  const handleStudentChange = async (studentId) => {
+    setForm(f => ({ ...f, student_id: studentId, invoice_id: '', amount: '' }))
+    setStudentInvoices([])
+    if (!studentId) return
+    try {
+      const r = await api.get(`/fees/student/${studentId}`)
+      const open = (r.data.invoices || []).filter(i => i.status !== 'paid')
+      setStudentInvoices(open)
+      if (open.length === 1) {
+        const bal = parseFloat(open[0].amount_due) - parseFloat(open[0].amount_paid)
+        setForm(f => ({ ...f, invoice_id: open[0].id, amount: bal > 0 ? bal.toFixed(2) : '' }))
+      }
+    } catch { /* ignore */ }
+  }
+
+  const handleInvoiceChange = (invoiceId) => {
+    const inv = studentInvoices.find(i => i.id === invoiceId)
+    if (!inv) { setForm(f => ({ ...f, invoice_id: '', amount: '' })); return }
+    const bal = parseFloat(inv.amount_due) - parseFloat(inv.amount_paid)
+    setForm(f => ({ ...f, invoice_id: invoiceId, amount: bal > 0 ? bal.toFixed(2) : '' }))
   }
 
   useEffect(() => { load() }, [])
@@ -42,6 +67,7 @@ export default function Fees() {
       await api.post('/fees/payment', form)
       toast.success('Payment recorded successfully')
       setForm({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
+      setStudentInvoices([])
       load()
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to record payment')
@@ -96,13 +122,29 @@ export default function Fees() {
           <div className="card-header"><span className="card-title">Record Payment</span></div>
           <div className="card-body">
             <form onSubmit={handlePayment}>
-              <div className="form-group"><label className="form-label">Student Name / ID</label><input className="form-control" placeholder="Search student..." value={form.student_id} onChange={e => setForm({...form, student_id: e.target.value})} /></div>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">Fee Type</label>
-                  <select className="form-control" value={form.fee_type} onChange={e => setForm({...form, fee_type: e.target.value})}>
-                    <option>Tuition Fee</option><option>Activity Fee</option><option>Boarding Fee</option><option>Transport Fee</option><option>Exam Fee</option>
+              <div className="form-group">
+                <label className="form-label">Student</label>
+                <select className="form-control" required value={form.student_id} onChange={e => handleStudentChange(e.target.value)}>
+                  <option value="">— select student —</option>
+                  {allStudents.map(s => (
+                    <option key={s.id} value={s.id}>{s.first_name} {s.last_name} ({s.student_number})</option>
+                  ))}
+                </select>
+              </div>
+              {form.student_id && (
+                <div className="form-group">
+                  <label className="form-label">Invoice</label>
+                  <select className="form-control" required value={form.invoice_id} onChange={e => handleInvoiceChange(e.target.value)}>
+                    <option value="">— select invoice —</option>
+                    {studentInvoices.map(i => {
+                      const bal = parseFloat(i.amount_due) - parseFloat(i.amount_paid)
+                      return <option key={i.id} value={i.id}>{i.fee_type} — {i.term_name || 'No term'} (Balance: K {bal.toLocaleString()})</option>
+                    })}
                   </select>
+                  {studentInvoices.length === 0 && <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>No open invoices for this student.</p>}
                 </div>
+              )}
+              <div className="form-row">
                 <div className="form-group"><label className="form-label">Amount (ZMW)</label><input className="form-control" type="number" placeholder="0.00" required value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /></div>
               </div>
               <div className="form-row">

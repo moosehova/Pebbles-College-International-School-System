@@ -76,7 +76,7 @@ function ProtectedRoute({ children, roles }) {
 function HomeRedirect() {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" />
-  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', receptionist: '/receptionist', librarian: '/librarian' }
+  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', receptionist: '/receptionist', librarian: '/librarian', finance: '/finance' }
   return <Navigate to={routes[user.role] || '/login'} />
 }
 
@@ -186,6 +186,19 @@ export default function App() {
           <Route path="library" element={<Library />} />
           <Route path="students" element={<Students />} />
           <Route path="students/:id" element={<StudentProfile />} />
+        </Route>
+
+        {/* Finance */}
+        <Route path="/finance" element={<ProtectedRoute roles={['finance']}><Layout /></ProtectedRoute>}>
+          <Route index element={<Navigate to="/finance/fees" replace />} />
+          <Route path="fees" element={<Fees />} />
+          <Route path="payroll" element={<Payroll />} />
+          <Route path="expenses" element={<Expenses />} />
+          <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
+          <Route path="journal-entries" element={<JournalEntries />} />
+          <Route path="income-expenditure" element={<IncomeExpenditure />} />
+          <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
+          <Route path="reports" element={<Reports />} />
         </Route>
 
         {/* Driver */}

@@ -4,7 +4,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 const zra = require('../services/zraService');
 
 router.use(authenticate);
-router.use(authorize('admin', 'super_admin'));
+router.use(authorize('admin', 'super_admin', 'finance'));
 
 // GET /api/zra/status — configuration + initialization state for this school
 router.get('/status', async (req, res) => {

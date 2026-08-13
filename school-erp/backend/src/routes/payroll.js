@@ -6,7 +6,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 const { getStatutoryConfig, computePayrollItem } = require('../utils/payrollEngine');
 
-router.use(authenticate, authorize('admin','super_admin'));
+router.use(authenticate, authorize('admin','super_admin','finance'));
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };

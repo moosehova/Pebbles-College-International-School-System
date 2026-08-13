@@ -102,6 +102,18 @@ const navConfig = {
       { to: '/librarian/students', label: 'Students', icon: Users },
     ]},
   ],
+  finance: [
+    { label: 'Finance', items: [
+      { to: '/finance/fees', label: 'Fee Management', icon: CreditCard },
+      { to: '/finance/payroll', label: 'Payroll', icon: Wallet },
+      { to: '/finance/expenses', label: 'Expenses', icon: Receipt },
+      { to: '/finance/chart-of-accounts', label: 'Chart of Accounts', icon: Landmark },
+      { to: '/finance/journal-entries', label: 'Journal Entries', icon: BookOpenCheck },
+      { to: '/finance/income-expenditure', label: 'Income & Expenditure', icon: TrendingUp },
+      { to: '/finance/zra-smart-invoice', label: 'Smart Invoice (ZRA)', icon: QrCode },
+      { to: '/finance/reports', label: 'Reports', icon: BarChart3 },
+    ]},
+  ],
   student: [
     { label: 'My Portal', items: [
       { to: '/student', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -115,8 +127,8 @@ const navConfig = {
   ],
 }
 
-const roleLabels = { admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher', parent: 'Parent', student: 'Student', driver: 'Driver', receptionist: 'Receptionist', librarian: 'Librarian' }
-const roleColors = { admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669', parent: '#D97706', student: '#0891B2', driver: '#0D9488', receptionist: '#DB2777', librarian: '#65A30D' }
+const roleLabels = { admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher', parent: 'Parent', student: 'Student', driver: 'Driver', receptionist: 'Receptionist', librarian: 'Librarian', finance: 'Finance Officer' }
+const roleColors = { admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669', parent: '#D97706', student: '#0891B2', driver: '#0D9488', receptionist: '#DB2777', librarian: '#65A30D', finance: '#C2410C' }
 
 export default function Layout() {
   const { user, logout } = useAuth()

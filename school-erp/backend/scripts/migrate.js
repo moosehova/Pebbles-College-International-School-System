@@ -43,6 +43,18 @@ async function main() {
 
 async function runPatches(client) {
   console.log('[migrate] Applying incremental patches...');
+
+  // Widen the role constraint to include the 'finance' role.
+  // DROP + ADD is the only portable way to rename a CHECK constraint in PG.
+  await client.query(`
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check
+      CHECK (role IN ('super_admin','admin','teacher','parent','student','driver','receptionist','librarian','finance'));
+  `);
+  // Flip the demo finance user from 'admin' to the real 'finance' role.
+  await client.query(`
+    UPDATE users SET role = 'finance' WHERE email = 'finance@pebblescollege.edu.zm' AND role = 'admin';
+  `);
   await client.query(`
     CREATE TABLE IF NOT EXISTS zra_settings (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

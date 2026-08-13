@@ -25,7 +25,7 @@ CREATE TABLE users (
   school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
   email VARCHAR(100) UNIQUE NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role VARCHAR(20) NOT NULL CHECK (role IN ('super_admin','admin','teacher','parent','student','driver','receptionist','librarian')),
+  role VARCHAR(20) NOT NULL CHECK (role IN ('super_admin','admin','teacher','parent','student','driver','receptionist','librarian','finance')),
   is_active BOOLEAN DEFAULT true,
   last_login TIMESTAMP,
   created_at TIMESTAMP DEFAULT NOW()

@@ -6,7 +6,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 const { saveUploadedFile } = require('../utils/storage');
 
 router.use(authenticate);
-router.use(authorize('admin', 'super_admin'));
+router.use(authorize('admin', 'super_admin', 'finance'));
 
 // ═══════════════════ EXPENSES ═══════════════════
 

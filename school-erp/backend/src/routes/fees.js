@@ -46,7 +46,7 @@ const csvCell = (v) => {
 };
 
 // GET /api/fees/summary — school-wide fee summary
-router.get('/summary', authorize('admin','super_admin'), async (req, res) => {
+router.get('/summary', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT
@@ -91,7 +91,7 @@ router.get('/student/:id', requireStudentAccess(), async (req, res) => {
 });
 
 // POST /api/fees/invoice — create invoice
-router.post('/invoice', authorize('admin','super_admin'), async (req, res) => {
+router.post('/invoice', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
     const { student_id, term_id, fee_type, amount_due, due_date } = req.body;
     const result = await pool.query(`
@@ -105,7 +105,7 @@ router.post('/invoice', authorize('admin','super_admin'), async (req, res) => {
 });
 
 // POST /api/fees/payment — record a payment
-router.post('/payment', authorize('admin','super_admin'), async (req, res) => {
+router.post('/payment', authorize('admin','super_admin','finance'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -192,7 +192,7 @@ router.post('/payment', authorize('admin','super_admin'), async (req, res) => {
 });
 
 // POST /api/fees/payments/:id/zra-resync — retry ZRA submission for a payment
-router.post('/payments/:id/zra-resync', authorize('admin', 'super_admin'), async (req, res) => {
+router.post('/payments/:id/zra-resync', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fp.*, s.first_name, s.last_name, s.school_id, fi.fee_type
@@ -215,7 +215,7 @@ router.post('/payments/:id/zra-resync', authorize('admin', 'super_admin'), async
 });
 
 // GET /api/fees/payments — recent payments
-router.get('/payments', authorize('admin','super_admin'), async (req, res) => {
+router.get('/payments', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
     const { limit = 20, page = 1 } = req.query;
     const offset = (page - 1) * limit;
@@ -236,7 +236,7 @@ router.get('/payments', authorize('admin','super_admin'), async (req, res) => {
 });
 
 // GET /api/fees/payments/export.csv
-router.get('/payments/export.csv', authorize('admin','super_admin'), async (req, res) => {
+router.get('/payments/export.csv', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fp.payment_date, s.student_number, s.first_name, s.last_name,
@@ -283,7 +283,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payment not found' });
 
-    if (!['admin', 'super_admin'].includes(req.user.role)) {
+    if (!['admin', 'super_admin', 'finance'].includes(req.user.role)) {
       if (req.user.role === 'student') {
         if (p.student_user_id !== req.user.id) return res.status(403).json({ error: 'Not permitted' });
       } else if (req.user.role === 'parent') {
@@ -392,7 +392,7 @@ router.get('/structures', async (req, res) => {
 });
 
 // POST /api/fees/structures
-router.post('/structures', authorize('admin','super_admin'), async (req, res) => {
+router.post('/structures', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
     const { grade_level_id, term_id, fee_type, amount, is_mandatory } = req.body;
     const result = await pool.query(`

@@ -145,7 +145,7 @@ export default function Fees() {
                 {showStudentList && (
                   <div style={{
                     position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200,
-                    background: 'var(--surface)', border: '1px solid var(--border)',
+                    background: 'var(--card)', border: '1px solid var(--border)',
                     borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,.12)',
                     maxHeight: 220, overflowY: 'auto', marginTop: 2,
                   }}>
@@ -163,10 +163,10 @@ export default function Fees() {
                           style={{
                             padding: '8px 12px', cursor: 'pointer', fontSize: 13,
                             borderBottom: '1px solid var(--border)',
-                            background: form.student_id === s.id ? 'var(--primary-light, #EFF6FF)' : undefined,
+                            background: form.student_id === s.id ? '#EFF6FF' : 'var(--card)',
                           }}
-                          onMouseEnter={e => e.currentTarget.style.background = 'var(--surface-hover, #F8FAFC)'}
-                          onMouseLeave={e => e.currentTarget.style.background = form.student_id === s.id ? 'var(--primary-light, #EFF6FF)' : ''}
+                          onMouseEnter={e => e.currentTarget.style.background = 'var(--bg)'}
+                          onMouseLeave={e => e.currentTarget.style.background = form.student_id === s.id ? '#EFF6FF' : 'var(--card)'}
                         >
                           <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{s.first_name} {s.last_name}</span>
                           <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--muted)', fontFamily: 'monospace' }}>{s.student_number}</span>
@@ -174,7 +174,7 @@ export default function Fees() {
                       ))
                     }
                     {allStudents.filter(s => !studentSearch || `${s.first_name} ${s.last_name} ${s.student_number}`.toLowerCase().includes(studentSearch.toLowerCase())).length === 0 && (
-                      <div style={{ padding: '10px 12px', fontSize: 13, color: 'var(--muted)' }}>No students found</div>
+                      <div style={{ padding: '10px 12px', fontSize: 13, color: 'var(--muted)', background: 'var(--card)' }}>No students found</div>
                     )}
                   </div>
                 )}

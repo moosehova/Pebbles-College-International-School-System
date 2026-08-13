@@ -111,13 +111,15 @@ router.get('/lenco/status/:id', async (req, res) => {
 // never logged or stored. For a full SAQ-D assessment, migrating encryption
 // to the client browser would further reduce scope.
 
+const LENCO_BASE = (process.env.LENCO_BASE_URL || 'https://api.lenco.co/access/v2').replace(/\/$/, '');
+
 let _encKeyCache = null;
 
 async function getLencoPublicJwk() {
   if (_encKeyCache && Date.now() - _encKeyCache.fetchedAt < 3_600_000) return _encKeyCache.jwk;
   const apiKey = process.env.LENCO_API_KEY;
   if (!apiKey) throw new Error('LENCO_API_KEY not set');
-  const res = await fetch('https://api.lenco.co/access/v2/encryption-key', {
+  const res = await fetch(`${LENCO_BASE}/encryption-key`, {
     headers: { Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(10000),
   });
@@ -221,7 +223,7 @@ router.post('/lenco/card/initiate', async (req, res) => {
     );
     const tx = txRes.rows[0];
 
-    const lencoRes = await fetch('https://api.lenco.co/access/v2/collections/card', {
+    const lencoRes = await fetch(`${LENCO_BASE}/collections/card`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ encryptedPayload }),
@@ -286,7 +288,7 @@ router.post('/lenco/card/verify', async (req, res) => {
     if (tx.status !== 'pending') return res.json({ status: tx.status }); // already settled
 
     const lencoRes = await fetch(
-      `https://api.lenco.co/access/v2/collections/status/${encodeURIComponent(reference)}`,
+      `${LENCO_BASE}/collections/status/${encodeURIComponent(reference)}`,
       { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15000) }
     );
     const lencoBody = await lencoRes.json();
@@ -333,7 +335,7 @@ router.get('/lenco/collections', async (req, res) => {
     if (req.query.type)   params.set('type', req.query.type);
     params.set('country', 'zm');
 
-    const url = `https://api.lenco.co/access/v2/collections?${params}`;
+    const url = `${LENCO_BASE}/collections?${params}`;
     const upstream = await fetch(url, {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(15000),

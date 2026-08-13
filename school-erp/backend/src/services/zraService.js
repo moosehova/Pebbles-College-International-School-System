@@ -19,8 +19,7 @@ const PAYMENT_METHOD_MAP = {
   'Cash': '01',
   'Cheque': '04',
   'Debit/Credit Card': '05',
-  'MTN Mobile Money': '06',
-  'Airtel Money': '06',
+  'Lenco': '06',
   'Bank Transfer': '07',
 };
 

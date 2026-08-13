@@ -8,6 +8,7 @@
 //   3. Staff attendance records for the last 10 working days
 //   4. School geofence coordinates (required for staff attendance UI)
 //   5. Library catalog + sample loans
+//   6. Normalises legacy payment method strings to Lenco
 require('dotenv').config();
 const pool = require('../src/config/database');
 const { getStatutoryConfig, computePayrollItem } = require('../src/utils/payrollEngine');
@@ -291,9 +292,22 @@ async function main() {
   await fixStaffAttendance(staffRes.rows);
   console.log('');
   await fixLibrary();
+  console.log('');
+  await fixPaymentMethods();
 
   await pool.end();
   console.log('\n[migrate] Done.');
 }
+
+async function fixPaymentMethods() {
+  const result = await pool.query(`
+    UPDATE fee_payments
+    SET payment_method = 'Lenco'
+    WHERE school_id = $1
+      AND payment_method IN ('MTN Mobile Money', 'Airtel Money')
+  `, [SCHOOL_ID]);
+  console.log(`[migrate] Payment methods: ${result.rowCount} row(s) normalised to Lenco`);
+}
+
 
 main().catch(err => { console.error('[migrate] Failed:', err); process.exit(1); });

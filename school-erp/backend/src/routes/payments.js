@@ -1,14 +1,14 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate } = require('../middleware/auth');
-const momoSandbox = require('../services/payments/momoSandbox');
+const lencoSandbox = require('../services/payments/lencoSandbox');
 
 router.use(authenticate);
 
 // Resolve a fee_payments-style write once a transaction succeeds. Registered
 // once at module load — the sandbox provider calls this after its simulated
 // delay, exactly like a real webhook handler would.
-momoSandbox.onComplete(async ({ external_id, status, failure_reason }) => {
+lencoSandbox.onComplete(async ({ external_id, status, failure_reason }) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -27,7 +27,7 @@ momoSandbox.onComplete(async ({ external_id, status, failure_reason }) => {
     if (status === 'successful') {
       await client.query(`
         INSERT INTO fee_payments (invoice_id, student_id, amount, payment_method, reference_number, received_by, notes)
-        VALUES ($1,$2,$3,'MTN Mobile Money',$4,$5,'Paid via MTN MoMo (parent portal)')
+        VALUES ($1,$2,$3,'Lenco',$4,$5,'Paid via Lenco (parent portal)')
       `, [tx.invoice_id, tx.student_id, tx.amount, tx.external_id, tx.initiated_by]);
 
       await client.query(`
@@ -45,14 +45,14 @@ momoSandbox.onComplete(async ({ external_id, status, failure_reason }) => {
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');
-    console.error('MoMo completion handling failed:', err.message);
+    console.error('Lenco completion handling failed:', err.message);
   } finally {
     client.release();
   }
 });
 
-// POST /api/payments/momo/initiate — student/parent-initiated fee payment
-router.post('/momo/initiate', async (req, res) => {
+// POST /api/payments/lenco/initiate — student/parent-initiated fee payment
+router.post('/lenco/initiate', async (req, res) => {
   try {
     const { invoice_id, phone, amount } = req.body;
     if (!invoice_id || !phone || !amount) {
@@ -76,11 +76,11 @@ router.post('/momo/initiate', async (req, res) => {
       if (!linkRes.rows[0]) return res.status(403).json({ error: 'Not permitted' });
     }
 
-    const { external_id } = await momoSandbox.initiate({ phone, amount, reference: invoice_id });
+    const { external_id } = await lencoSandbox.initiate({ phone, amount, reference: invoice_id });
 
     const txRes = await pool.query(`
       INSERT INTO payment_transactions (school_id, student_id, invoice_id, provider, external_id, phone, amount, initiated_by)
-      VALUES ($1,$2,$3,'momo_sandbox',$4,$5,$6,$7) RETURNING *
+      VALUES ($1,$2,$3,'lenco_sandbox',$4,$5,$6,$7) RETURNING *
     `, [req.user.school_id, invoice.student_id, invoice_id, external_id, phone, amount, req.user.id]);
 
     res.status(201).json(txRes.rows[0]);
@@ -90,8 +90,8 @@ router.post('/momo/initiate', async (req, res) => {
   }
 });
 
-// GET /api/payments/momo/status/:id — poll a transaction (frontend calls this every couple seconds)
-router.get('/momo/status/:id', async (req, res) => {
+// GET /api/payments/lenco/status/:id — poll a transaction (frontend calls this every couple seconds)
+router.get('/lenco/status/:id', async (req, res) => {
   try {
     const result = await pool.query(
       'SELECT * FROM payment_transactions WHERE id = $1 AND school_id = $2',
@@ -101,6 +101,33 @@ router.get('/momo/status/:id', async (req, res) => {
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/payments/lenco/collections — proxy to Lenco API for admin reconciliation
+router.get('/lenco/collections', async (req, res) => {
+  try {
+    const apiKey = process.env.LENCO_API_KEY;
+    if (!apiKey) return res.status(503).json({ error: 'Lenco API key not configured' });
+
+    const params = new URLSearchParams();
+    if (req.query.page)   params.set('page', req.query.page);
+    if (req.query.from)   params.set('from', req.query.from);
+    if (req.query.to)     params.set('to', req.query.to);
+    if (req.query.status) params.set('status', req.query.status);
+    if (req.query.type)   params.set('type', req.query.type);
+    params.set('country', 'zm');
+
+    const url = `https://api.lenco.co/access/v2/collections?${params}`;
+    const upstream = await fetch(url, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await upstream.json();
+    res.status(upstream.status).json(data);
+  } catch (err) {
+    console.error('Lenco collections fetch failed:', err.message);
+    res.status(502).json({ error: 'Failed to reach Lenco API' });
   }
 });
 

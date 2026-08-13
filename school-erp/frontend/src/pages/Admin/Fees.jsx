@@ -13,7 +13,7 @@ export default function Fees() {
   const [gradeLevels, setGradeLevels] = useState([])
   const [showStructureForm, setShowStructureForm] = useState(false)
   const [structureForm, setStructureForm] = useState({ grade_level_id: '', fee_type: 'Tuition Fee', amount: '', is_mandatory: true })
-  const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'MTN Mobile Money', reference_number: '' })
+  const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
 
   const load = () => {
     api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
@@ -41,7 +41,7 @@ export default function Fees() {
     try {
       await api.post('/fees/payment', form)
       toast.success('Payment recorded successfully')
-      setForm({ student_id: '', invoice_id: '', amount: '', payment_method: 'MTN Mobile Money', reference_number: '' })
+      setForm({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
       load()
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to record payment')
@@ -108,7 +108,7 @@ export default function Fees() {
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Payment Method</label>
                   <select className="form-control" value={form.payment_method} onChange={e => setForm({...form, payment_method: e.target.value})}>
-                    <option>MTN Mobile Money</option><option>Airtel Money</option><option>Bank Transfer</option><option>Cash</option><option>Cheque</option>
+                    <option>Lenco</option><option>Bank Transfer</option><option>Cash</option><option>Cheque</option>
                   </select>
                 </div>
                 <div className="form-group"><label className="form-label">Reference / Receipt No.</label><input className="form-control" placeholder="Transaction ref..." value={form.reference_number} onChange={e => setForm({...form, reference_number: e.target.value})} /></div>

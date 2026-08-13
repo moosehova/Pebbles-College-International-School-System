@@ -563,7 +563,7 @@ async function seedFeeStructures(gradeLevelIds, term2026Id) {
 
 // ── PHASE 11: Invoices + payments (reconciling) ────────
 async function seedFeesAndPayments(students, term2026Id, feeByGrade) {
-  const methods = ['Cash', 'Bank Transfer', 'MTN Mobile Money', 'Airtel Money'];
+  const methods = ['Cash', 'Bank Transfer', 'Lenco'];
   let seq = 0;
   for (const s of students) {
     if (!s.active2026) continue;

@@ -104,7 +104,7 @@ export default function Expenses() {
                 <div className="form-group">
                   <label className="form-label">Payment Method</label>
                   <select className="form-control" value={form.payment_method} onChange={e => setForm({ ...form, payment_method: e.target.value })}>
-                    <option>Cash</option><option>Bank Transfer</option><option>MTN Mobile Money</option><option>Cheque</option>
+                    <option>Cash</option><option>Bank Transfer</option><option>Lenco</option><option>Cheque</option>
                   </select>
                 </div>
                 <div className="form-group"><label className="form-label">Receipt (optional)</label><input className="form-control" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setReceiptFile(e.target.files[0])} /></div>

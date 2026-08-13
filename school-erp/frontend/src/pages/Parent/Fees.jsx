@@ -37,13 +37,13 @@ export default function ParentFees() {
     e.preventDefault()
     try {
       const balance = parseFloat(payingInvoice.amount_due) - parseFloat(payingInvoice.amount_paid)
-      const tx = await api.post('/payments/momo/initiate', { invoice_id: payingInvoice.id, phone, amount: balance })
+      const tx = await api.post('/payments/lenco/initiate', { invoice_id: payingInvoice.id, phone, amount: balance })
       setTxStatus('pending')
-      toast('Check your phone to approve the MTN MoMo payment prompt', { icon: <Smartphone size={18} color="#1C4ED8" /> })
+      toast('Check your phone to approve the Lenco payment prompt', { icon: <Smartphone size={18} color="#1C4ED8" /> })
 
       pollRef.current = setInterval(async () => {
         try {
-          const res = await api.get(`/payments/momo/status/${tx.data.id}`)
+          const res = await api.get(`/payments/lenco/status/${tx.data.id}`)
           if (res.data.status === 'successful') {
             clearInterval(pollRef.current)
             setTxStatus('successful')
@@ -103,8 +103,8 @@ export default function ParentFees() {
               <div className="alert alert-warn"><AlertTriangle size={16} strokeWidth={2} style={{ flexShrink: 0 }} /> Payment failed. You can try again.</div>
             ) : (
               <form onSubmit={submitPay} className="flex gap-2 items-center">
-                <input className="form-control" placeholder="MTN MoMo number e.g. 0977123456" required value={phone} onChange={e => setPhone(e.target.value)} style={{ maxWidth: 260 }} />
-                <button type="submit" className="btn btn-primary">Pay via MTN MoMo</button>
+                <input className="form-control" placeholder="Mobile number e.g. 0977123456" required value={phone} onChange={e => setPhone(e.target.value)} style={{ maxWidth: 260 }} />
+                <button type="submit" className="btn btn-primary">Pay via Lenco</button>
               </form>
             )}
           </div>

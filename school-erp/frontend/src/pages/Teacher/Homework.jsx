@@ -18,6 +18,7 @@ export default function TeacherHomework() {
   const [terms, setTerms] = useState([])
   const [classFilter, setClassFilter] = useState('')
   const [termFilter, setTermFilter] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
   const [homework, setHomework] = useState([])
   const [selected, setSelected] = useState(null)
   const [showForm, setShowForm] = useState(false)
@@ -41,10 +42,11 @@ export default function TeacherHomework() {
     const params = {}
     if (classFilter) params.class_id = classFilter
     if (termFilter) params.term_id = termFilter
+    if (typeFilter) params.type = typeFilter
     api.get('/homework', { params }).then(r => setHomework(r.data)).catch(() => {})
   }
 
-  useEffect(() => { loadHomework() }, [classFilter, termFilter])
+  useEffect(() => { loadHomework() }, [classFilter, termFilter, typeFilter])
 
   const openDetail = async (hw) => {
     try {
@@ -221,12 +223,20 @@ export default function TeacherHomework() {
                 </div>
                 <div className="form-group">
                   <label className="form-label">Type</label>
-                  <select className="form-control" value={form.type} onChange={e => setForm({ ...form, type: e.target.value })}>
+                  <select className="form-control" value={form.type} onChange={e => {
+                    const t = e.target.value
+                    setForm(f => ({ ...f, type: t, term_id: t === 'holiday_lesson' ? '' : f.term_id }))
+                  }}>
                     <option value="homework">Homework</option>
                     <option value="assignment">Assignment</option>
                     <option value="project">Project</option>
                     <option value="holiday_lesson">Holiday Lesson</option>
                   </select>
+                  {form.type === 'holiday_lesson' && (
+                    <div style={{ fontSize: 12, color: 'var(--amber)', marginTop: 4 }}>
+                      Holiday lessons are shown to students outside of term time — no term needed.
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="form-group">
@@ -282,6 +292,13 @@ export default function TeacherHomework() {
             {terms.map(t => <option key={t.id} value={t.id}>{t.name} {t.year_name}</option>)}
           </select>
         )}
+        <select className="form-control" style={{ maxWidth: 180 }} value={typeFilter} onChange={e => setTypeFilter(e.target.value)}>
+          <option value="">All types</option>
+          <option value="homework">Homework</option>
+          <option value="assignment">Assignment</option>
+          <option value="project">Project</option>
+          <option value="holiday_lesson">Holiday Lessons</option>
+        </select>
       </div>
 
       <div className="card">

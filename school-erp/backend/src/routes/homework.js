@@ -76,7 +76,7 @@ router.post('/', authorize('admin', 'super_admin', 'teacher'), async (req, res) 
 // MUST be registered before /:id to avoid Express matching "for-student" as :id
 router.get('/for-student/:studentId', requireStudentAccess('studentId'), async (req, res) => {
   try {
-    const { term_id } = req.query;
+    const { term_id, type } = req.query;
     const result = await pool.query(`
       SELECT h.*,
              sub.name as subject_name,
@@ -93,8 +93,9 @@ router.get('/for-student/:studentId', requireStudentAccess('studentId'), async (
       WHERE h.school_id = $2
         AND h.status = 'active'
         AND ($3::uuid IS NULL OR h.term_id = $3)
+        AND ($4::text IS NULL OR h.type = $4)
       ORDER BY h.due_date ASC NULLS LAST, h.created_at DESC
-    `, [req.params.studentId, req.user.school_id, term_id || null]);
+    `, [req.params.studentId, req.user.school_id, term_id || null, type || null]);
     res.json(result.rows);
   } catch (err) {
     console.error(err);

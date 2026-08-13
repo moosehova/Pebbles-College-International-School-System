@@ -173,6 +173,24 @@ tbody tr:hover td { background: #FAFBFC; }
 
   .page-title { font-size: 18px; }
 
+  /* Page headers: stack title above action controls instead of overflowing horizontally */
+  .page-header.flex {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  /* Action groups inside a stacked page-header wrap onto multiple lines */
+  .page-header .flex { flex-wrap: wrap; }
+  /* Selects/inputs inside page-header action groups take their natural width,
+     not the 100% that .form-control normally sets */
+  .page-header .form-control { width: auto; min-width: 80px; }
+
+  /* Standalone filter rows (flex containers that have a bottom margin) wrap */
+  .flex.mb-4, .flex.mb-5 { flex-wrap: wrap; }
+
+  /* Card headers wrap title + action onto two lines rather than overflowing */
+  .card-header { flex-wrap: wrap; gap: 8px; }
+
   .bottom-tabbar {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
     background: var(--card); border-top: 1px solid var(--border);

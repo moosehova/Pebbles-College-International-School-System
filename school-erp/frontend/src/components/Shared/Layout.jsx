@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3,
+  QrCode, ShieldAlert, BarChart3, BookMarked,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/pebbles-logo.svg'
@@ -22,6 +22,7 @@ const navConfig = {
       { to: '/admin/grades', label: 'Grades', icon: Award },
       { to: '/admin/timetable', label: 'Timetable', icon: Calendar },
       { to: '/admin/library', label: 'Library', icon: BookOpen },
+      { to: '/admin/homework', label: 'Homework', icon: BookMarked },
     ]},
     { label: 'Transport', items: [
       { to: '/admin/transport', label: 'Transport', icon: Bus },
@@ -69,6 +70,7 @@ const navConfig = {
       { to: '/teacher/grades', label: 'Enter Grades', icon: Award },
       { to: '/teacher/leave', label: 'My Leave', icon: CalendarClock },
       { to: '/teacher/calendar', label: 'Calendar', icon: CalendarDays },
+      { to: '/teacher/homework', label: 'Homework', icon: BookMarked },
     ]},
   ],
   parent: [
@@ -79,6 +81,7 @@ const navConfig = {
       { to: '/parent/fees', label: 'Fees', icon: CreditCard },
       { to: '/parent/notices', label: 'Notices', icon: Megaphone },
       { to: '/parent/transport', label: 'Bus Tracking', icon: Bus },
+      { to: '/parent/homework', label: 'Homework', icon: BookMarked },
     ]},
   ],
   driver: [
@@ -107,6 +110,7 @@ const navConfig = {
       { to: '/student/timetable', label: 'Timetable', icon: Calendar },
       { to: '/student/notices', label: 'Notices', icon: Megaphone },
       { to: '/student/transport', label: 'Bus Tracking', icon: Bus },
+      { to: '/student/homework', label: 'Homework', icon: BookMarked },
     ]},
   ],
 }

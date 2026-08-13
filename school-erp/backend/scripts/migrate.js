@@ -201,6 +201,41 @@ async function runPatches(client) {
     ON CONFLICT (school_id, year) DO NOTHING
   `, [currentYear]);
 
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS homework (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      class_id UUID REFERENCES classes(id) ON DELETE CASCADE,
+      subject_id UUID REFERENCES subjects(id),
+      term_id UUID REFERENCES terms(id),
+      staff_id UUID REFERENCES staff(id),
+      title VARCHAR(200) NOT NULL,
+      description TEXT,
+      type VARCHAR(30) DEFAULT 'homework',
+      due_date DATE,
+      status VARCHAR(20) DEFAULT 'active',
+      attachment_url TEXT,
+      attachment_name TEXT,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_homework_school ON homework(school_id);
+    CREATE INDEX IF NOT EXISTS idx_homework_class_term ON homework(class_id, term_id);
+
+    CREATE TABLE IF NOT EXISTS homework_submissions (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      homework_id UUID REFERENCES homework(id) ON DELETE CASCADE,
+      student_id UUID REFERENCES students(id) ON DELETE CASCADE,
+      status VARCHAR(20) DEFAULT 'not_submitted',
+      submission_note TEXT,
+      teacher_comment TEXT,
+      submitted_at TIMESTAMP,
+      reviewed_at TIMESTAMP,
+      UNIQUE(homework_id, student_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_hw_submissions_homework ON homework_submissions(homework_id);
+    CREATE INDEX IF NOT EXISTS idx_hw_submissions_student ON homework_submissions(student_id);
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

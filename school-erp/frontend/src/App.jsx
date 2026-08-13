@@ -61,6 +61,9 @@ const JournalEntries = lazy(() => import('./pages/Admin/JournalEntries'))
 const IncomeExpenditure = lazy(() => import('./pages/Admin/IncomeExpenditure'))
 const Reports = lazy(() => import('./pages/Admin/Reports'))
 const StudentTransport = lazy(() => import('./pages/Student/Transport'))
+const TeacherHomework = lazy(() => import('./pages/Teacher/Homework'))
+const StudentHomework = lazy(() => import('./pages/Student/Homework'))
+const ParentHomework = lazy(() => import('./pages/Parent/Homework'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -143,6 +146,7 @@ export default function App() {
           <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
           <Route path="audit-log" element={<AuditLog />} />
           <Route path="reports" element={<Reports />} />
+          <Route path="homework" element={<TeacherHomework />} />
         </Route>
 
         {/* Teacher */}
@@ -153,6 +157,7 @@ export default function App() {
           <Route path="grades" element={<TeacherGrades />} />
           <Route path="leave" element={<TeacherLeave />} />
           <Route path="calendar" element={<Calendar />} />
+          <Route path="homework" element={<TeacherHomework />} />
         </Route>
 
         {/* Parent */}
@@ -163,6 +168,7 @@ export default function App() {
           <Route path="fees" element={<ParentFees />} />
           <Route path="notices" element={<ParentNotices />} />
           <Route path="transport" element={<ParentTransport />} />
+          <Route path="homework" element={<ParentHomework />} />
         </Route>
 
         {/* Receptionist */}
@@ -195,6 +201,7 @@ export default function App() {
           <Route path="timetable" element={<StudentTimetable />} />
           <Route path="notices" element={<StudentNotices />} />
           <Route path="transport" element={<StudentTransport />} />
+          <Route path="homework" element={<StudentHomework />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" />} />

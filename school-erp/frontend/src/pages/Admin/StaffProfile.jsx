@@ -49,6 +49,15 @@ export default function StaffProfile() {
 
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-label">Basic Salary</div><div className="stat-value">K {parseFloat(staff.basic_salary || 0).toLocaleString()}</div></div>
+        <div className="stat-card">
+          <div className="stat-label">Allowances</div>
+          <div className="stat-value">K {(parseFloat(staff.housing_allowance||0)+parseFloat(staff.transport_allowance||0)+parseFloat(staff.responsibility_allowance||0)).toLocaleString()}</div>
+          <div className="stat-sub" style={{ lineHeight: 1.6 }}>
+            {parseFloat(staff.housing_allowance||0) > 0 && <div>Housing: K {parseFloat(staff.housing_allowance).toLocaleString()}</div>}
+            {parseFloat(staff.transport_allowance||0) > 0 && <div>Transport: K {parseFloat(staff.transport_allowance).toLocaleString()}</div>}
+            {parseFloat(staff.responsibility_allowance||0) > 0 && <div>Responsibility: K {parseFloat(staff.responsibility_allowance).toLocaleString()}</div>}
+          </div>
+        </div>
         <div className="stat-card"><div className="stat-label">Employment</div><div className="stat-value" style={{ fontSize: 16, textTransform: 'capitalize' }}>{staff.employment_type}</div></div>
         <div className="stat-card"><div className="stat-label">Documents</div><div className="stat-value">{documents.length}</div></div>
         <div className="stat-card"><div className="stat-label">Conduct Records</div><div className="stat-value">{records.length}</div></div>

@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3, BookMarked,
+  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import logo from '../../assets/pebbles-logo.svg'
@@ -42,6 +42,8 @@ const navConfig = {
       { to: '/admin/journal-entries', label: 'Journal Entries', icon: BookOpenCheck },
       { to: '/admin/income-expenditure', label: 'Income & Expenditure', icon: TrendingUp },
       { to: '/admin/zra-smart-invoice', label: 'Smart Invoice (ZRA)', icon: QrCode },
+      { to: '/admin/kiosk-setup', label: 'Kiosk Setup', icon: Monitor },
+      { to: '/admin/oshc', label: 'OSHC', icon: CalendarDays },
     ]},
     { label: 'Admin', items: [
       { to: '/admin/admissions', label: 'Admissions', icon: ClipboardList },
@@ -82,6 +84,7 @@ const navConfig = {
       { to: '/parent/notices', label: 'Notices', icon: Megaphone },
       { to: '/parent/transport', label: 'Bus Tracking', icon: Bus },
       { to: '/parent/homework', label: 'Homework', icon: BookMarked },
+      { to: '/parent/oshc', label: 'OSHC Bookings', icon: CalendarDays },
     ]},
   ],
   driver: [
@@ -91,7 +94,8 @@ const navConfig = {
   ],
   receptionist: [
     { label: 'Front Desk', items: [
-      { to: '/receptionist', label: 'Admissions', icon: ClipboardList, end: true },
+      { to: '/receptionist', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/receptionist/admissions', label: 'Admissions', icon: ClipboardList },
       { to: '/receptionist/students', label: 'Students', icon: Users },
       { to: '/receptionist/notices', label: 'Notices', icon: Megaphone },
     ]},

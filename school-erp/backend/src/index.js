@@ -31,6 +31,8 @@ const zraRoutes = require('./routes/zra');
 const auditRoutes = require('./routes/audit');
 const reportsRoutes = require('./routes/reports');
 const homeworkRoutes = require('./routes/homework');
+const kioskRoutes = require('./routes/kiosk');
+const oshcRoutes = require('./routes/oshc');
 
 const app = express();
 
@@ -99,6 +101,8 @@ app.use('/api/zra', zraRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/homework', homeworkRoutes);
+app.use('/api/kiosk', kioskRoutes);
+app.use('/api/oshc', oshcRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }));

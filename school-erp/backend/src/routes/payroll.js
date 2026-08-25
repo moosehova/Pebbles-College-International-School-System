@@ -106,16 +106,20 @@ router.post('/generate', async (req, res) => {
     const items = [];
     for (const staff of staffRes.rows) {
       const basic = parseFloat(staff.basic_salary || 0);
-      const extra = parseFloat(allowances[staff.id] || 0);
-      const gross = basic + extra;
+      const housing = parseFloat(staff.housing_allowance || 0);
+      const transport = parseFloat(staff.transport_allowance || 0);
+      const responsibility = parseFloat(staff.responsibility_allowance || 0);
+      const totalAllowances = housing + transport + responsibility;
+      const gross = basic + totalAllowances;
       const { napsa_employee, napsa_employer, paye_tax, net_salary } = computePayrollItem(gross, statutoryConfig);
 
       const itemRes = await client.query(`
         INSERT INTO payroll_items
-          (payroll_run_id, staff_id, basic_salary, allowances, gross_salary,
-           napsa_employee, napsa_employer, paye_tax, net_salary)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *
-      `, [run.id, staff.id, basic, extra, gross, napsa_employee, napsa_employer, paye_tax, net_salary]);
+          (payroll_run_id, staff_id, basic_salary, allowances,
+           housing_allowance, transport_allowance, responsibility_allowance,
+           gross_salary, napsa_employee, napsa_employer, paye_tax, net_salary)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *
+      `, [run.id, staff.id, basic, totalAllowances, housing, transport, responsibility, gross, napsa_employee, napsa_employer, paye_tax, net_salary]);
       items.push(itemRes.rows[0]);
     }
 
@@ -235,7 +239,14 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     let y = tableY;
     y = sectionHeader('EARNINGS', y);
     y = lineRow('Basic Salary', fmt(p.basic_salary), y);
-    y = lineRow('Allowances', fmt(p.allowances), y, { shade: true });
+    const housing = parseFloat(p.housing_allowance || 0);
+    const transport = parseFloat(p.transport_allowance || 0);
+    const responsibility = parseFloat(p.responsibility_allowance || 0);
+    const totalAllowances = parseFloat(p.allowances || 0);
+    if (housing > 0) y = lineRow('  Housing Allowance', fmt(housing), y, { shade: true });
+    if (transport > 0) y = lineRow('  Transport Allowance', fmt(transport), y);
+    if (responsibility > 0) y = lineRow('  Responsibility Allowance', fmt(responsibility), y, { shade: true });
+    if (totalAllowances > 0) y = lineRow('Total Allowances', fmt(totalAllowances), y, { shade: false });
     y = lineRow('Gross Pay', fmt(p.gross_salary), y, { bold: true });
     doc.moveTo(marginX, y).lineTo(marginX + contentW, y).strokeColor(BRAND.border).stroke();
     y += 14;

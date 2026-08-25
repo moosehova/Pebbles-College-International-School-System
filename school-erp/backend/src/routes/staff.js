@@ -75,7 +75,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, email, password, photo_url, portal_role } = req.body;
+    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, email, password, photo_url, portal_role } = req.body;
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
@@ -87,8 +87,8 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
       const u = await client.query('INSERT INTO users (school_id,email,password_hash,role) VALUES ($1,$2,$3,$4) RETURNING id', [req.user.school_id, email, hash, role]);
       user_id = u.rows[0].id;
     }
-    const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
-      [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type||'permanent', basic_salary||0, photo_url || null]);
+    const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+      [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, photo_url || null]);
     await client.query('COMMIT');
     res.status(201).json(result.rows[0]);
   } catch (err) { await client.query('ROLLBACK'); res.status(500).json({ error: 'Server error' }); }
@@ -97,9 +97,9 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
 
 router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
   try {
-    const { first_name, last_name, phone, address, department, position, basic_salary, is_active, photo_url } = req.body;
-    const result = await pool.query(`UPDATE staff SET first_name=$1,last_name=$2,phone=$3,address=$4,department=$5,position=$6,basic_salary=$7,is_active=$8,photo_url=COALESCE($11,photo_url) WHERE id=$9 AND school_id=$10 RETURNING *`,
-      [first_name, last_name, phone, address, department, position, basic_salary, is_active, req.params.id, req.user.school_id, photo_url]);
+    const { first_name, last_name, phone, address, department, position, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, is_active, photo_url } = req.body;
+    const result = await pool.query(`UPDATE staff SET first_name=$1,last_name=$2,phone=$3,address=$4,department=$5,position=$6,basic_salary=$7,housing_allowance=$8,transport_allowance=$9,responsibility_allowance=$10,is_active=$11,photo_url=COALESCE($14,photo_url) WHERE id=$12 AND school_id=$13 RETURNING *`,
+      [first_name, last_name, phone, address, department, position, basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, is_active, req.params.id, req.user.school_id, photo_url]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }

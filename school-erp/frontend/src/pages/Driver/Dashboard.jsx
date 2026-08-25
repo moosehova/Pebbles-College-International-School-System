@@ -1,10 +1,27 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   MapPin, Square, Bus, StopCircle, Navigation, Clock, Users,
-  AlertTriangle, Radio, CheckCircle2, Circle,
+  AlertTriangle, Radio, CheckCircle2, Circle, WifiOff, RefreshCw,
 } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
+
+// ── Offline queue helpers ─────────────────────────────────────────────
+const QUEUE_KEY = 'bus_boarding_queue_v1'
+
+function getQueue() {
+  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]') } catch { return [] }
+}
+function enqueue(event) {
+  localStorage.setItem(QUEUE_KEY, JSON.stringify([...getQueue(), event]))
+}
+function removeFromQueue(ids) {
+  const q = getQueue().filter(e => !ids.includes(e._id))
+  if (q.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(q))
+  else localStorage.removeItem(QUEUE_KEY)
+}
+let _qid = 0
+function makeQueueId() { return `${Date.now()}-${++_qid}` }
 
 const PING_INTERVAL_MS = 10000
 
@@ -66,15 +83,42 @@ export default function DriverDashboard() {
   const [lastPing, setLastPing] = useState(null)
   const [roster, setRoster] = useState([])
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 640)
+  const [isOnline, setIsOnline] = useState(navigator.onLine)
+  const [pendingCount, setPendingCount] = useState(() => getQueue().length)
+  const [syncing, setSyncing] = useState(false)
   const watchIdRef = useRef(null)
   const lastSentRef = useRef(0)
   const tripStartRef = useRef(null)
 
-  const loadRoster = () => {
+  const loadRoster = useCallback(() => {
     api.get('/transport/manifest/today')
       .then(r => setRoster(r.data.roster || []))
-      .catch(() => setRoster([]))
-  }
+      .catch(() => {})
+  }, [])
+
+  // Flush queued boarding events to the server
+  const syncQueue = useCallback(async (quiet = false) => {
+    const queue = getQueue()
+    if (!queue.length) return
+    setSyncing(true)
+    const synced = []
+    for (const event of queue) {
+      try {
+        if (event.type === 'board') await api.post(`/transport/manifest/${event.studentId}/board`)
+        if (event.type === 'drop') await api.post(`/transport/manifest/${event.studentId}/drop`)
+        synced.push(event._id)
+      } catch {
+        break // stop on first network error — will retry next online event
+      }
+    }
+    if (synced.length) {
+      removeFromQueue(synced)
+      setPendingCount(getQueue().length)
+      if (!quiet) toast.success(`${synced.length} offline event${synced.length > 1 ? 's' : ''} synced`)
+      loadRoster()
+    }
+    setSyncing(false)
+  }, [loadRoster])
 
   useEffect(() => {
     api.get('/transport/my-vehicle')
@@ -82,10 +126,21 @@ export default function DriverDashboard() {
       .catch(() => setInfo(null))
       .finally(() => setLoading(false))
     loadRoster()
+
     const onResize = () => setIsMobile(window.innerWidth < 640)
+    const onOnline = () => { setIsOnline(true); syncQueue() }
+    const onOffline = () => setIsOnline(false)
+
     window.addEventListener('resize', onResize)
-    return () => { stopTrackingCleanup(); window.removeEventListener('resize', onResize) }
-  }, [])
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      stopTrackingCleanup()
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [loadRoster, syncQueue])
 
   // Re-render elapsed timer every 30s while tracking
   useEffect(() => {
@@ -94,14 +149,42 @@ export default function DriverDashboard() {
     return () => clearInterval(t)
   }, [tracking])
 
+  // Optimistic board/drop — queues event if offline, lets UI feel instant
   const handleBoard = async (studentId) => {
-    try { await api.post(`/transport/manifest/${studentId}/board`); loadRoster() }
-    catch { toast.error('Failed to mark boarded') }
+    // Optimistic update
+    setRoster(r => r.map(s => s.student_id === studentId ? { ...s, boarded_at: new Date().toISOString() } : s))
+    try {
+      await api.post(`/transport/manifest/${studentId}/board`)
+      loadRoster()
+    } catch {
+      if (!navigator.onLine) {
+        const ev = { _id: makeQueueId(), type: 'board', studentId, at: new Date().toISOString() }
+        enqueue(ev)
+        setPendingCount(getQueue().length)
+        toast('Saved offline — will sync when signal returns', { icon: '📶' })
+      } else {
+        setRoster(r => r.map(s => s.student_id === studentId ? { ...s, boarded_at: null } : s))
+        toast.error('Failed to mark boarded')
+      }
+    }
   }
 
   const handleDrop = async (studentId) => {
-    try { await api.post(`/transport/manifest/${studentId}/drop`); loadRoster() }
-    catch { toast.error('Failed to mark dropped off') }
+    setRoster(r => r.map(s => s.student_id === studentId ? { ...s, dropped_at: new Date().toISOString() } : s))
+    try {
+      await api.post(`/transport/manifest/${studentId}/drop`)
+      loadRoster()
+    } catch {
+      if (!navigator.onLine) {
+        const ev = { _id: makeQueueId(), type: 'drop', studentId, at: new Date().toISOString() }
+        enqueue(ev)
+        setPendingCount(getQueue().length)
+        toast('Saved offline — will sync when signal returns', { icon: '📶' })
+      } else {
+        setRoster(r => r.map(s => s.student_id === studentId ? { ...s, dropped_at: null } : s))
+        toast.error('Failed to mark dropped off')
+      }
+    }
   }
 
   const sendLocation = async (lat, lng) => {
@@ -185,6 +268,31 @@ export default function DriverDashboard() {
 
   return (
     <div>
+      {/* ── Offline / sync banner ───────────────────────────────── */}
+      {(!isOnline || pendingCount > 0) && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 10,
+          background: isOnline ? '#FEF3C7' : '#1E293B',
+          border: `1px solid ${isOnline ? '#FDE68A' : '#334155'}`,
+          borderRadius: 10, padding: '10px 16px', marginBottom: 12,
+          color: isOnline ? '#92400E' : '#CBD5E1', fontSize: 13,
+        }}>
+          <WifiOff size={15} strokeWidth={2} style={{ flexShrink: 0, color: isOnline ? '#D97706' : '#64748B' }} />
+          <span style={{ flex: 1 }}>
+            {isOnline
+              ? `Back online — ${pendingCount} event${pendingCount !== 1 ? 's' : ''} waiting to sync`
+              : `No signal — boarding events will save and upload when connection returns`}
+          </span>
+          {isOnline && pendingCount > 0 && (
+            <button onClick={() => syncQueue()} disabled={syncing}
+              style={{ display: 'flex', alignItems: 'center', gap: 5, background: '#D97706', color: '#fff', border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+              <RefreshCw size={12} strokeWidth={2} style={syncing ? { animation: 'spin 1s linear infinite' } : {}} />
+              {syncing ? 'Syncing…' : 'Sync now'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ── Vehicle Hero ─────────────────────────────────────────── */}
       <div style={{
         background: 'linear-gradient(135deg, #1E3A8A 0%, #1C4ED8 60%, #2563EB 100%)',

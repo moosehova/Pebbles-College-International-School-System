@@ -66,6 +66,49 @@ router.get('/summary', authorize('admin','super_admin','finance'), async (req, r
   }
 });
 
+// GET /api/fees/family — consolidated balances for all children linked to the logged-in parent
+router.get('/family', authorize('parent'), async (req, res) => {
+  try {
+    const parentRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
+    const parent_id = parentRes.rows[0]?.id;
+    if (!parent_id) return res.status(404).json({ error: 'Parent record not found' });
+
+    const result = await pool.query(`
+      SELECT
+        s.id as student_id,
+        s.first_name,
+        s.last_name,
+        s.grade,
+        COALESCE(SUM(fi.amount_due), 0) as total_billed,
+        COALESCE(SUM(fi.amount_paid), 0) as total_paid,
+        COALESCE(SUM(fi.amount_due - fi.amount_paid), 0) as balance,
+        COUNT(fi.id) FILTER (WHERE fi.status != 'paid') as open_invoices
+      FROM students s
+      JOIN parent_student_links psl ON psl.student_id = s.id AND psl.parent_id = $1
+      LEFT JOIN fee_invoices fi ON fi.student_id = s.id
+      GROUP BY s.id, s.first_name, s.last_name, s.grade
+      ORDER BY s.first_name
+    `, [parent_id]);
+
+    const children = result.rows.map(r => ({
+      student_id: r.student_id,
+      name: `${r.first_name} ${r.last_name}`,
+      grade: r.grade,
+      total_billed: parseFloat(r.total_billed),
+      total_paid: parseFloat(r.total_paid),
+      balance: parseFloat(r.balance),
+      open_invoices: parseInt(r.open_invoices),
+    }));
+
+    const family_balance = children.reduce((sum, c) => sum + c.balance, 0);
+
+    res.json({ children, family_balance });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // GET /api/fees/student/:id
 router.get('/student/:id', requireStudentAccess(), async (req, res) => {
   try {

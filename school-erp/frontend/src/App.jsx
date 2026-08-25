@@ -64,6 +64,11 @@ const StudentTransport = lazy(() => import('./pages/Student/Transport'))
 const TeacherHomework = lazy(() => import('./pages/Teacher/Homework'))
 const StudentHomework = lazy(() => import('./pages/Student/Homework'))
 const ParentHomework = lazy(() => import('./pages/Parent/Homework'))
+const ReceptionistDashboard = lazy(() => import('./pages/Receptionist/Dashboard'))
+const KioskSetup = lazy(() => import('./pages/Admin/KioskSetup'))
+const KioskPage = lazy(() => import('./pages/Kiosk/index'))
+const AdminOshc = lazy(() => import('./pages/Admin/Oshc'))
+const ParentOshc = lazy(() => import('./pages/Parent/Oshc'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -113,6 +118,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/kiosk" element={<KioskPage />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/" element={<HomeRedirect />} />
 
@@ -144,6 +150,8 @@ export default function App() {
           <Route path="journal-entries" element={<JournalEntries />} />
           <Route path="income-expenditure" element={<IncomeExpenditure />} />
           <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
+          <Route path="kiosk-setup" element={<KioskSetup />} />
+          <Route path="oshc" element={<AdminOshc />} />
           <Route path="audit-log" element={<AuditLog />} />
           <Route path="reports" element={<Reports />} />
           <Route path="homework" element={<TeacherHomework />} />
@@ -169,11 +177,12 @@ export default function App() {
           <Route path="notices" element={<ParentNotices />} />
           <Route path="transport" element={<ParentTransport />} />
           <Route path="homework" element={<ParentHomework />} />
+          <Route path="oshc" element={<ParentOshc />} />
         </Route>
 
         {/* Receptionist */}
         <Route path="/receptionist" element={<ProtectedRoute roles={['receptionist','admin','super_admin']}><Layout /></ProtectedRoute>}>
-          <Route index element={<Admissions />} />
+          <Route index element={<ReceptionistDashboard />} />
           <Route path="admissions" element={<Admissions />} />
           <Route path="notices" element={<Notices />} />
           <Route path="students" element={<Students />} />

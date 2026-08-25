@@ -1,10 +1,57 @@
 import { useState, useEffect, useRef } from 'react'
-import { X, Smartphone, CreditCard, CheckCircle2, AlertTriangle, Eye, Loader2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { X, Smartphone, CreditCard, CheckCircle2, AlertTriangle, Eye, Loader2, Users } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import useChildren from '../../hooks/useChildren'
 import ChildPicker from '../../components/Shared/ChildPicker'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
+
+function FamilySummary({ children: kids, onSelect }) {
+  const [family, setFamily] = useState(null)
+
+  useEffect(() => {
+    if (kids.length < 2) return
+    api.get('/fees/family').then(r => setFamily(r.data)).catch(() => {})
+  }, [kids.length])
+
+  if (kids.length < 2 || !family) return null
+
+  const fmt = n => `K ${parseFloat(n || 0).toLocaleString()}`
+
+  return (
+    <div className="card mb-4">
+      <div className="card-header">
+        <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Users size={15} strokeWidth={2} /> Family Billing Summary
+        </span>
+        <span style={{ fontSize: 13, color: family.family_balance > 0 ? 'var(--red)' : 'var(--green)', fontWeight: 700 }}>
+          Total outstanding: {fmt(family.family_balance)}
+        </span>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Child</th><th>Grade</th><th>Billed</th><th>Paid</th><th>Balance</th><th>Open invoices</th><th></th></tr></thead>
+          <tbody>
+            {family.children.map(c => (
+              <tr key={c.student_id}>
+                <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{c.name}</td>
+                <td style={{ fontSize: 12, color: 'var(--muted)' }}>{c.grade || '—'}</td>
+                <td>{fmt(c.total_billed)}</td>
+                <td style={{ color: 'var(--green)' }}>{fmt(c.total_paid)}</td>
+                <td style={{ fontWeight: 700, color: c.balance > 0 ? 'var(--red)' : 'var(--green)' }}>{fmt(c.balance)}</td>
+                <td>{c.open_invoices > 0 ? <span className="badge badge-amber">{c.open_invoices} open</span> : <span className="badge badge-green">Paid up</span>}</td>
+                <td>
+                  <button className="btn btn-ghost btn-sm" onClick={() => onSelect(c.student_id)}>View →</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
 
 export default function ParentFees() {
   const { children, loading, selectedId, selectedChild, selectChild } = useChildren()
@@ -149,6 +196,8 @@ export default function ParentFees() {
         </div>
         <ChildPicker children={children} selectedId={selectedId} onChange={selectChild} />
       </div>
+
+      <FamilySummary children={children} onSelect={selectChild} />
 
       <div className="card mb-4">
         <div className="card-body flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 16 }}>

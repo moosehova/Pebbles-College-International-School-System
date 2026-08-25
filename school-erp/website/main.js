@@ -4,7 +4,7 @@
    ═══════════════════════════════════════════════════ */
 const CONFIG = {
   API_BASE: 'https://pebbles-college-international-schoo.vercel.app/api',
-  ERP_URL:  'https://pebbles-college-erp.vercel.app',
+  ERP_URL:  'https://pebbles-college-international-schoo-phi.vercel.app',
 };
 
 /* ── Scroll Progress Bar ──────────────────────────── */

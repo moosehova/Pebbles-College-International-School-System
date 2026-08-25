@@ -1,0 +1,8 @@
+{
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "routes": [
+    { "src": "/admissions", "dest": "/admissions.html" },
+    { "src": "/", "dest": "/index.html" }
+  ]
+}

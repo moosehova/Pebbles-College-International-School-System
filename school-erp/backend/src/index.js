@@ -33,6 +33,7 @@ const reportsRoutes = require('./routes/reports');
 const homeworkRoutes = require('./routes/homework');
 const kioskRoutes = require('./routes/kiosk');
 const oshcRoutes = require('./routes/oshc');
+const publicRoutes = require('./routes/public');
 
 const app = express();
 
@@ -103,6 +104,10 @@ app.use('/api/reports', reportsRoutes);
 app.use('/api/homework', homeworkRoutes);
 app.use('/api/kiosk', kioskRoutes);
 app.use('/api/oshc', oshcRoutes);
+
+// Public website endpoints — open CORS, no auth
+app.options('/api/public/*', (req, res) => res.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Content-Type').sendStatus(200));
+app.use('/api/public', (req, res, next) => { res.header('Access-Control-Allow-Origin', '*'); next(); }, publicRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }));

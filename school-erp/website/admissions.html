@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Online Admissions — Pebbles College International School</title>
+  <meta name="description" content="Apply for enrolment at Pebbles College International School, Chilanga, Lusaka. Complete our online admissions form and our team will be in touch within 48 hours." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ── Top bar ── -->
+<div class="topbar">
+  <div class="inner">
+    <div class="contacts">
+      <span>📧 <a href="mailto:Office.pebblescollege@gmail.com">Office.pebblescollege@gmail.com</a></span>
+      <span>📞 <a href="tel:+260770272008">+260 770 272 008</a></span>
+      <span>🕐 Mon–Sat: 08:00–17:00</span>
+    </div>
+    <div class="socials">
+      <a href="https://www.facebook.com/profile.php?id=61569461940345" target="_blank" rel="noopener">𝕗</a>
+      <a href="https://x.com/Mon123Pebbles" target="_blank" rel="noopener">𝕏</a>
+      <a href="https://www.instagram.com/pebblesmontessori2024/" target="_blank" rel="noopener">📸</a>
+    </div>
+  </div>
+</div>
+
+<!-- ── Navbar ── -->
+<header class="navbar">
+  <div class="inner">
+    <a href="/" class="logo">
+      <div class="logo-icon">PC</div>
+      <div class="logo-text">
+        <span class="logo-name">Pebbles College</span>
+        <span class="logo-sub">International School</span>
+      </div>
+    </a>
+    <nav class="nav-links">
+      <a href="/">Home</a>
+      <a href="/#about">About</a>
+      <a href="/#why">Why Us</a>
+      <a href="/#events">Events</a>
+      <a href="admissions.html" class="active">Admissions</a>
+      <a href="/#contact">Contact</a>
+    </nav>
+    <div class="nav-portals">
+      <a href="#" data-portal class="btn-portal btn-parent">Parent Portal</a>
+      <a href="admissions.html" class="btn-portal btn-apply">Apply Now</a>
+    </div>
+    <button class="hamburger" aria-label="Open menu">
+      <span></span><span></span><span></span>
+    </button>
+  </div>
+</header>
+
+<!-- Mobile menu -->
+<div class="mobile-menu" role="dialog">
+  <button class="mobile-menu-close">✕</button>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/#about">About</a>
+    <a href="/#why">Why Us</a>
+    <a href="/#events">Events</a>
+    <a href="admissions.html">Admissions</a>
+    <a href="/#contact">Contact</a>
+  </nav>
+  <div class="mobile-menu-portals">
+    <a href="#" data-portal class="btn-portal btn-parent" style="text-align:center;border-radius:10px;padding:14px;">Parent Portal</a>
+  </div>
+</div>
+
+<!-- ── Page hero ── -->
+<section class="page-hero">
+  <div class="container">
+    <p class="breadcrumb"><a href="/">Home</a> <span>›</span> Admissions</p>
+    <h1>Enrolment at Pebbles College</h1>
+    <p>Begin your child's journey toward academic excellence and holistic growth. Fill in the form below and our admissions team will contact you within 48 hours.</p>
+  </div>
+</section>
+
+<!-- ── Why enrol strip ── -->
+<div style="background:var(--offwhite);padding:40px 24px;border-bottom:1px solid var(--border)">
+  <div class="container">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:32px;text-align:center">
+      <div>
+        <div style="font-size:28px;margin-bottom:8px">🏫</div>
+        <div style="font-weight:700;font-size:14px;color:var(--ink)">World-class facilities</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:4px">Modern classrooms &amp; learning spaces</div>
+      </div>
+      <div>
+        <div style="font-size:28px;margin-bottom:8px">👩‍🏫</div>
+        <div style="font-weight:700;font-size:14px;color:var(--ink)">Expert educators</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:4px">Qualified, caring, passionate teachers</div>
+      </div>
+      <div>
+        <div style="font-size:28px;margin-bottom:8px">🏆</div>
+        <div style="font-weight:700;font-size:14px;color:var(--ink)">International standards</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:4px">Curriculum aligned with global benchmarks</div>
+      </div>
+      <div>
+        <div style="font-size:28px;margin-bottom:8px">💙</div>
+        <div style="font-weight:700;font-size:14px;color:var(--ink)">Nurturing community</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:4px">Safe, inclusive, and supportive environment</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Admission Form ── -->
+<section style="padding:var(--section-pad)">
+  <div class="container">
+    <div class="form-wrap">
+      <div style="text-align:center;margin-bottom:48px">
+        <div class="section-eyebrow" style="justify-content:center">Online Application</div>
+        <h2 class="section-title">Student Enrolment Form</h2>
+        <p class="section-lead">All fields marked <span style="color:var(--gold)">*</span> are required. After submitting, our admissions team will contact you within 48 hours to confirm the next steps.</p>
+      </div>
+
+      <!-- Success state -->
+      <div id="form-success" class="form-success" style="display:none">
+        <div class="icon">🎉</div>
+        <h3>Application Submitted!</h3>
+        <p>Thank you for applying to Pebbles College International School.<br>Our admissions team will contact you within <strong>48 hours</strong>.</p>
+        <p style="margin-top:12px;font-size:13px;color:#166534">Reference ID: <strong id="success-ref">—</strong></p>
+      </div>
+
+      <!-- Error message -->
+      <div id="form-error" class="form-error-msg" role="alert"></div>
+
+      <!-- The form -->
+      <form id="admission-form">
+        <!-- Student details -->
+        <div class="form-section-title">Student Information</div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="first_name">First Name <span class="req">*</span></label>
+            <input type="text" id="first_name" name="first_name" placeholder="e.g. Amara" required autocomplete="given-name" />
+          </div>
+          <div class="form-group">
+            <label for="last_name">Last Name <span class="req">*</span></label>
+            <input type="text" id="last_name" name="last_name" placeholder="e.g. Banda" required autocomplete="family-name" />
+          </div>
+          <div class="form-group">
+            <label for="date_of_birth">Date of Birth</label>
+            <input type="date" id="date_of_birth" name="date_of_birth" />
+          </div>
+          <div class="form-group">
+            <label for="gender">Gender</label>
+            <select id="gender" name="gender">
+              <option value="">Select…</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="other">Prefer not to say</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="grade_applied">Grade Applying For <span class="req">*</span></label>
+            <select id="grade_applied" name="grade_applied" required>
+              <option value="">Select grade…</option>
+              <option value="ECD / Pre-school">ECD / Pre-school</option>
+              <option value="Grade 1">Grade 1</option>
+              <option value="Grade 2">Grade 2</option>
+              <option value="Grade 3">Grade 3</option>
+              <option value="Grade 4">Grade 4</option>
+              <option value="Grade 5">Grade 5</option>
+              <option value="Grade 6">Grade 6</option>
+              <option value="Grade 7">Grade 7</option>
+              <option value="Grade 8">Grade 8</option>
+              <option value="Grade 9">Grade 9</option>
+              <option value="Grade 10">Grade 10</option>
+              <option value="Grade 11">Grade 11</option>
+              <option value="Grade 12">Grade 12</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="previous_school">Previous School (if any)</label>
+            <input type="text" id="previous_school" name="previous_school" placeholder="Name of previous school" />
+          </div>
+        </div>
+
+        <!-- Parent / Guardian details -->
+        <div class="form-section-title" style="margin-top:32px">Parent / Guardian Information</div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="parent_name">Parent / Guardian Full Name <span class="req">*</span></label>
+            <input type="text" id="parent_name" name="parent_name" placeholder="e.g. John Banda" required autocomplete="name" />
+          </div>
+          <div class="form-group">
+            <label for="parent_phone">Phone Number <span class="req">*</span></label>
+            <input type="tel" id="parent_phone" name="parent_phone" placeholder="+260 7XX XXX XXX" required autocomplete="tel" />
+          </div>
+          <div class="form-group">
+            <label for="parent_email">Email Address</label>
+            <input type="email" id="parent_email" name="parent_email" placeholder="parent@example.com" autocomplete="email" />
+          </div>
+        </div>
+
+        <div class="form-submit-row" style="margin-top:32px">
+          <button type="submit" class="btn-submit" id="submit-btn">
+            Submit Application →
+          </button>
+        </div>
+
+        <p style="font-size:12px;color:var(--muted);text-align:center;margin-top:16px">
+          By submitting this form you agree to be contacted by our admissions team regarding your application.
+          Your information is handled in accordance with our privacy policy.
+        </p>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ── Contact info footer strip ── -->
+<div style="background:var(--offwhite);padding:48px 24px;border-top:1px solid var(--border)">
+  <div class="container" style="text-align:center">
+    <h3 style="font-family:var(--font-display);font-size:22px;color:var(--ink);margin-bottom:8px">Prefer to call or visit?</h3>
+    <p style="color:var(--muted);font-size:15px;margin-bottom:24px">Our friendly admissions team is available Monday–Saturday, 08:00–17:00.</p>
+    <div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap">
+      <a href="tel:+260770272008" class="btn-primary"><span>📞</span> +260 770 272 008</a>
+      <a href="mailto:Office.pebblescollege@gmail.com" class="btn-primary" style="background:var(--offwhite);color:var(--ink);border:2px solid var(--border)"><span>📧</span> Email us</a>
+    </div>
+  </div>
+</div>
+
+<!-- ── Footer ── -->
+<footer id="contact">
+  <div class="footer-main">
+    <div class="footer-brand">
+      <div class="logo-name">Pebbles College</div>
+      <div class="logo-sub">International School</div>
+      <p>Nurturing curious, creative, and compassionate young minds with world-class education in the heart of Zambia.</p>
+    </div>
+    <div class="footer-col">
+      <h5>Quick Links</h5>
+      <ul>
+        <li><a href="/">Home</a></li>
+        <li><a href="/#about">About Us</a></li>
+        <li><a href="/#events">Events</a></li>
+        <li><a href="admissions.html">Admissions</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h5>Portals</h5>
+      <ul>
+        <li><a href="#" data-portal>Parent Portal</a></li>
+        <li><a href="#" data-portal>Student Portal</a></li>
+        <li><a href="#" data-portal>Teacher Portal</a></li>
+      </ul>
+    </div>
+    <div class="footer-col footer-contact">
+      <h5>Contact Us</h5>
+      <ul>
+        <li><span>📍</span><span>Hiltop, Chilanga, Lusaka, Zambia</span></li>
+        <li><span>📞</span><a href="tel:+260770272008">+260 770 272 008</a></li>
+        <li><span>📧</span><a href="mailto:Office.pebblescollege@gmail.com">Office.pebblescollege@gmail.com</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <span>© 2025 Pebbles College International School. All rights reserved.</span>
+    <span>Built with ❤️ for <a href="/">Pebbles College</a></span>
+  </div>
+</footer>
+
+<script src="main.js"></script>
+<script>
+/* Admissions form submission */
+(function () {
+  const form = document.getElementById('admission-form');
+  const btn = document.getElementById('submit-btn');
+  const errDiv = document.getElementById('form-error');
+  const successDiv = document.getElementById('form-success');
+
+  // CONFIG is defined in main.js
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errDiv.classList.remove('show');
+    btn.disabled = true;
+    btn.textContent = 'Submitting…';
+
+    const data = {
+      first_name:      form.first_name.value.trim(),
+      last_name:       form.last_name.value.trim(),
+      date_of_birth:   form.date_of_birth.value || null,
+      gender:          form.gender.value || null,
+      grade_applied:   form.grade_applied.value,
+      parent_name:     form.parent_name.value.trim(),
+      parent_phone:    form.parent_phone.value.trim(),
+      parent_email:    form.parent_email.value.trim() || null,
+      previous_school: form.previous_school.value.trim() || null,
+    };
+
+    try {
+      const res = await fetch(`${CONFIG.API_BASE}/public/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const json = await res.json();
+
+      if (!res.ok) {
+        errDiv.textContent = json.error || 'Submission failed. Please try again.';
+        errDiv.classList.add('show');
+        btn.disabled = false;
+        btn.textContent = 'Submit Application →';
+        return;
+      }
+
+      // Success
+      form.style.display = 'none';
+      successDiv.style.display = 'block';
+      document.getElementById('success-ref').textContent = json.id?.slice(0, 8).toUpperCase() || '—';
+      successDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    } catch (err) {
+      errDiv.textContent = 'Network error. Please check your connection and try again.';
+      errDiv.classList.add('show');
+      btn.disabled = false;
+      btn.textContent = 'Submit Application →';
+    }
+  });
+})();
+</script>
+</body>
+</html>

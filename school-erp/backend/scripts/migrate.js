@@ -45,13 +45,11 @@ async function runPatches(client) {
   console.log('[migrate] Applying incremental patches...');
 
   // Widen the role constraint (finance added; receptionist renamed to admin_officer).
-  // DROP + ADD is the only portable way to rename a CHECK constraint in PG.
-  // Migrate any existing receptionist users BEFORE the constraint is applied.
-  await client.query(`
-    UPDATE users SET role = 'admin_officer' WHERE role = 'receptionist';
-  `);
+  // DROP the old constraint first so the UPDATE can set admin_officer freely,
+  // then re-ADD with the new allowed values. All three run in sequence in one call.
   await client.query(`
     ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    UPDATE users SET role = 'admin_officer' WHERE role = 'receptionist';
     ALTER TABLE users ADD CONSTRAINT users_role_check
       CHECK (role IN ('super_admin','admin','teacher','parent','student','driver','admin_officer','librarian','finance'));
   `);

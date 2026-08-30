@@ -27,7 +27,7 @@ router.post('/', async (req, res) => {
 
 // PUT /api/admissions/:id/status — approving (for the first time) converts the
 // application into a real student record, and links/creates a guardian.
-router.put('/:id/status', authorize('admin', 'super_admin', 'receptionist'), async (req, res) => {
+router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

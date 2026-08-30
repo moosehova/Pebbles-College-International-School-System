@@ -98,7 +98,7 @@ router.get('/:id', requireStudentAccess(), async (req, res) => {
 });
 
 // POST /api/students
-router.post('/', authorize('admin', 'super_admin', 'receptionist'), async (req, res) => {
+router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

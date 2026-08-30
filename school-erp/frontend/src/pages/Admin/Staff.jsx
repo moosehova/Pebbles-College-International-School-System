@@ -10,7 +10,7 @@ export default function Staff() {
   const [staff, setStaff] = useState([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'teacher' })
+  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'' })
 
   useEffect(() => {
     api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
@@ -27,7 +27,7 @@ export default function Staff() {
       return
     }
     setShowForm(false)
-    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'teacher' })
+    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'' })
   }
 
   return (
@@ -48,7 +48,25 @@ export default function Staff() {
                 <div className="form-group"><label className="form-label">Last Name *</label><input className="form-control" required value={form.last_name} onChange={e=>setForm({...form,last_name:e.target.value})} /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Position *</label><input className="form-control" required value={form.position} onChange={e=>setForm({...form,position:e.target.value})} /></div>
+                <div className="form-group">
+                  <label className="form-label">Position *</label>
+                  <input className="form-control" required list="position-list" value={form.position} onChange={e=>setForm({...form,position:e.target.value})} />
+                  <datalist id="position-list">
+                    <option value="Lead Teacher Lower Section" />
+                    <option value="Lead Teacher Upper Section" />
+                    <option value="Teacher" />
+                    <option value="Administration Officer" />
+                    <option value="Stores Officer" />
+                    <option value="Librarian" />
+                    <option value="Chef" />
+                    <option value="Driver" />
+                    <option value="Ground Cleaner" />
+                    <option value="Maintenance Officer" />
+                    <option value="Finance Officer" />
+                    <option value="Accounts Clerk" />
+                    <option value="Registrar" />
+                  </datalist>
+                </div>
                 <div className="form-group"><label className="form-label">Department</label><input className="form-control" value={form.department} onChange={e=>setForm({...form,department:e.target.value})} /></div>
               </div>
               <div className="form-row">
@@ -74,9 +92,12 @@ export default function Staff() {
               <div className="form-group" style={{ maxWidth: 220 }}>
                 <label className="form-label">Portal Role</label>
                 <select className="form-control" value={form.portal_role} onChange={e=>setForm({...form,portal_role:e.target.value})}>
+                  <option value="">— No portal access —</option>
                   <option value="teacher">Teacher</option>
-                  <option value="receptionist">Receptionist</option>
+                  <option value="admin_officer">Administration Officer</option>
                   <option value="librarian">Librarian</option>
+                  <option value="finance">Finance Officer</option>
+                  <option value="driver">Driver</option>
                 </select>
               </div>
               <div className="flex gap-2">

@@ -92,12 +92,12 @@ const navConfig = {
       { to: '/driver', label: 'Dashboard', icon: LayoutDashboard, end: true },
     ]},
   ],
-  receptionist: [
-    { label: 'Front Desk', items: [
-      { to: '/receptionist', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/receptionist/admissions', label: 'Admissions', icon: ClipboardList },
-      { to: '/receptionist/students', label: 'Students', icon: Users },
-      { to: '/receptionist/notices', label: 'Notices', icon: Megaphone },
+  admin_officer: [
+    { label: 'Administration', items: [
+      { to: '/admin-officer', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/admin-officer/admissions', label: 'Admissions', icon: ClipboardList },
+      { to: '/admin-officer/students', label: 'Students', icon: Users },
+      { to: '/admin-officer/notices', label: 'Notices', icon: Megaphone },
     ]},
   ],
   librarian: [
@@ -131,8 +131,8 @@ const navConfig = {
   ],
 }
 
-const roleLabels = { admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher', parent: 'Parent', student: 'Student', driver: 'Driver', receptionist: 'Receptionist', librarian: 'Librarian', finance: 'Finance Officer' }
-const roleColors = { admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669', parent: '#D97706', student: '#0891B2', driver: '#0D9488', receptionist: '#DB2777', librarian: '#65A30D', finance: '#C2410C' }
+const roleLabels = { admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher', parent: 'Parent', student: 'Student', driver: 'Driver', admin_officer: 'Administration Officer', librarian: 'Librarian', finance: 'Finance Officer' }
+const roleColors = { admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669', parent: '#D97706', student: '#0891B2', driver: '#0D9488', admin_officer: '#7C3AED', librarian: '#65A30D', finance: '#C2410C' }
 
 export default function Layout() {
   const { user, logout } = useAuth()

@@ -51,7 +51,7 @@ const authorize = (...roles) => (req, res, next) => {
 // account linked to that specific student — prevents one family from
 // reading another family's grades/attendance/fees.
 const requireStudentAccess = (paramName = 'id') => async (req, res, next) => {
-  if (['admin', 'super_admin', 'teacher', 'receptionist', 'librarian'].includes(req.user.role)) return next();
+  if (['admin', 'super_admin', 'teacher', 'admin_officer', 'librarian'].includes(req.user.role)) return next();
 
   const studentId = req.params[paramName];
   try {

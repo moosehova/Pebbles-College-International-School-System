@@ -81,7 +81,7 @@ function ProtectedRoute({ children, roles }) {
 function HomeRedirect() {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" />
-  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', receptionist: '/receptionist', librarian: '/librarian', finance: '/finance' }
+  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', admin_officer: '/admin-officer', librarian: '/librarian', finance: '/finance' }
   return <Navigate to={routes[user.role] || '/login'} />
 }
 
@@ -180,8 +180,8 @@ export default function App() {
           <Route path="oshc" element={<ParentOshc />} />
         </Route>
 
-        {/* Receptionist */}
-        <Route path="/receptionist" element={<ProtectedRoute roles={['receptionist','admin','super_admin']}><Layout /></ProtectedRoute>}>
+        {/* Administration Officer */}
+        <Route path="/admin-officer" element={<ProtectedRoute roles={['admin_officer','admin','super_admin']}><Layout /></ProtectedRoute>}>
           <Route index element={<ReceptionistDashboard />} />
           <Route path="admissions" element={<Admissions />} />
           <Route path="notices" element={<Notices />} />

@@ -7,7 +7,7 @@ import { useAuth } from '../../context/AuthContext'
 
 export default function Admissions() {
   const { user } = useAuth()
-  const basePath = user?.role === 'receptionist' ? '/receptionist' : '/admin'
+  const basePath = user?.role === 'admin_officer' ? '/admin-officer' : '/admin'
   const [admissions, setAdmissions] = useState([])
   const [classes, setClasses] = useState([])
   const [loading, setLoading] = useState(true)

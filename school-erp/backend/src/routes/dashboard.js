@@ -121,8 +121,8 @@ router.get('/parent', authorize('parent','admin'), async (req, res) => {
   }
 });
 
-// GET /api/dashboard/receptionist
-router.get('/receptionist', authorize('receptionist','admin','super_admin'), async (req, res) => {
+// GET /api/dashboard/admin-officer
+router.get('/admin-officer', authorize('admin_officer','admin','super_admin'), async (req, res) => {
   try {
     const school_id = req.user.school_id;
     const today = new Date().toISOString().split('T')[0];

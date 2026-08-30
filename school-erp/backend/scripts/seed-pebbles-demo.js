@@ -237,7 +237,7 @@ async function seedStaff(subjectIds) {
       first_name: first, last_name: last, gender: 'female', position: 'Registrar', department: 'Admissions',
       employment_type: 'permanent', basic_salary: 7800,
     });
-    const userId = await findOrCreateUser('reception@pebblescollege.edu.zm', await passwordHash('Reception@1234'), 'receptionist');
+    const userId = await findOrCreateUser('reception@pebblescollege.edu.zm', await passwordHash('Reception@1234'), 'admin_officer');
     await pool.query('UPDATE staff SET user_id=$1 WHERE id=$2 AND user_id IS NULL', [userId, staffId]);
     allStaff.push(staffId);
   }

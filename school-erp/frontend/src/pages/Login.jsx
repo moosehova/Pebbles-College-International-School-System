@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
 import logo from '../assets/pebbles-logo.svg'
 
-const ROLE_ROUTES = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', receptionist: '/receptionist', librarian: '/librarian' }
+const ROLE_ROUTES = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', admin_officer: '/admin-officer', librarian: '/librarian' }
 
 // email is only used as a fallback prefill if the server's Demo Mode is off —
 // the primary path (demoLogin) never sends or receives a password at all.

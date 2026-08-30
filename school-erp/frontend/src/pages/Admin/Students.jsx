@@ -17,7 +17,7 @@ const DRAFT_KEY = 'pcis_student_enroll_draft'
 export default function Students() {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const basePath = user?.role === 'receptionist' ? '/receptionist' : user?.role === 'librarian' ? '/librarian' : '/admin'
+  const basePath = user?.role === 'admin_officer' ? '/admin-officer' : user?.role === 'librarian' ? '/librarian' : '/admin'
   const { previewPdf } = usePdfPreview()
   const confirm = useConfirm()
   const [students, setStudents] = useState([])

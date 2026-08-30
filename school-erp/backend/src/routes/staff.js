@@ -79,7 +79,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
-    const allowedPortalRoles = ['teacher', 'receptionist', 'librarian'];
+    const allowedPortalRoles = ['teacher', 'admin_officer', 'librarian'];
     const role = allowedPortalRoles.includes(portal_role) ? portal_role : 'teacher';
     if (email && password) {
       const bcrypt = require('bcryptjs');

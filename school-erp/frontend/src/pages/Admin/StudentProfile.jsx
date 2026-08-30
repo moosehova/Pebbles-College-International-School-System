@@ -12,7 +12,7 @@ const EMPTY_MEDICAL = { blood_type: '', allergies: '', medical_conditions: '', m
 export default function StudentProfile() {
   const { id } = useParams()
   const { user } = useAuth()
-  const basePath = user?.role === 'receptionist' ? '/receptionist' : user?.role === 'librarian' ? '/librarian' : '/admin'
+  const basePath = user?.role === 'admin_officer' ? '/admin-officer' : user?.role === 'librarian' ? '/librarian' : '/admin'
   const { previewPdf } = usePdfPreview()
   const confirm = useConfirm()
   const [profile, setProfile] = useState(null)

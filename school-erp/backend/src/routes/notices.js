@@ -42,7 +42,7 @@ router.get('/', async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-router.post('/', authorize('admin','super_admin','teacher','receptionist'), async (req, res) => {
+router.post('/', authorize('admin','super_admin','teacher','admin_officer'), async (req, res) => {
   try {
     const { title, body, priority, audience, expires_at } = req.body;
     const result = await pool.query(`INSERT INTO notices (school_id,title,body,priority,audience,posted_by,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,

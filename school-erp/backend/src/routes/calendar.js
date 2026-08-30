@@ -8,7 +8,7 @@ const AUDIENCE_FOR_ROLE = {
   parent: ['all', 'parents'],
   teacher: ['all', 'staff'],
   driver: ['all', 'staff'],
-  receptionist: ['all', 'staff'],
+  admin_officer: ['all', 'staff'],
   librarian: ['all', 'staff'],
 };
 

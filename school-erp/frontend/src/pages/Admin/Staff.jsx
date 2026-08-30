@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, User } from 'lucide-react'
+import { Plus, User, Mail } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
@@ -10,7 +10,8 @@ export default function Staff() {
   const [staff, setStaff] = useState([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'' })
+  const [inviting, setInviting] = useState(null)
+  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', photo_url:'', portal_role:'' })
 
   useEffect(() => {
     api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
@@ -21,13 +22,26 @@ export default function Staff() {
     try {
       const res = await api.post('/staff', form)
       setStaff(prev => [res.data, ...prev])
-      toast.success('Staff member added')
+      toast.success(res.data.invite_sent ? 'Staff member added — invite email sent' : 'Staff member added')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to add staff member')
       return
     }
     setShowForm(false)
-    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', password:'', photo_url:'', portal_role:'' })
+    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', photo_url:'', portal_role:'' })
+  }
+
+  const handleResendInvite = async (s, e) => {
+    e.stopPropagation()
+    setInviting(s.id)
+    try {
+      await api.post(`/staff/${s.id}/invite`)
+      toast.success(`Invite sent to ${s.first_name}`)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to send invite')
+    } finally {
+      setInviting(null)
+    }
   }
 
   return (
@@ -86,8 +100,12 @@ export default function Staff() {
                 <div />
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Portal Email</label><input className="form-control" type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} /></div>
-                <div className="form-group"><label className="form-label">Portal Password</label><input className="form-control" type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} /></div>
+                <div className="form-group">
+                  <label className="form-label">Portal Email</label>
+                  <input className="form-control" type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} placeholder="staff@example.com" />
+                  <p style={{ fontSize:11, color:'var(--muted)', marginTop:4 }}>An invite email will be sent so they can set their own password.</p>
+                </div>
+                <div />
               </div>
               <div className="form-group" style={{ maxWidth: 220 }}>
                 <label className="form-label">Portal Role</label>
@@ -112,12 +130,12 @@ export default function Staff() {
       <div className="card">
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Staff ID</th><th>Name</th><th>Position</th><th>Department</th><th>Phone</th><th>Salary</th><th>Type</th><th>Status</th></tr></thead>
+            <thead><tr><th>Staff ID</th><th>Name</th><th>Position</th><th>Department</th><th>Phone</th><th>Salary</th><th>Type</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</td></tr>
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</td></tr>
               ) : staff.length === 0 ? (
-                <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No staff registered</td></tr>
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No staff registered</td></tr>
               ) : staff.map(s => (
                 <tr key={s.id} onClick={() => navigate(`/admin/staff/${s.id}`)} style={{ cursor: 'pointer' }}>
                   <td style={{ fontFamily:'monospace', fontSize:11, color:'#1C4ED8' }}>{s.staff_number}</td>
@@ -135,6 +153,14 @@ export default function Staff() {
                   <td style={{ fontWeight:600 }}>K {parseFloat(s.basic_salary||0).toLocaleString()}</td>
                   <td><span className="badge badge-gray" style={{ textTransform:'capitalize' }}>{s.employment_type}</span></td>
                   <td><span className={`badge ${s.is_active?'badge-green':'badge-gray'}`}>{s.is_active?'Active':'Inactive'}</span></td>
+                  <td onClick={e => e.stopPropagation()}>
+                    {s.user_id && (
+                      <button className="btn btn-ghost btn-sm" disabled={inviting === s.id} onClick={e => handleResendInvite(s, e)} title="Resend invite email" style={{ gap:4, whiteSpace:'nowrap' }}>
+                        <Mail size={12} strokeWidth={2} />
+                        {inviting === s.id ? 'Sending…' : 'Invite'}
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

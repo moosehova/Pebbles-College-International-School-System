@@ -75,24 +75,98 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, email, password, photo_url, portal_role } = req.body;
+    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, email, photo_url, portal_role } = req.body;
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
-    const allowedPortalRoles = ['teacher', 'admin_officer', 'librarian'];
-    const role = allowedPortalRoles.includes(portal_role) ? portal_role : 'teacher';
-    if (email && password) {
+    const allowedPortalRoles = ['teacher', 'admin_officer', 'librarian', 'finance', 'driver'];
+    const role = allowedPortalRoles.includes(portal_role) ? portal_role : null;
+    if (email && role) {
       const bcrypt = require('bcryptjs');
-      const hash = await bcrypt.hash(password, 10);
-      const u = await client.query('INSERT INTO users (school_id,email,password_hash,role) VALUES ($1,$2,$3,$4) RETURNING id', [req.user.school_id, email, hash, role]);
-      user_id = u.rows[0].id;
+      const crypto = require('crypto');
+      const { sendMail } = require('../utils/mailer');
+      const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      // Create account with a random placeholder — user must set their own via the invite link.
+      const placeholder = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+      const u = await client.query(
+        'INSERT INTO users (school_id,email,password_hash,role) VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO NOTHING RETURNING id',
+        [req.user.school_id, email, placeholder, role]
+      );
+      if (u.rows[0]) {
+        user_id = u.rows[0].id;
+        const token = crypto.randomBytes(32).toString('hex');
+        const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 hours
+        await client.query(
+          'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
+          [user_id, hashToken(token), expires_at]
+        );
+        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+        await sendMail({
+          to: email,
+          subject: 'Welcome to Pebbles College International School — Set Your Password',
+          text: `Hello ${first_name},\n\nYou have been added to the Pebbles College ERP portal.\n\nClick the link below to set your password and access your account:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
+          html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
+            <h2 style="color:#1C4ED8">Welcome to Pebbles College ERP</h2>
+            <p>Hello <strong>${first_name}</strong>,</p>
+            <p>You have been added to the Pebbles College International School staff portal. Click the button below to set your password and log in.</p>
+            <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
+            <p style="color:#6B7280;font-size:13px">This link expires in 72 hours. If you did not expect this email, you can ignore it.</p>
+            <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
+            <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
+          </div>`,
+        });
+      }
     }
     const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
       [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, photo_url || null]);
     await client.query('COMMIT');
-    res.status(201).json(result.rows[0]);
-  } catch (err) { await client.query('ROLLBACK'); res.status(500).json({ error: 'Server error' }); }
+    res.status(201).json({ ...result.rows[0], invite_sent: !!user_id });
+  } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ error: 'Server error' }); }
   finally { client.release(); }
+});
+
+// POST /api/staff/:id/invite — resend portal invite to an existing staff member
+router.post('/:id/invite', authorize('admin','super_admin'), async (req, res) => {
+  try {
+    const staffRes = await pool.query(
+      `SELECT s.first_name, u.email, u.id as user_id
+       FROM staff s LEFT JOIN users u ON s.user_id = u.id
+       WHERE s.id=$1 AND s.school_id=$2`,
+      [req.params.id, req.user.school_id]
+    );
+    const staff = staffRes.rows[0];
+    if (!staff) return res.status(404).json({ error: 'Staff not found' });
+    if (!staff.user_id || !staff.email) return res.status(400).json({ error: 'This staff member has no portal account. Set their email and portal role first.' });
+
+    const crypto = require('crypto');
+    const { sendMail } = require('../utils/mailer');
+    const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+    const token = crypto.randomBytes(32).toString('hex');
+    const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    await pool.query(
+      'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
+      [staff.user_id, hashToken(token), expires_at]
+    );
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+    await sendMail({
+      to: staff.email,
+      subject: 'Pebbles College ERP — Set Your Password',
+      text: `Hello ${staff.first_name},\n\nClick the link below to set your password:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
+      html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
+        <h2 style="color:#1C4ED8">Pebbles College ERP — Set Your Password</h2>
+        <p>Hello <strong>${staff.first_name}</strong>,</p>
+        <p>Click the button below to set your password and access your staff portal.</p>
+        <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
+        <p style="color:#6B7280;font-size:13px">This link expires in 72 hours.</p>
+        <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
+        <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
+      </div>`,
+    });
+    res.json({ message: 'Invite email sent.' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
 router.put('/:id', authorize('admin','super_admin'), async (req, res) => {

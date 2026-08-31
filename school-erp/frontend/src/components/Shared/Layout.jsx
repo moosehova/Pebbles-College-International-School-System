@@ -4,87 +4,93 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor,
+  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { usePermissions } from '../../context/PermissionsContext'
 import logo from '../../assets/pebbles-logo.svg'
 
+const adminNav = [
+  { label: 'Overview', items: [
+    { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  ]},
+  { label: 'Academics', items: [
+    { to: '/admin/students',    label: 'Students',          icon: Users,          module: 'students' },
+    { to: '/admin/classes',     label: 'Classes & Subjects', icon: School,         module: 'classes' },
+    { to: '/admin/promotions',  label: 'Promotions',        icon: ArrowUpCircle,  module: 'promotions' },
+    { to: '/admin/attendance',  label: 'Attendance',        icon: CheckSquare,    module: 'attendance' },
+    { to: '/admin/grades',      label: 'Grades',            icon: Award,          module: 'grades' },
+    { to: '/admin/timetable',   label: 'Timetable',         icon: Calendar,       module: 'timetable' },
+    { to: '/admin/library',     label: 'Library',           icon: BookOpen,       module: 'library' },
+    { to: '/admin/homework',    label: 'Homework',          icon: BookMarked,     module: 'homework' },
+  ]},
+  { label: 'Transport', items: [
+    { to: '/admin/transport',   label: 'Transport',         icon: Bus,            module: 'transport' },
+  ]},
+  { label: 'HR', items: [
+    { to: '/admin/staff',             label: 'Staff',                icon: UserCog,       module: 'staff' },
+    { to: '/admin/staff-attendance',  label: 'Staff Check-in',       icon: MapPin,        module: 'staff_attendance' },
+    { to: '/admin/leave',             label: 'Leave',                icon: CalendarClock, module: 'leave' },
+    { to: '/admin/staff-documents',   label: 'Documents',            icon: FileText,      module: 'staff_documents' },
+    { to: '/admin/staff-records',     label: 'Conduct & Performance', icon: AlertTriangle, module: 'staff_records' },
+  ]},
+  { label: 'Accounts', items: [
+    { to: '/admin/fees',               label: 'Fee Management',       icon: CreditCard,   module: 'fees' },
+    { to: '/admin/payroll',            label: 'Payroll',              icon: Wallet,       module: 'payroll' },
+    { to: '/admin/expenses',           label: 'Expenses',             icon: Receipt,      module: 'expenses' },
+    { to: '/admin/chart-of-accounts',  label: 'Chart of Accounts',   icon: Landmark,     module: 'accounts' },
+    { to: '/admin/journal-entries',    label: 'Journal Entries',      icon: BookOpenCheck, module: 'accounts' },
+    { to: '/admin/income-expenditure', label: 'Income & Expenditure', icon: TrendingUp,   module: 'accounts' },
+    { to: '/admin/zra-smart-invoice',  label: 'Smart Invoice (ZRA)',  icon: QrCode,       module: 'zra' },
+    { to: '/admin/kiosk-setup',        label: 'Kiosk Setup',          icon: Monitor,      module: 'kiosk' },
+    { to: '/admin/oshc',               label: 'OSHC',                 icon: CalendarDays, module: 'oshc' },
+  ]},
+  { label: 'Admin', items: [
+    { to: '/admin/admissions',           label: 'Admissions',     icon: ClipboardList, module: 'admissions' },
+    { to: '/admin/notices',              label: 'Notices',         icon: Megaphone,     module: 'notices' },
+    { to: '/admin/calendar',             label: 'Calendar',        icon: CalendarDays,  module: 'calendar' },
+    { to: '/admin/reports',              label: 'Reports',         icon: BarChart3,     module: 'reports' },
+    { to: '/admin/audit-log',            label: 'Audit Log',       icon: ShieldAlert,   module: 'audit' },
+    { to: '/admin/settings/permissions', label: 'Role Permissions', icon: Shield },
+  ]},
+]
+
 const navConfig = {
-  admin: [
-    { label: 'Overview', items: [
-      { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
-    ]},
-    { label: 'Academics', items: [
-      { to: '/admin/students', label: 'Students', icon: Users },
-      { to: '/admin/classes', label: 'Classes & Subjects', icon: School },
-      { to: '/admin/promotions', label: 'Promotions', icon: ArrowUpCircle },
-      { to: '/admin/attendance', label: 'Attendance', icon: CheckSquare },
-      { to: '/admin/grades', label: 'Grades', icon: Award },
-      { to: '/admin/timetable', label: 'Timetable', icon: Calendar },
-      { to: '/admin/library', label: 'Library', icon: BookOpen },
-      { to: '/admin/homework', label: 'Homework', icon: BookMarked },
-    ]},
-    { label: 'Transport', items: [
-      { to: '/admin/transport', label: 'Transport', icon: Bus },
-    ]},
-    { label: 'HR', items: [
-      { to: '/admin/staff', label: 'Staff', icon: UserCog },
-      { to: '/admin/staff-attendance', label: 'Staff Check-in', icon: MapPin },
-      { to: '/admin/leave', label: 'Leave', icon: CalendarClock },
-      { to: '/admin/staff-documents', label: 'Documents', icon: FileText },
-      { to: '/admin/staff-records', label: 'Conduct & Performance', icon: AlertTriangle },
-    ]},
-    { label: 'Accounts', items: [
-      { to: '/admin/fees', label: 'Fee Management', icon: CreditCard },
-      { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
-      { to: '/admin/expenses', label: 'Expenses', icon: Receipt },
-      { to: '/admin/chart-of-accounts', label: 'Chart of Accounts', icon: Landmark },
-      { to: '/admin/journal-entries', label: 'Journal Entries', icon: BookOpenCheck },
-      { to: '/admin/income-expenditure', label: 'Income & Expenditure', icon: TrendingUp },
-      { to: '/admin/zra-smart-invoice', label: 'Smart Invoice (ZRA)', icon: QrCode },
-      { to: '/admin/kiosk-setup', label: 'Kiosk Setup', icon: Monitor },
-      { to: '/admin/oshc', label: 'OSHC', icon: CalendarDays },
-    ]},
-    { label: 'Admin', items: [
-      { to: '/admin/admissions', label: 'Admissions', icon: ClipboardList },
-      { to: '/admin/notices', label: 'Notices', icon: Megaphone },
-      { to: '/admin/calendar', label: 'Calendar', icon: CalendarDays },
-      { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
-      { to: '/admin/audit-log', label: 'Audit Log', icon: ShieldAlert },
-    ]},
-  ],
+  admin:        adminNav,
   super_admin: [
     { label: 'Overview', items: [
       { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
     ]},
     { label: 'Academics', items: [
-      { to: '/admin/students', label: 'Students', icon: Users },
-      { to: '/admin/staff', label: 'Staff', icon: UserCog },
-      { to: '/admin/fees', label: 'Fee Management', icon: CreditCard },
-      { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
+      { to: '/admin/students', label: 'Students',       icon: Users },
+      { to: '/admin/staff',    label: 'Staff',          icon: UserCog },
+      { to: '/admin/fees',     label: 'Fee Management', icon: CreditCard },
+      { to: '/admin/payroll',  label: 'Payroll',        icon: Wallet },
     ]},
   ],
+  // College Manager uses the full admin nav; permissions system controls which modules they see
+  admin_officer: adminNav,
   teacher: [
     { label: 'Classroom', items: [
-      { to: '/teacher', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/teacher/my-students', label: 'My Students', icon: Users },
-      { to: '/teacher/attendance', label: 'Mark Attendance', icon: CheckSquare },
-      { to: '/teacher/grades', label: 'Enter Grades', icon: Award },
-      { to: '/teacher/leave', label: 'My Leave', icon: CalendarClock },
-      { to: '/teacher/calendar', label: 'Calendar', icon: CalendarDays },
-      { to: '/teacher/homework', label: 'Homework', icon: BookMarked },
+      { to: '/teacher',               label: 'Dashboard',      icon: LayoutDashboard, end: true },
+      { to: '/teacher/my-students',   label: 'My Students',    icon: Users,           module: 'students' },
+      { to: '/teacher/attendance',    label: 'Mark Attendance', icon: CheckSquare,    module: 'attendance' },
+      { to: '/teacher/grades',        label: 'Enter Grades',   icon: Award,           module: 'grades' },
+      { to: '/teacher/leave',         label: 'My Leave',       icon: CalendarClock,   module: 'leave' },
+      { to: '/teacher/calendar',      label: 'Calendar',       icon: CalendarDays,    module: 'calendar' },
+      { to: '/teacher/homework',      label: 'Homework',       icon: BookMarked,      module: 'homework' },
     ]},
   ],
   parent: [
     { label: 'My Child', items: [
-      { to: '/parent', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/parent/grades', label: 'Grades', icon: Award },
-      { to: '/parent/attendance', label: 'Attendance', icon: CheckSquare },
-      { to: '/parent/fees', label: 'Fees', icon: CreditCard },
-      { to: '/parent/notices', label: 'Notices', icon: Megaphone },
-      { to: '/parent/transport', label: 'Bus Tracking', icon: Bus },
-      { to: '/parent/homework', label: 'Homework', icon: BookMarked },
-      { to: '/parent/oshc', label: 'OSHC Bookings', icon: CalendarDays },
+      { to: '/parent',             label: 'Dashboard',     icon: LayoutDashboard, end: true },
+      { to: '/parent/grades',      label: 'Grades',        icon: Award },
+      { to: '/parent/attendance',  label: 'Attendance',    icon: CheckSquare },
+      { to: '/parent/fees',        label: 'Fees',          icon: CreditCard },
+      { to: '/parent/notices',     label: 'Notices',       icon: Megaphone },
+      { to: '/parent/transport',   label: 'Bus Tracking',  icon: Bus },
+      { to: '/parent/homework',    label: 'Homework',      icon: BookMarked },
+      { to: '/parent/oshc',        label: 'OSHC Bookings', icon: CalendarDays },
     ]},
   ],
   driver: [
@@ -92,60 +98,66 @@ const navConfig = {
       { to: '/driver', label: 'Dashboard', icon: LayoutDashboard, end: true },
     ]},
   ],
-  admin_officer: [
-    { label: 'Administration', items: [
-      { to: '/admin-officer', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/admin-officer/admissions', label: 'Admissions', icon: ClipboardList },
-      { to: '/admin-officer/students', label: 'Students', icon: Users },
-      { to: '/admin-officer/notices', label: 'Notices', icon: Megaphone },
-    ]},
-  ],
   librarian: [
     { label: 'Library', items: [
-      { to: '/librarian', label: 'Catalog & Loans', icon: BookOpen, end: true },
-      { to: '/librarian/students', label: 'Students', icon: Users },
+      { to: '/librarian',          label: 'Catalog & Loans', icon: BookOpen, end: true },
+      { to: '/librarian/students', label: 'Students',        icon: Users },
     ]},
   ],
   finance: [
     { label: 'Finance', items: [
-      { to: '/finance/fees', label: 'Fee Management', icon: CreditCard },
-      { to: '/finance/payroll', label: 'Payroll', icon: Wallet },
-      { to: '/finance/expenses', label: 'Expenses', icon: Receipt },
-      { to: '/finance/chart-of-accounts', label: 'Chart of Accounts', icon: Landmark },
-      { to: '/finance/journal-entries', label: 'Journal Entries', icon: BookOpenCheck },
+      { to: '/finance/fees',               label: 'Fee Management',       icon: CreditCard },
+      { to: '/finance/payroll',            label: 'Payroll',              icon: Wallet },
+      { to: '/finance/expenses',           label: 'Expenses',             icon: Receipt },
+      { to: '/finance/chart-of-accounts',  label: 'Chart of Accounts',   icon: Landmark },
+      { to: '/finance/journal-entries',    label: 'Journal Entries',      icon: BookOpenCheck },
       { to: '/finance/income-expenditure', label: 'Income & Expenditure', icon: TrendingUp },
-      { to: '/finance/zra-smart-invoice', label: 'Smart Invoice (ZRA)', icon: QrCode },
-      { to: '/finance/reports', label: 'Reports', icon: BarChart3 },
+      { to: '/finance/zra-smart-invoice',  label: 'Smart Invoice (ZRA)',  icon: QrCode },
+      { to: '/finance/reports',            label: 'Reports',              icon: BarChart3 },
     ]},
   ],
   student: [
     { label: 'My Portal', items: [
-      { to: '/student', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/student/grades', label: 'Grades', icon: Award },
+      { to: '/student',            label: 'Dashboard',  icon: LayoutDashboard, end: true },
+      { to: '/student/grades',     label: 'Grades',     icon: Award },
       { to: '/student/attendance', label: 'Attendance', icon: CheckSquare },
-      { to: '/student/timetable', label: 'Timetable', icon: Calendar },
-      { to: '/student/notices', label: 'Notices', icon: Megaphone },
-      { to: '/student/transport', label: 'Bus Tracking', icon: Bus },
-      { to: '/student/homework', label: 'Homework', icon: BookMarked },
+      { to: '/student/timetable',  label: 'Timetable',  icon: Calendar },
+      { to: '/student/notices',    label: 'Notices',    icon: Megaphone },
+      { to: '/student/transport',  label: 'Bus Tracking', icon: Bus },
+      { to: '/student/homework',   label: 'Homework',   icon: BookMarked },
     ]},
   ],
 }
 
-const roleLabels = { admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher', parent: 'Parent', student: 'Student', driver: 'Driver', admin_officer: 'Administration Officer', librarian: 'Librarian', finance: 'Finance Officer' }
-const roleColors = { admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669', parent: '#D97706', student: '#0891B2', driver: '#0D9488', admin_officer: '#7C3AED', librarian: '#65A30D', finance: '#C2410C' }
+const roleLabels = {
+  admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher',
+  parent: 'Parent', student: 'Student', driver: 'Driver',
+  admin_officer: 'College Manager', librarian: 'Librarian', finance: 'Finance Officer',
+}
+const roleColors = {
+  admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669',
+  parent: '#D97706', student: '#0891B2', driver: '#0D9488',
+  admin_officer: '#7C3AED', librarian: '#65A30D', finance: '#C2410C',
+}
 
 export default function Layout() {
   const { user, logout } = useAuth()
+  const { canAccess } = usePermissions()
   const navigate = useNavigate()
-  const nav = navConfig[user?.role] || []
+  const rawNav = navConfig[user?.role] || []
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const handleLogout = () => { logout(); navigate('/login') }
   const closeSidebar = () => setSidebarOpen(false)
 
-  const initials = user?.email?.slice(0,2).toUpperCase() || 'U'
+  // Filter nav sections by permissions
+  const nav = rawNav.map(section => ({
+    ...section,
+    items: section.items.filter(item => canAccess(item.module)),
+  })).filter(section => section.items.length > 0)
 
-  const flatNavItems = nav.flatMap(section => section.items)
+  const initials = user?.email?.slice(0, 2).toUpperCase() || 'U'
+  const flatNavItems = nav.flatMap(s => s.items)
   const hasMoreTab = flatNavItems.length > 5
   const tabItems = hasMoreTab ? flatNavItems.slice(0, 4) : flatNavItems
   const roleColor = roleColors[user?.role] || '#1C4ED8'

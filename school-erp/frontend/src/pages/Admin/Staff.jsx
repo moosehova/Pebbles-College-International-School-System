@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+﻿import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, User, Mail } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
@@ -22,7 +22,7 @@ export default function Staff() {
     try {
       const res = await api.post('/staff', form)
       setStaff(prev => [res.data, ...prev])
-      toast.success(res.data.invite_sent ? 'Staff member added — invite email sent' : 'Staff member added')
+      toast.success(res.data.invite_sent ? 'Staff member added â€” invite email sent' : 'Staff member added')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to add staff member')
       return
@@ -66,15 +66,16 @@ export default function Staff() {
                   <label className="form-label">Position *</label>
                   <input className="form-control" required list="position-list" value={form.position} onChange={e=>setForm({...form,position:e.target.value})} />
                   <datalist id="position-list">
+                    <option value="Headteacher" />
                     <option value="Lead Teacher Lower Section" />
                     <option value="Lead Teacher Upper Section" />
                     <option value="Teacher" />
-                    <option value="Administration Officer" />
+                    <option value="College Manager" />
                     <option value="Stores Officer" />
                     <option value="Librarian" />
                     <option value="Chef" />
                     <option value="Driver" />
-                    <option value="Ground Cleaner" />
+                    <option value="Ground Keeper" />
                     <option value="Maintenance Officer" />
                     <option value="Finance Officer" />
                     <option value="Accounts Clerk" />
@@ -110,9 +111,9 @@ export default function Staff() {
               <div className="form-group" style={{ maxWidth: 220 }}>
                 <label className="form-label">Portal Role</label>
                 <select className="form-control" value={form.portal_role} onChange={e=>setForm({...form,portal_role:e.target.value})}>
-                  <option value="">— No portal access —</option>
+                  <option value="">â€” No portal access â€”</option>
                   <option value="teacher">Teacher</option>
-                  <option value="admin_officer">Administration Officer</option>
+                  <option value="admin_officer">College Manager</option>
                   <option value="librarian">Librarian</option>
                   <option value="finance">Finance Officer</option>
                   <option value="driver">Driver</option>
@@ -157,7 +158,7 @@ export default function Staff() {
                     {s.user_id && (
                       <button className="btn btn-ghost btn-sm" disabled={inviting === s.id} onClick={e => handleResendInvite(s, e)} title="Resend invite email" style={{ gap:4, whiteSpace:'nowrap' }}>
                         <Mail size={12} strokeWidth={2} />
-                        {inviting === s.id ? 'Sending…' : 'Invite'}
+                        {inviting === s.id ? 'Sendingâ€¦' : 'Invite'}
                       </button>
                     )}
                   </td>

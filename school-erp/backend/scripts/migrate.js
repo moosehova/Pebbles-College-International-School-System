@@ -250,6 +250,15 @@ async function runPatches(client) {
     CREATE INDEX IF NOT EXISTS idx_hw_submissions_student ON homework_submissions(student_id);
   `);
 
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS role_permissions (
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      role VARCHAR(30) NOT NULL,
+      config JSONB NOT NULL DEFAULT '{}',
+      PRIMARY KEY (school_id, role)
+    );
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

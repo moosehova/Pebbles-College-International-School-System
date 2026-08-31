@@ -41,7 +41,10 @@ const authenticate = async (req, res, next) => {
 };
 
 const authorize = (...roles) => (req, res, next) => {
-  if (!roles.includes(req.user.role)) {
+  const { role } = req.user;
+  // college_manager (admin_officer) has the same backend access as admin
+  const effective = role === 'admin_officer' ? 'admin' : role;
+  if (!roles.includes(role) && !roles.includes(effective)) {
     return res.status(403).json({ error: 'Insufficient permissions' });
   }
   next();

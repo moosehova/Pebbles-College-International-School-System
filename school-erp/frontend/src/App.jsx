@@ -5,6 +5,7 @@ import { SplashScreen } from '@capacitor/splash-screen'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { PdfPreviewProvider } from './context/PdfPreviewContext'
 import { ConfirmProvider } from './context/ConfirmContext'
+import { PermissionsProvider } from './context/PermissionsContext'
 import Layout from './components/Shared/Layout'
 import UpdateBanner from './components/UpdateBanner'
 // Login/password pages stay eager — they're on the critical path for every
@@ -69,6 +70,7 @@ const KioskSetup = lazy(() => import('./pages/Admin/KioskSetup'))
 const KioskPage = lazy(() => import('./pages/Kiosk/index'))
 const AdminOshc = lazy(() => import('./pages/Admin/Oshc'))
 const ParentOshc = lazy(() => import('./pages/Parent/Oshc'))
+const Permissions = lazy(() => import('./pages/Admin/Permissions'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -81,7 +83,7 @@ function ProtectedRoute({ children, roles }) {
 function HomeRedirect() {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" />
-  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', admin_officer: '/admin-officer', librarian: '/librarian', finance: '/finance' }
+  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', admin_officer: '/admin', librarian: '/librarian', finance: '/finance' }
   return <Navigate to={routes[user.role] || '/login'} />
 }
 
@@ -110,6 +112,7 @@ export default function App() {
 
   return (
     <AuthProvider>
+      <PermissionsProvider>
       <ConfirmProvider>
       <PdfPreviewProvider>
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
@@ -122,8 +125,8 @@ export default function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/" element={<HomeRedirect />} />
 
-        {/* Admin */}
-        <Route path="/admin" element={<ProtectedRoute roles={['admin','super_admin']}><Layout /></ProtectedRoute>}>
+        {/* Admin & College Manager */}
+        <Route path="/admin" element={<ProtectedRoute roles={['admin','super_admin','admin_officer']}><Layout /></ProtectedRoute>}>
           <Route index element={<AdminDashboard />} />
           <Route path="students" element={<Students />} />
           <Route path="students/:id" element={<StudentProfile />} />
@@ -155,7 +158,11 @@ export default function App() {
           <Route path="audit-log" element={<AuditLog />} />
           <Route path="reports" element={<Reports />} />
           <Route path="homework" element={<TeacherHomework />} />
+          <Route path="settings/permissions" element={<Permissions />} />
         </Route>
+
+        {/* Redirect old admin-officer URL to /admin */}
+        <Route path="/admin-officer/*" element={<Navigate to="/admin" replace />} />
 
         {/* Teacher */}
         <Route path="/teacher" element={<ProtectedRoute roles={['teacher','admin']}><Layout /></ProtectedRoute>}>
@@ -178,15 +185,6 @@ export default function App() {
           <Route path="transport" element={<ParentTransport />} />
           <Route path="homework" element={<ParentHomework />} />
           <Route path="oshc" element={<ParentOshc />} />
-        </Route>
-
-        {/* Administration Officer */}
-        <Route path="/admin-officer" element={<ProtectedRoute roles={['admin_officer','admin','super_admin']}><Layout /></ProtectedRoute>}>
-          <Route index element={<ReceptionistDashboard />} />
-          <Route path="admissions" element={<Admissions />} />
-          <Route path="notices" element={<Notices />} />
-          <Route path="students" element={<Students />} />
-          <Route path="students/:id" element={<StudentProfile />} />
         </Route>
 
         {/* Librarian */}
@@ -231,6 +229,7 @@ export default function App() {
       </Suspense>
       </PdfPreviewProvider>
       </ConfirmProvider>
+      </PermissionsProvider>
     </AuthProvider>
   )
 }

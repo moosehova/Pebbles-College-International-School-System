@@ -94,7 +94,7 @@ export default function Roles() {
       {showForm && (
         <form onSubmit={handleCreate} style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', borderRadius: 10, padding: '1.25rem', marginBottom: 24 }}>
           <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', marginBottom: 14 }}>Create custom role</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+          <div className="form-row" style={{ marginBottom: 14 }}>
             <div>
               <label className="form-label">Role name *</label>
               <input
@@ -119,7 +119,7 @@ export default function Roles() {
             <button type="submit" className="btn btn-primary" disabled={submitting}>
               {submitting ? 'Creating...' : 'Create role'}
             </button>
-            <button type="button" className="btn btn-outline" onClick={() => setShowForm(false)}>Cancel</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setShowForm(false)}>Cancel</button>
           </div>
         </form>
       )}

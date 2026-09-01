@@ -219,7 +219,7 @@ export default function AdminOshc() {
             </label>
 
             {/* Rates */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Rate — enrolled (K/day)</label>
                 <input className="form-control" type="number" min="0" step="0.01"
@@ -235,7 +235,7 @@ export default function AdminOshc() {
             </div>
 
             {/* Times */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Start time</label>
                 <input className="form-control" type="time"

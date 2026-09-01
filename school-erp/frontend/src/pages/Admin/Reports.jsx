@@ -76,7 +76,7 @@ function OverviewTab({ meta }) {
         <StatCard label="Pending Admissions" value={fmt(data.admissions.pending)} accent="#7C3AED" icon={ClipboardList} />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
+      <div className="grid-2" style={{ marginTop: 16 }}>
         <div className="card">
           <div className="card-header"><span className="card-title">Students by Year Group</span></div>
           <div className="card-body" style={{ padding: '8px 0 0' }}>
@@ -89,7 +89,7 @@ function OverviewTab({ meta }) {
         <div className="card">
           <div className="card-header"><span className="card-title">Admissions Pipeline</span></div>
           <div className="card-body">
-            <div className="stat-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <div className="stat-grid">
               <StatCard label="Approved" value={fmt(data.admissions.approved)} accent="#059669" />
               <StatCard label="Pending" value={fmt(data.admissions.pending)} accent="#D97706" />
               <StatCard label="Waitlisted" value={fmt(data.admissions.waitlisted)} accent="#0891B2" />
@@ -195,7 +195,7 @@ function AcademicTab({ meta }) {
       </Filters>
 
       {loading ? <div className="loading" style={{ padding: 24 }}>Loading…</div> : (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+        <div className="grid-2">
           <div className="card">
             <div className="card-header"><span className="card-title">Class Performance</span></div>
             <div className="card-body" style={{ padding: '8px 0 0' }}>
@@ -270,7 +270,7 @@ function FeesTab({ meta }) {
             <StatCard label="Outstanding" value={fmtK(totals.outstanding)} accent="#DC2626" />
             <StatCard label="Collection Rate" value={totals.billed > 0 ? pct(Math.round(totals.collected / totals.billed * 100)) : '—'} accent="#D97706" />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
+          <div className="grid-2" style={{ marginTop: 16 }}>
             <div className="card">
               <div className="card-header"><span className="card-title">Collection by Year Group</span></div>
               <div className="card-body" style={{ padding: '8px 0 0' }}>
@@ -335,7 +335,7 @@ function AdmissionsTab({ meta }) {
             <StatCard label="Waitlisted" value={fmt(data?.totals?.waitlisted)} accent="#0891B2" />
             <StatCard label="Rejected" value={fmt(data?.totals?.rejected)} accent="#DC2626" />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
+          <div className="grid-2" style={{ marginTop: 16 }}>
             <div className="card">
               <div className="card-header"><span className="card-title">Monthly Trend</span></div>
               <div className="card-body" style={{ padding: '8px 0 0' }}>
@@ -399,7 +399,7 @@ function PayrollTab() {
           <StatCard label="Deductions" value={fmtK(parseFloat(latest.gross || 0) - parseFloat(latest.net || 0))} accent="#DC2626" />
         </div>
       )}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
+      <div className="grid-2" style={{ marginTop: 16 }}>
         <div className="card">
           <div className="card-header"><span className="card-title">Payroll History (Last 12 Months)</span></div>
           <div className="card-body" style={{ padding: '8px 0 0' }}>
@@ -482,7 +482,7 @@ function TransportTab({ meta }) {
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
+          <div className="grid-2" style={{ marginTop: 16 }}>
             <div className="card">
               <div className="card-header"><span className="card-title">Route Ridership</span></div>
               <div className="card-body" style={{ padding: '8px 0 0' }}>

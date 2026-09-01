@@ -22,6 +22,11 @@
   --sidebar-active-bg: rgba(255,255,255,0.08);
   --sidebar-active-text: #FFFFFF;
   --radius: 8px;
+  --primary: #1C4ED8;
+  --success: #059669;
+  --danger: #DC2626;
+  --surface: #FFFFFF;
+  --surface-alt: #F8FAFC;
 }
 
 body {
@@ -190,6 +195,8 @@ tbody tr:hover td { background: #FAFBFC; }
 
   /* Card headers wrap title + action onto two lines rather than overflowing */
   .card-header { flex-wrap: wrap; gap: 8px; }
+  /* Selects/inputs inside card-header shrink to auto width on mobile */
+  .card-header .form-control { width: auto; }
 
   .bottom-tabbar {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;

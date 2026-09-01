@@ -311,6 +311,18 @@ async function runPatches(client) {
     ALTER TABLE schools ADD COLUMN IF NOT EXISTS payment_instructions TEXT;
   `);
 
+  // Invoice line items — allows multiple fee types per invoice (e.g. Tuition + Transport + Lunch)
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS fee_invoice_items (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      invoice_id UUID NOT NULL REFERENCES fee_invoices(id) ON DELETE CASCADE,
+      description VARCHAR(200) NOT NULL,
+      amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check } from 'lucide-react'
+import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check, Plus, Trash2 } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
@@ -21,19 +21,21 @@ export default function Fees() {
   const [notifying, setNotifying] = useState(false)
   const [invoices, setInvoices] = useState([])
   const [invoiceFilter, setInvoiceFilter] = useState('unpaid,partial')
-  const [editingInvoice, setEditingInvoice] = useState(null)
-  const [editForm, setEditForm] = useState({})
-  const [schoolSettings, setSchoolSettings] = useState(null)
-  const [showSettings, setShowSettings] = useState(false)
-  const [settingsForm, setSettingsForm] = useState({})
-  const [savingSettings, setSavingSettings] = useState(false)
   const [terms, setTerms] = useState([])
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [invoiceMode, setInvoiceMode] = useState('single') // 'single' | 'bulk'
-  const [invoiceForm, setInvoiceForm] = useState({ student_id: '', grade_level_id: '', term_id: '', fee_type: 'Tuition Fee', amount: '', due_date: '' })
+  const EMPTY_ITEMS = [{ description: 'Tuition Fee', amount: '' }]
+  const [invoiceForm, setInvoiceForm] = useState({ student_id: '', grade_level_id: '', term_id: '', due_date: '', items: EMPTY_ITEMS })
   const [invoiceStudentSearch, setInvoiceStudentSearch] = useState('')
   const [showInvoiceStudentList, setShowInvoiceStudentList] = useState(false)
   const [generating, setGenerating] = useState(false)
+  // Edit invoice modal
+  const [editModalInv, setEditModalInv] = useState(null)
+  const [editModalItems, setEditModalItems] = useState([])
+  const [editModalDueDate, setEditModalDueDate] = useState('')
+  const [editModalTermId, setEditModalTermId] = useState('')
+  const [loadingEditItems, setLoadingEditItems] = useState(false)
+  const [savingEditModal, setSavingEditModal] = useState(false)
 
   const load = () => {
     api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
@@ -44,34 +46,35 @@ export default function Fees() {
     api.get('/students?limit=500&status=active').catch(() => null).then(r => r?.data?.students && setAllStudents(r.data.students))
     api.get('/classes/terms').catch(() => null).then(r => r?.data && setTerms(r.data))
     api.get(`/fees/invoices?status=${invoiceFilter}`).catch(() => null).then(r => r?.data && setInvoices(r.data))
-    api.get('/settings').catch(() => null).then(r => { if (r?.data) { setSchoolSettings(r.data); setSettingsForm(r.data) } })
   }
 
   const handleGenerateInvoice = async (e) => {
     e.preventDefault()
     setGenerating(true)
     try {
+      const items = invoiceForm.items.filter(i => i.description.trim() && parseFloat(i.amount) > 0)
+      if (items.length === 0) { toast.error('Add at least one line item with a description and amount'); setGenerating(false); return }
       if (invoiceMode === 'single') {
         await api.post('/fees/invoice', {
           student_id: invoiceForm.student_id,
           term_id: invoiceForm.term_id || null,
-          fee_type: invoiceForm.fee_type,
-          amount_due: invoiceForm.amount,
           due_date: invoiceForm.due_date || null,
+          items,
         })
         toast.success('Invoice created')
       } else {
+        const firstItem = items[0]
         const r = await api.post('/fees/bulk-generate', {
           grade_level_id: invoiceForm.grade_level_id || null,
           term_id: invoiceForm.term_id || null,
-          fee_type: invoiceForm.fee_type,
-          amount_due: invoiceForm.amount,
+          fee_type: firstItem.description,
+          amount_due: items.reduce((s, i) => s + parseFloat(i.amount), 0),
           due_date: invoiceForm.due_date || null,
         })
         toast.success(r.data.message)
       }
       setShowInvoiceForm(false)
-      setInvoiceForm({ student_id: '', grade_level_id: '', term_id: '', fee_type: 'Tuition Fee', amount: '', due_date: '' })
+      setInvoiceForm({ student_id: '', grade_level_id: '', term_id: '', due_date: '', items: EMPTY_ITEMS })
       setInvoiceStudentSearch('')
       load()
     } catch (err) {
@@ -81,23 +84,49 @@ export default function Fees() {
     }
   }
 
+  // Line item helpers for invoice creation form
+  const updateInvoiceItem = (idx, field, val) => setInvoiceForm(f => {
+    const items = f.items.map((it, i) => i === idx ? { ...it, [field]: val } : it)
+    return { ...f, items }
+  })
+  const addInvoiceItem = () => setInvoiceForm(f => ({ ...f, items: [...f.items, { description: '', amount: '' }] }))
+  const removeInvoiceItem = (idx) => setInvoiceForm(f => ({ ...f, items: f.items.filter((_, i) => i !== idx) }))
+  const invoiceTotal = invoiceForm.items.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0)
+
+  // Edit invoice modal handlers
+  const openEditModal = async (inv) => {
+    setEditModalInv(inv)
+    setEditModalDueDate(inv.due_date ? inv.due_date.slice(0, 10) : '')
+    setEditModalTermId(inv.term_id || '')
+    setLoadingEditItems(true)
+    try {
+      const r = await api.get(`/fees/invoice/${inv.id}/items`)
+      setEditModalItems(r.data.length > 0 ? r.data.map(i => ({ description: i.description, amount: String(i.amount) })) : [{ description: inv.fee_type, amount: String(inv.amount_due) }])
+    } catch { setEditModalItems([{ description: inv.fee_type, amount: String(inv.amount_due) }]) }
+    finally { setLoadingEditItems(false) }
+  }
+  const updateEditItem = (idx, field, val) => setEditModalItems(items => items.map((it, i) => i === idx ? { ...it, [field]: val } : it))
+  const addEditItem = () => setEditModalItems(items => [...items, { description: '', amount: '' }])
+  const removeEditItem = (idx) => setEditModalItems(items => items.filter((_, i) => i !== idx))
+  const editTotal = editModalItems.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0)
+
+  const handleSaveEditModal = async () => {
+    const items = editModalItems.filter(i => i.description.trim() && parseFloat(i.amount) > 0)
+    if (items.length === 0) { toast.error('Add at least one line item'); return }
+    setSavingEditModal(true)
+    try {
+      await api.put(`/fees/invoice/${editModalInv.id}`, { items, due_date: editModalDueDate || null, term_id: editModalTermId || null })
+      toast.success('Invoice updated')
+      setEditModalInv(null)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to update invoice') }
+    finally { setSavingEditModal(false) }
+  }
+
   useEffect(() => {
     api.get(`/fees/invoices?status=${invoiceFilter}`).catch(() => null).then(r => r?.data && setInvoices(r.data))
   }, [invoiceFilter])
 
-  const handleEditInvoice = (inv) => {
-    setEditingInvoice(inv.id)
-    setEditForm({ fee_type: inv.fee_type, amount_due: inv.amount_due, due_date: inv.due_date ? inv.due_date.slice(0, 10) : '', term_id: inv.term_id || '' })
-  }
-
-  const handleSaveInvoice = async (invId) => {
-    try {
-      await api.put(`/fees/invoice/${invId}`, editForm)
-      toast.success('Invoice updated')
-      setEditingInvoice(null)
-      load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to update invoice') }
-  }
 
   const handleViewInvoicePdf = (inv) => {
     previewPdf(`/fees/invoice/${inv.id}/pdf`, `invoice-${inv.student_number || inv.id}.pdf`)
@@ -112,18 +141,6 @@ export default function Fees() {
       if (emailOk || waOk) toast.success(`Sent — ${emailOk} email${emailOk !== 1 ? 's' : ''}, ${waOk} WhatsApp${waOk !== 1 ? 's' : ''}`)
       else toast.error('Nothing sent — parent may have no email or phone on file')
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to send') }
-  }
-
-  const handleSaveSettings = async (e) => {
-    e.preventDefault()
-    setSavingSettings(true)
-    try {
-      const r = await api.put('/settings', settingsForm)
-      setSchoolSettings(r.data)
-      toast.success('Payment settings saved')
-      setShowSettings(false)
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save settings') }
-    finally { setSavingSettings(false) }
   }
 
   // Quick-select an invoice from the invoices list into the payment form
@@ -313,16 +330,46 @@ export default function Fees() {
                 </div>
               )}
 
-              <div className="form-row">
-                <div className="form-group">
-                  <label className="form-label">Fee Type *</label>
-                  <select className="form-control" required value={invoiceForm.fee_type} onChange={e => setInvoiceForm(f => ({ ...f, fee_type: e.target.value }))}>
-                    <option>Tuition Fee</option><option>Activity Fee</option><option>Boarding Fee</option><option>Transport Fee</option><option>Exam Fee</option>
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Amount (ZMW) *</label>
-                  <input className="form-control" type="number" min="0" step="0.01" required placeholder="0.00" value={invoiceForm.amount} onChange={e => setInvoiceForm(f => ({ ...f, amount: e.target.value }))} />
+              {/* Line items */}
+              <div className="form-group">
+                <label className="form-label">Line Items *</label>
+                {invoiceForm.items.map((item, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                    <input
+                      className="form-control"
+                      placeholder="Description (e.g. Tuition Fee, Transport, Lunch)"
+                      required
+                      value={item.description}
+                      onChange={e => updateInvoiceItem(idx, 'description', e.target.value)}
+                      style={{ flex: 3 }}
+                    />
+                    <input
+                      className="form-control"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      placeholder="0.00"
+                      value={item.amount}
+                      onChange={e => updateInvoiceItem(idx, 'amount', e.target.value)}
+                      style={{ flex: 1, minWidth: 90 }}
+                    />
+                    {invoiceForm.items.length > 1 && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeInvoiceItem(idx)} style={{ padding: '4px 6px' }}>
+                        <Trash2 size={13} strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={addInvoiceItem}>
+                    <Plus size={13} strokeWidth={2.5} /> Add item
+                  </button>
+                  {invoiceTotal > 0 && (
+                    <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+                      Total: K {invoiceTotal.toLocaleString()}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="form-row">
@@ -341,7 +388,7 @@ export default function Fees() {
 
               {invoiceMode === 'bulk' && (
                 <div style={{ padding: '10px 14px', background: 'var(--blue-l)', borderRadius: 8, fontSize: 13, color: 'var(--blue)', marginBottom: 12 }}>
-                  This will create <strong>{invoiceForm.grade_level_id ? gradeLevels.find(g => g.id === invoiceForm.grade_level_id)?.name : 'all grades'}</strong> — one invoice per student. Students who already have a <em>{invoiceForm.fee_type}</em> invoice for the selected term will be skipped automatically.
+                  This will create invoices for <strong>{invoiceForm.grade_level_id ? gradeLevels.find(g => g.id === invoiceForm.grade_level_id)?.name : 'all grades'}</strong> — one per student with the line items above. Students who already have a matching invoice for the selected term will be skipped automatically.
                 </div>
               )}
 
@@ -381,22 +428,7 @@ export default function Fees() {
             <tbody>
               {invoices.length === 0 ? (
                 <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No invoices</td></tr>
-              ) : invoices.map(inv => editingInvoice === inv.id ? (
-                <tr key={inv.id} style={{ background: 'var(--blue-l)' }}>
-                  <td colSpan={3} style={{ fontWeight: 600, color: 'var(--ink)', fontSize: 13 }}>{inv.first_name} {inv.last_name} <span style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{inv.student_number}</span></td>
-                  <td>
-                    <select className="form-control" style={{ fontSize: 12, padding: '4px 8px' }} value={editForm.fee_type} onChange={e => setEditForm(f => ({ ...f, fee_type: e.target.value }))}>
-                      <option>Tuition Fee</option><option>Activity Fee</option><option>Boarding Fee</option><option>Transport Fee</option><option>Exam Fee</option>
-                    </select>
-                  </td>
-                  <td><input className="form-control" type="number" style={{ fontSize: 12, padding: '4px 8px', width: 110 }} value={editForm.amount_due} onChange={e => setEditForm(f => ({ ...f, amount_due: e.target.value }))} /></td>
-                  <td colSpan={2}><input className="form-control" type="date" style={{ fontSize: 12, padding: '4px 8px' }} value={editForm.due_date} onChange={e => setEditForm(f => ({ ...f, due_date: e.target.value }))} /></td>
-                  <td colSpan={2} className="flex gap-1">
-                    <button className="btn btn-primary btn-sm" onClick={() => handleSaveInvoice(inv.id)}><Check size={13} strokeWidth={2.5} /></button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setEditingInvoice(null)}><X size={13} strokeWidth={2} /></button>
-                  </td>
-                </tr>
-              ) : (
+              ) : invoices.map(inv => (
                 <tr key={inv.id}>
                   <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{inv.first_name} {inv.last_name}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{inv.student_number}</td>
@@ -408,7 +440,7 @@ export default function Fees() {
                   <td><span className={`badge ${inv.status === 'paid' ? 'badge-green' : inv.status === 'partial' ? 'badge-amber' : 'badge-red'}`}>{inv.status}</span></td>
                   <td>
                     <div className="flex gap-1">
-                      <button className="btn btn-ghost btn-sm" title="Edit invoice" onClick={() => handleEditInvoice(inv)}><Pencil size={12} strokeWidth={2} /></button>
+                      <button className="btn btn-ghost btn-sm" title="Edit invoice" onClick={() => openEditModal(inv)}><Pencil size={12} strokeWidth={2} /></button>
                       <button className="btn btn-ghost btn-sm" title="View PDF" onClick={() => handleViewInvoicePdf(inv)}><Eye size={12} strokeWidth={2} /></button>
                       <button className="btn btn-ghost btn-sm" title="Send to parent" onClick={() => handleSendInvoice(inv)}><Send size={12} strokeWidth={2} /></button>
                       {inv.status !== 'paid' && (
@@ -600,6 +632,89 @@ export default function Fees() {
           </table>
         </div>
       </div>
+
+      {/* ── Edit invoice modal ───────────────────────────────── */}
+      {editModalInv && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.4)' }}
+          onClick={e => { if (e.target === e.currentTarget) setEditModalInv(null) }}>
+          <div style={{ background: 'var(--card)', borderRadius: 12, padding: 28, width: '100%', maxWidth: 520, boxShadow: '0 20px 60px rgba(0,0,0,.25)', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--ink)' }}>Edit Invoice</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{editModalInv.first_name} {editModalInv.last_name} · {editModalInv.student_number}</div>
+              </div>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditModalInv(null)}><X size={16} strokeWidth={2} /></button>
+            </div>
+
+            {loadingEditItems ? (
+              <div style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>Loading…</div>
+            ) : (
+              <>
+                <div className="form-group">
+                  <label className="form-label">Line Items</label>
+                  {editModalItems.map((item, idx) => (
+                    <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                      <input
+                        className="form-control"
+                        placeholder="Description (e.g. Tuition Fee, Transport, Lunch)"
+                        value={item.description}
+                        onChange={e => updateEditItem(idx, 'description', e.target.value)}
+                        style={{ flex: 3 }}
+                      />
+                      <input
+                        className="form-control"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={item.amount}
+                        onChange={e => updateEditItem(idx, 'amount', e.target.value)}
+                        style={{ flex: 1, minWidth: 90 }}
+                      />
+                      {editModalItems.length > 1 && (
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeEditItem(idx)} style={{ padding: '4px 6px' }}>
+                          <Trash2 size={13} strokeWidth={2} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={addEditItem}>
+                      <Plus size={13} strokeWidth={2.5} /> Add item
+                    </button>
+                    {editTotal > 0 && (
+                      <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+                        Total: K {editTotal.toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="form-row" style={{ marginTop: 12 }}>
+                  <div className="form-group">
+                    <label className="form-label">Term</label>
+                    <select className="form-control" value={editModalTermId} onChange={e => setEditModalTermId(e.target.value)}>
+                      <option value="">No term</option>
+                      {terms.map(t => <option key={t.id} value={t.id}>{t.year_name} · {t.name}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Due Date</label>
+                    <input className="form-control" type="date" value={editModalDueDate} onChange={e => setEditModalDueDate(e.target.value)} />
+                  </div>
+                </div>
+
+                <div className="flex gap-2" style={{ marginTop: 16 }}>
+                  <button className="btn btn-primary" disabled={savingEditModal} onClick={handleSaveEditModal}>
+                    <Check size={14} strokeWidth={2.5} /> {savingEditModal ? 'Saving…' : 'Save changes'}
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => setEditModalInv(null)}>Cancel</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

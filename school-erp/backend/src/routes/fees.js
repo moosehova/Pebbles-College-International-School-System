@@ -162,43 +162,114 @@ router.get('/student/:id', requireStudentAccess(), async (req, res) => {
 });
 
 // POST /api/fees/invoice — create invoice
+// Accepts either:
+//   items: [{description, amount}]  — multi-line invoice (preferred)
+//   fee_type + amount_due           — legacy single-line
 router.post('/invoice', authorize('admin','super_admin','finance'), async (req, res) => {
+  const client = await pool.connect();
   try {
-    const { student_id, term_id, fee_type, amount_due, due_date } = req.body;
-    const result = await pool.query(`
+    await client.query('BEGIN');
+    const { student_id, term_id, due_date, items, fee_type, amount_due } = req.body;
+
+    let resolvedItems, total, label;
+    if (Array.isArray(items) && items.length > 0) {
+      resolvedItems = items.map(i => ({ description: String(i.description || '').trim(), amount: parseFloat(i.amount) || 0 }));
+      total = resolvedItems.reduce((s, i) => s + i.amount, 0);
+      label = resolvedItems.length === 1 ? resolvedItems[0].description : `${resolvedItems[0].description} + ${resolvedItems.length - 1} more`;
+    } else {
+      resolvedItems = [{ description: fee_type || 'Fee', amount: parseFloat(amount_due) || 0 }];
+      total = resolvedItems[0].amount;
+      label = resolvedItems[0].description;
+    }
+
+    const invRes = await client.query(`
       INSERT INTO fee_invoices (student_id, term_id, fee_type, amount_due, due_date)
       VALUES ($1,$2,$3,$4,$5) RETURNING *
-    `, [student_id, term_id, fee_type, amount_due, due_date]);
-    res.status(201).json(result.rows[0]);
+    `, [student_id, term_id || null, label, total, due_date || null]);
+    const inv = invRes.rows[0];
+
+    for (let i = 0; i < resolvedItems.length; i++) {
+      await client.query(`
+        INSERT INTO fee_invoice_items (invoice_id, description, amount, sort_order)
+        VALUES ($1,$2,$3,$4)
+      `, [inv.id, resolvedItems[i].description, resolvedItems[i].amount, i]);
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json(inv);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// GET /api/fees/invoice/:id/items — fetch line items for an invoice
+router.get('/invoice/:id/items', authorize('admin','super_admin','finance'), async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT fii.* FROM fee_invoice_items fii
+      JOIN fee_invoices fi ON fi.id = fii.invoice_id
+      JOIN students s ON s.id = fi.student_id
+      WHERE fii.invoice_id = $1 AND s.school_id = $2
+      ORDER BY fii.sort_order, fii.created_at
+    `, [req.params.id, req.user.school_id]);
+    res.json(result.rows);
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }
 });
 
-// PUT /api/fees/invoice/:id — edit invoice fields
+// PUT /api/fees/invoice/:id — edit invoice fields and/or line items
 router.put('/invoice/:id', authorize('admin','super_admin','finance'), async (req, res) => {
+  const client = await pool.connect();
   try {
-    const { fee_type, amount_due, due_date, term_id } = req.body;
-    const result = await pool.query(`
-      UPDATE fee_invoices fi
-      SET fee_type = COALESCE($1, fee_type),
-          amount_due = COALESCE($2, amount_due),
-          due_date = $3,
-          term_id = $4,
-          status = CASE
-            WHEN COALESCE($2, amount_due) <= amount_paid THEN 'paid'
-            WHEN amount_paid > 0 THEN 'partial'
-            ELSE 'unpaid'
-          END
+    await client.query('BEGIN');
+    const { due_date, term_id, items } = req.body;
+
+    let setClause = `due_date = $1, term_id = $2`;
+    const params = [due_date || null, term_id || null];
+    let paramIdx = 3;
+
+    if (Array.isArray(items) && items.length > 0) {
+      const resolvedItems = items.map(i => ({ description: String(i.description || '').trim(), amount: parseFloat(i.amount) || 0 }));
+      const total = resolvedItems.reduce((s, i) => s + i.amount, 0);
+      const label = resolvedItems.length === 1 ? resolvedItems[0].description : `${resolvedItems[0].description} + ${resolvedItems.length - 1} more`;
+
+      setClause += `, fee_type = $${paramIdx}, amount_due = $${paramIdx + 1}, status = CASE WHEN $${paramIdx + 1}::numeric <= amount_paid THEN 'paid' WHEN amount_paid > 0 THEN 'partial' ELSE 'unpaid' END`;
+      params.push(label, total);
+      paramIdx += 2;
+
+      // Replace line items
+      await client.query('DELETE FROM fee_invoice_items WHERE invoice_id = $1', [req.params.id]);
+      for (let i = 0; i < resolvedItems.length; i++) {
+        await client.query(`INSERT INTO fee_invoice_items (invoice_id, description, amount, sort_order) VALUES ($1,$2,$3,$4)`,
+          [req.params.id, resolvedItems[i].description, resolvedItems[i].amount, i]);
+      }
+    } else {
+      // Just update due_date / term_id — recalc status
+      setClause += `, status = CASE WHEN amount_due <= amount_paid THEN 'paid' WHEN amount_paid > 0 THEN 'partial' ELSE 'unpaid' END`;
+    }
+
+    params.push(req.params.id, req.user.school_id);
+    const result = await client.query(`
+      UPDATE fee_invoices fi SET ${setClause}
       FROM students s
-      WHERE fi.id = $5 AND s.id = fi.student_id AND s.school_id = $6
+      WHERE fi.id = $${paramIdx} AND s.id = fi.student_id AND s.school_id = $${paramIdx + 1}
       RETURNING fi.*
-    `, [fee_type || null, amount_due || null, due_date || null, term_id || null, req.params.id, req.user.school_id]);
+    `, params);
+
+    await client.query('COMMIT');
     if (!result.rows[0]) return res.status(404).json({ error: 'Invoice not found' });
     res.json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
   }
 });
 
@@ -224,6 +295,15 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
 
     const inv = invRes.rows[0];
     if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+
+    // Fetch line items; fall back to single fee_type row for old invoices
+    const itemsRes = await pool.query(
+      'SELECT description, amount FROM fee_invoice_items WHERE invoice_id = $1 ORDER BY sort_order, created_at',
+      [req.params.id]
+    );
+    const lineItems = itemsRes.rows.length > 0
+      ? itemsRes.rows
+      : [{ description: inv.fee_type, amount: inv.amount_due }];
 
     const balance = parseFloat(inv.amount_due) - parseFloat(inv.amount_paid);
     const invoiceNo = `INV-${new Date(inv.created_at).getFullYear()}-${String(inv.id).slice(-6).toUpperCase()}`;
@@ -293,13 +373,19 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     doc.text('DESCRIPTION', marginX + 12, tableTop + 8, { width: contentW * 0.6 });
     doc.text('AMOUNT (ZMW)', marginX + contentW * 0.6, tableTop + 8, { width: contentW * 0.4 - 12, align: 'right' });
 
-    const rowTop = tableTop + 26;
-    doc.rect(marginX, rowTop, contentW, 32).fillAndStroke('#F8FAFC', BRAND.border);
-    doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy);
-    doc.text(inv.fee_type, marginX + 12, rowTop + 10, { width: contentW * 0.6 });
-    doc.font('Helvetica-Bold').text(`K ${parseFloat(inv.amount_due).toLocaleString()}`, marginX + contentW * 0.6, rowTop + 10, { width: contentW * 0.4 - 12, align: 'right' });
+    let rowCursor = tableTop + 26;
+    lineItems.forEach((item, idx) => {
+      const rowH = 32;
+      const bg = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
+      doc.rect(marginX, rowCursor, contentW, rowH).fillAndStroke(bg, BRAND.border);
+      doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy);
+      doc.text(item.description, marginX + 12, rowCursor + 10, { width: contentW * 0.6 });
+      doc.font('Helvetica-Bold').fillColor(BRAND.navy)
+        .text(`K ${parseFloat(item.amount).toLocaleString()}`, marginX + contentW * 0.6, rowCursor + 10, { width: contentW * 0.4 - 12, align: 'right' });
+      rowCursor += rowH;
+    });
 
-    doc.y = rowTop + 32 + 4;
+    doc.y = rowCursor + 4;
 
     // ── Totals ──────────────────────────────────────────────────
     const totalsX = marginX + contentW * 0.55;

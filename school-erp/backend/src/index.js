@@ -46,9 +46,18 @@ app.set('trust proxy', 1);
 
 // Security
 app.use(helmet());
+// Support multiple allowed origins via comma-separated FRONTEND_URL
+// e.g. "https://crm.pebbleseducation.com.au,https://pebbles-college.vercel.app"
+const _allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+  .split(',').map(s => s.trim()).filter(Boolean);
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-  credentials: true
+  origin: (origin, cb) => {
+    // Allow server-to-server requests (no origin) and any listed origin
+    if (!origin || _allowedOrigins.includes(origin)) return cb(null, true);
+    cb(new Error(`CORS: origin ${origin} not allowed`));
+  },
+  credentials: true,
 }));
 
 // Rate limiting

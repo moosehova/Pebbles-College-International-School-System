@@ -113,7 +113,7 @@ export default function ChartOfAccounts() {
               <p className="text-muted text-sm">No transactions posted to this account yet</p>
             ) : (
               <div className="table-wrap">
-                <table>
+                <table style={{ minWidth: 440 }}>
                   <thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
                   <tbody>
                     {ledger.lines.map(l => (

@@ -96,10 +96,10 @@ export default function Payroll() {
           <p className="page-subtitle">NAPSA (5%) and PAYE calculated automatically</p>
         </div>
         <div className="flex gap-2 items-center">
-          <select className="form-control" style={{ width: 120 }} value={month} onChange={e => setMonth(parseInt(e.target.value))}>
+          <select className="form-control" style={{ minWidth: 80 }} value={month} onChange={e => setMonth(parseInt(e.target.value))}>
             {['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m,i) => <option key={m} value={i+1}>{m}</option>)}
           </select>
-          <select className="form-control" style={{ width: 90 }} value={year} onChange={e => setYear(parseInt(e.target.value))}>
+          <select className="form-control" style={{ minWidth: 80 }} value={year} onChange={e => setYear(parseInt(e.target.value))}>
             {[2025,2026,2027].map(y => <option key={y}>{y}</option>)}
           </select>
           <button className="btn btn-ghost" onClick={() => setShowRates(!showRates)}><Settings2 size={15} strokeWidth={2} /> Statutory Rates</button>
@@ -179,7 +179,7 @@ export default function Payroll() {
           </div>
         </div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 780 }}>
             <thead>
               <tr><th>Staff No.</th><th>Name</th><th>Position</th><th>Basic Salary</th><th>Allowances</th><th>Gross</th><th>NAPSA (5%)</th><th>PAYE</th><th>Net Pay</th><th>Payslip</th></tr>
             </thead>

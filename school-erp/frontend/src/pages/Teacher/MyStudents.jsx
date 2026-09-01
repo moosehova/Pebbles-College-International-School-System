@@ -40,7 +40,7 @@ export default function MyStudents() {
               <span className="text-muted text-sm">{list.length} students</span>
             </div>
             <div className="table-wrap">
-              <table>
+              <table style={{ minWidth: 480 }}>
                 <thead><tr><th>Student</th><th>ID</th><th>Grade</th><th>Gender</th><th>Fee Balance</th></tr></thead>
                 <tbody>
                   {list.map(s => (

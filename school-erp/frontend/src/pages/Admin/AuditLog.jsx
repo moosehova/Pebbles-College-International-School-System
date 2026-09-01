@@ -38,7 +38,7 @@ export default function AuditLog() {
 
       <div className="card">
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 520 }}>
             <thead><tr><th>When</th><th>User</th><th>Action</th><th>Record</th><th>Details</th></tr></thead>
             <tbody>
               {loading ? (

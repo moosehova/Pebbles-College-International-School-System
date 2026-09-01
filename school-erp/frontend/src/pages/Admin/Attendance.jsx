@@ -21,7 +21,7 @@ export default function Attendance() {
     <div>
       <div className="page-header flex justify-between items-center">
         <div><h1 className="page-title">Attendance</h1><p className="page-subtitle">Daily attendance overview</p></div>
-        <input className="form-control" type="date" value={date} onChange={e=>setDate(e.target.value)} style={{ width:160 }} />
+        <input className="form-control" type="date" value={date} onChange={e=>setDate(e.target.value)} style={{ minWidth: 120 }} />
       </div>
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-label">Total Students</div><div className="stat-value">{total.total}</div></div>
@@ -32,7 +32,7 @@ export default function Attendance() {
       <div className="card">
         <div className="card-header"><span className="card-title">Class-by-Class Report — {new Date(date).toDateString()}</span></div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 560 }}>
             <thead><tr><th>Class</th><th>Grade</th><th>Total</th><th>Present</th><th>Absent</th><th>Late</th><th>Rate</th><th>Status</th></tr></thead>
             <tbody>
               {loading ? (

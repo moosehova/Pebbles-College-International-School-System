@@ -30,7 +30,7 @@ function FamilySummary({ children: kids, onSelect }) {
         </span>
       </div>
       <div className="table-wrap">
-        <table>
+        <table style={{ minWidth: 520 }}>
           <thead><tr><th>Child</th><th>Grade</th><th>Billed</th><th>Paid</th><th>Balance</th><th>Open invoices</th><th></th></tr></thead>
           <tbody>
             {family.children.map(c => (
@@ -326,7 +326,7 @@ export default function ParentFees() {
       <div className="card mb-4">
         <div className="card-header"><span className="card-title">Invoices</span></div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 480 }}>
             <thead><tr><th>Fee Type</th><th>Due Date</th><th>Due</th><th>Paid</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {invoices.length === 0 ? (
@@ -349,7 +349,7 @@ export default function ParentFees() {
       <div className="card">
         <div className="card-header"><span className="card-title">Payment History</span></div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 480 }}>
             <thead><tr><th>Date</th><th>Fee Type</th><th>Amount</th><th>Method</th><th>Reference</th><th></th></tr></thead>
             <tbody>
               {payments.length === 0 ? (

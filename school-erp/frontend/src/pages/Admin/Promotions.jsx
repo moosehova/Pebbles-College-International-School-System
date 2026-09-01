@@ -317,7 +317,7 @@ export default function Promotions() {
                 </button>
               </div>
               <div className="table-wrap">
-                <table>
+                <table style={{ minWidth: 440 }}>
                   <thead><tr><th>Student</th><th>Average</th><th>Decision</th><th>Target Class</th></tr></thead>
                   <tbody>
                     {loadingRoster ? (

@@ -132,7 +132,7 @@ export default function Staff() {
 
       <div className="card">
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 640 }}>
             <thead><tr><th>Staff ID</th><th>Name</th><th>Position</th><th>Department</th><th>Phone</th><th>Salary</th><th>Type</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {loading ? (

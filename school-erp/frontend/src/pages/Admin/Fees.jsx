@@ -257,7 +257,7 @@ export default function Fees() {
           <button className="btn btn-ghost btn-sm" onClick={handleExportCsv}><Download size={13} strokeWidth={2} /> Export CSV</button>
         </div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 720 }}>
             <thead><tr><th>Date</th><th>Student</th><th>ID</th><th>Fee Type</th><th>Amount</th><th>Method</th><th>Reference</th>{zraEnabled && <th>ZRA</th>}<th>Receipt</th></tr></thead>
             <tbody>
               {payments.map(p => (

@@ -137,7 +137,7 @@ export default function TeacherGrades() {
         <div className="card">
           <div className="card-header"><span className="card-title">Assessments</span></div>
           <div className="table-wrap">
-            <table>
+            <table style={{ minWidth: 520 }}>
               <thead><tr><th>Title</th><th>Type</th><th>Term</th><th>Date</th><th>Max Score</th><th>Graded</th><th></th></tr></thead>
               <tbody>
                 {assessments.length === 0 ? (

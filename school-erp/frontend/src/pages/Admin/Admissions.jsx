@@ -112,7 +112,7 @@ export default function Admissions() {
 
       <div className="card">
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 620 }}>
             <thead><tr><th>Name</th><th>Grade Applied</th><th>Parent / Guardian</th><th>Phone</th><th>Applied</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               {loading ? (

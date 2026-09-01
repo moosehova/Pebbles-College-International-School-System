@@ -81,7 +81,7 @@ export default function StaffAttendance() {
           <input className="form-control" type="date" style={{ maxWidth: 180 }} value={date} onChange={e => setDate(e.target.value)} />
         </div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 480 }}>
             <thead><tr><th>Staff</th><th>Check-in</th><th>Check-out</th><th>Distance (in)</th><th>Status</th></tr></thead>
             <tbody>
               {loading ? (

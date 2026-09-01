@@ -59,7 +59,7 @@ export default function Timetable() {
       <div className="page-header flex justify-between items-center">
         <div><h1 className="page-title">Timetable</h1><p className="page-subtitle">Weekly class schedule</p></div>
         <div className="flex gap-2">
-          <select className="form-control" style={{ width: 200 }} value={classId} onChange={e => setClassId(e.target.value)}>
+          <select className="form-control" style={{ minWidth: 140 }} value={classId} onChange={e => setClassId(e.target.value)}>
             {classes.map(c => <option key={c.id} value={c.id}>{c.name} — {c.grade_name}</option>)}
           </select>
           <button className="btn btn-primary btn-sm" onClick={() => setShowForm(!showForm)} disabled={!classId}><Plus size={14} strokeWidth={2} /> Add slot</button>

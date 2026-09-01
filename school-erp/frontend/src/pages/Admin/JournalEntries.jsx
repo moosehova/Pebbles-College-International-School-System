@@ -66,7 +66,7 @@ export default function JournalEntries() {
               <div className="form-group"><label className="form-label">Description *</label><input className="form-control" required value={header.description} onChange={e => setHeader({ ...header, description: e.target.value })} /></div>
 
               <div className="table-wrap mb-4">
-                <table>
+                <table style={{ minWidth: 480 }}>
                   <thead><tr><th>Account</th><th>Debit</th><th>Credit</th><th>Line memo</th><th></th></tr></thead>
                   <tbody>
                     {lines.map((l, i) => (

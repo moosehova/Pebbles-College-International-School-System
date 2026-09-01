@@ -121,7 +121,7 @@ export default function Expenses() {
       <div className="card">
         <div className="card-header"><span className="card-title">Recent Expenses</span></div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 480 }}>
             <thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th>Method</th><th></th></tr></thead>
             <tbody>
               {expenses.length === 0 ? (

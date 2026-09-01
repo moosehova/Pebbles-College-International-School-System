@@ -97,7 +97,7 @@ export default function Leave() {
           </select>
         </div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 520 }}>
             <thead><tr><th>Staff</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {requests.length === 0 ? (

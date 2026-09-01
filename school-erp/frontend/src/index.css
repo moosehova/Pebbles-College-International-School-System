@@ -199,6 +199,12 @@ tbody tr:hover td { background: #FAFBFC; }
 * { -webkit-tap-highlight-color: transparent; }
 
 @media (max-width: 768px) {
+  /* Prevent iOS Safari from auto-zooming when inputs are focused.
+     Any input with font-size < 16px triggers the zoom; this disables it. */
+  input, select, textarea { font-size: 16px !important; }
+  /* Larger touch targets for all interactive form fields */
+  .form-control, .form-input { min-height: 44px; padding: 10px 12px; }
+
   .app-shell { flex-direction: column; height: 100vh; }
 
   .mobile-topbar {

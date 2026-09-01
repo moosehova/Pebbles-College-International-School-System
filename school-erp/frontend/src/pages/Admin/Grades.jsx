@@ -40,7 +40,7 @@ export default function Grades() {
       <div className="card">
         <div className="card-header"><span className="card-title">Assessments</span></div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 700 }}>
             <thead><tr><th>Subject</th><th>Class</th><th>Assessment</th><th>Type</th><th>Date</th><th>Max Score</th><th>Class Avg</th><th>Highest</th><th>Lowest</th><th>Graded</th></tr></thead>
             <tbody>
               {loading ? (

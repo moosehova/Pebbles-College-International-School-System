@@ -89,7 +89,7 @@ export default function Classes() {
           <div className="card-header"><span className="card-title">Grade Levels</span></div>
           <div className="card-body">
             <form onSubmit={handleAddGrade} className="flex gap-2 mb-4">
-              <input className="form-control" placeholder="e.g. Grade 8" required value={gradeForm.name} onChange={e => setGradeForm({ ...gradeForm, name: e.target.value })} />
+              <input className="form-control" style={{ flex: 1, minWidth: 0 }} placeholder="e.g. Grade 8" required value={gradeForm.name} onChange={e => setGradeForm({ ...gradeForm, name: e.target.value })} />
               <input className="form-control" type="number" placeholder="Order" style={{ maxWidth: 90 }} value={gradeForm.sort_order} onChange={e => setGradeForm({ ...gradeForm, sort_order: e.target.value })} />
               <button className="btn btn-primary btn-sm" type="submit">Add</button>
             </form>
@@ -107,7 +107,7 @@ export default function Classes() {
           <div className="card-header"><span className="card-title">Subjects</span></div>
           <div className="card-body">
             <form onSubmit={handleAddSubject} className="flex gap-2 mb-4">
-              <input className="form-control" placeholder="Subject name" required value={subjectForm.name} onChange={e => setSubjectForm({ ...subjectForm, name: e.target.value })} />
+              <input className="form-control" style={{ flex: 1, minWidth: 0 }} placeholder="Subject name" required value={subjectForm.name} onChange={e => setSubjectForm({ ...subjectForm, name: e.target.value })} />
               <input className="form-control" placeholder="Code" style={{ maxWidth: 90 }} value={subjectForm.code} onChange={e => setSubjectForm({ ...subjectForm, code: e.target.value })} />
               <button className="btn btn-primary btn-sm" type="submit">Add</button>
             </form>
@@ -153,7 +153,7 @@ export default function Classes() {
       <div className="card">
         <div className="card-header"><span className="card-title">Classes</span></div>
         <div className="table-wrap">
-          <table>
+          <table style={{ minWidth: 500 }}>
             <thead><tr><th>Section</th><th>Grade</th><th>Enrolled</th><th>Capacity</th><th>Form Teacher</th><th></th></tr></thead>
             <tbody>
               {loading ? (

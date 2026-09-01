@@ -19,6 +19,8 @@ export default function Fees() {
   const [studentSearch, setStudentSearch] = useState('')
   const [showStudentList, setShowStudentList] = useState(false)
   const [notifying, setNotifying] = useState(false)
+  const [invoices, setInvoices] = useState([])
+  const [invoiceFilter, setInvoiceFilter] = useState('unpaid,partial')
   const [terms, setTerms] = useState([])
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [invoiceMode, setInvoiceMode] = useState('single') // 'single' | 'bulk'
@@ -35,6 +37,7 @@ export default function Fees() {
     api.get('/zra/status').catch(() => null).then(r => setZraEnabled(!!r?.data?.initialized))
     api.get('/students?limit=500&status=active').catch(() => null).then(r => r?.data?.students && setAllStudents(r.data.students))
     api.get('/classes/terms').catch(() => null).then(r => r?.data && setTerms(r.data))
+    api.get(`/fees/invoices?status=${invoiceFilter}`).catch(() => null).then(r => r?.data && setInvoices(r.data))
   }
 
   const handleGenerateInvoice = async (e) => {
@@ -69,6 +72,23 @@ export default function Fees() {
     } finally {
       setGenerating(false)
     }
+  }
+
+  useEffect(() => {
+    api.get(`/fees/invoices?status=${invoiceFilter}`).catch(() => null).then(r => r?.data && setInvoices(r.data))
+  }, [invoiceFilter])
+
+  // Quick-select an invoice from the invoices list into the payment form
+  const selectInvoiceForPayment = async (inv) => {
+    const student = allStudents.find(s => s.id === inv.student_id)
+    setStudentSearch(student ? `${student.first_name} ${student.last_name}` : `${inv.first_name} ${inv.last_name}`)
+    setForm(f => ({ ...f, student_id: inv.student_id, invoice_id: inv.id, amount: parseFloat(inv.balance).toFixed(2) }))
+    try {
+      const r = await api.get(`/fees/student/${inv.student_id}`)
+      setStudentInvoices((r.data.invoices || []).filter(i => i.status !== 'paid'))
+    } catch { /* ignore */ }
+    // Scroll to payment form
+    document.getElementById('payment-form-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   const handleStudentChange = async (studentId) => {
@@ -292,8 +312,46 @@ export default function Fees() {
         <div className="stat-card"><div className="stat-label">Unpaid Students</div><div className="stat-value" style={{ color: 'var(--amber)' }}>{summary?.unpaid_count || 0}</div></div>
       </div>
 
+      {/* Outstanding invoices */}
+      <div className="card mb-4">
+        <div className="card-header">
+          <span className="card-title">Invoices</span>
+          <div className="flex gap-2">
+            {[['unpaid,partial', 'Outstanding'], ['paid', 'Paid'], ['unpaid,partial,paid', 'All']].map(([val, label]) => (
+              <button key={val} className={`btn btn-sm ${invoiceFilter === val ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setInvoiceFilter(val)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table style={{ minWidth: 640 }}>
+            <thead><tr><th>Student</th><th>ID</th><th>Class</th><th>Fee Type</th><th>Due</th><th>Paid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              {invoices.length === 0 ? (
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No invoices</td></tr>
+              ) : invoices.map(inv => (
+                <tr key={inv.id}>
+                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{inv.first_name} {inv.last_name}</td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{inv.student_number}</td>
+                  <td style={{ fontSize: 12, color: 'var(--muted)' }}>{inv.class_name || '—'}</td>
+                  <td>{inv.fee_type}</td>
+                  <td style={{ fontWeight: 700 }}>K {parseFloat(inv.amount_due).toLocaleString()}</td>
+                  <td style={{ color: 'var(--green)' }}>K {parseFloat(inv.amount_paid).toLocaleString()}</td>
+                  <td style={{ fontWeight: 700, color: parseFloat(inv.balance) > 0 ? 'var(--red)' : 'var(--green)' }}>K {parseFloat(inv.balance).toLocaleString()}</td>
+                  <td><span className={`badge ${inv.status === 'paid' ? 'badge-green' : inv.status === 'partial' ? 'badge-amber' : 'badge-red'}`}>{inv.status}</span></td>
+                  <td>
+                    {inv.status !== 'paid' && (
+                      <button className="btn btn-ghost btn-sm" onClick={() => selectInvoiceForPayment(inv)}>Record payment</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div className="grid-2">
-        <div className="card mb-4">
+        <div className="card mb-4" id="payment-form-card">
           <div className="card-header"><span className="card-title">Record Payment</span></div>
           <div className="card-body">
             <form onSubmit={handlePayment}>

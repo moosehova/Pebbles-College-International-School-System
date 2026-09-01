@@ -111,6 +111,32 @@ router.get('/family', authorize('parent'), async (req, res) => {
   }
 });
 
+// GET /api/fees/invoices?status=unpaid,partial,paid — list all invoices for the school
+router.get('/invoices', authorize('admin','super_admin','finance'), async (req, res) => {
+  try {
+    const { status } = req.query; // comma-separated statuses, default unpaid+partial
+    const statuses = status ? status.split(',') : ['unpaid', 'partial'];
+    const result = await pool.query(`
+      SELECT fi.*, s.first_name, s.last_name, s.student_number,
+             t.name as term_name, gl.name as grade_name, c.name as class_name,
+             fi.amount_due - fi.amount_paid as balance
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      LEFT JOIN terms t ON t.id = fi.term_id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE s.school_id = $1 AND fi.status = ANY($2)
+      ORDER BY fi.created_at DESC
+      LIMIT 200
+    `, [req.user.school_id, statuses]);
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // GET /api/fees/student/:id
 router.get('/student/:id', requireStudentAccess(), async (req, res) => {
   try {

@@ -14,6 +14,12 @@ const QUICK_ACTIONS = [
   { label: 'Post a notice', icon: Megaphone, to: '/admin/notices', desc: 'Announce to school' },
 ]
 
+function getGreeting(firstName) {
+  const h = new Date().getHours()
+  const time = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
+  return firstName ? `${time}, ${firstName}` : time
+}
+
 export default function AdminDashboard() {
   const { user } = useAuth()
   const [stats, setStats] = useState(null)
@@ -32,8 +38,10 @@ export default function AdminDashboard() {
   return (
     <div>
       <div className="page-header">
-        <h1 className="page-title">Dashboard</h1>
-        <p className="page-subtitle">{user?.school_name || 'Pebbles College International School'} — Term 2, 2026</p>
+        <div>
+          <h1 className="page-title">{getGreeting(user?.first_name)} 👋</h1>
+          <p className="page-subtitle">{user?.school_name || 'Pebbles College International School'} — Term 2, 2026</p>
+        </div>
       </div>
 
       {stats?.pending_admissions > 0 && (

@@ -211,6 +211,13 @@ tbody tr:hover td { background: #FAFBFC; }
   .bottom-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 }
 
+/* Calendar mobile: swap text badges for colored dots */
+@media (max-width: 640px) {
+  .cal-cell { min-height: 48px !important; padding: 3px !important; }
+  .cal-badges { display: none !important; }
+  .cal-dots { display: flex !important; }
+}
+
 @media (max-width: 420px) {
   .stat-grid { grid-template-columns: 1fr; }
   .quick-role-grid { grid-template-columns: repeat(3, 1fr) !important; }

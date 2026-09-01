@@ -110,25 +110,36 @@ export default function Calendar() {
             <div style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-                <div key={d} style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textAlign: 'center', padding: '4px 0' }}>{d}</div>
+              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+                <div key={i} style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)', textAlign: 'center', padding: '4px 0' }}>{d}</div>
               ))}
               {cells.map((day, i) => {
                 if (!day) return <div key={i} />
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
                 const dayEvents = eventsForDay(day)
+                const isToday = dateStr === todayStr
                 return (
-                  <div key={i} style={{
-                    minHeight: 68, border: '1px solid var(--border)', borderRadius: 6, padding: 4,
-                    background: dateStr === todayStr ? 'var(--blue-l)' : 'transparent',
+                  <div key={i} className="cal-cell" style={{
+                    minHeight: 60, border: '1px solid var(--border)', borderRadius: 6, padding: 4,
+                    background: isToday ? 'var(--blue-l)' : 'transparent',
+                    minWidth: 0, overflow: 'hidden',
                   }}>
-                    <div style={{ fontSize: 11, fontWeight: dateStr === todayStr ? 700 : 400, color: dateStr === todayStr ? 'var(--blue)' : 'var(--ink)' }}>{day}</div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 3 }}>
-                      {dayEvents.slice(0, 3).map(ev => (
-                        <span key={ev.id} className={`badge ${TYPE_BADGE[ev.type] || 'badge-gray'}`} style={{ fontSize: 9, padding: '1px 5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }} title={ev.title}>{ev.title}</span>
+                    <div style={{ fontSize: 11, fontWeight: isToday ? 700 : 400, color: isToday ? 'var(--blue)' : 'var(--ink)', textAlign: 'center' }}>{day}</div>
+                    {/* Desktop: text badges */}
+                    <div className="cal-badges" style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 3 }}>
+                      {dayEvents.slice(0, 2).map(ev => (
+                        <span key={ev.id} className={`badge ${TYPE_BADGE[ev.type] || 'badge-gray'}`} style={{ fontSize: 9, padding: '1px 4px', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block', whiteSpace: 'nowrap', maxWidth: '100%' }} title={ev.title}>{ev.title}</span>
                       ))}
-                      {dayEvents.length > 3 && <span style={{ fontSize: 9, color: 'var(--muted)' }}>+{dayEvents.length - 3} more</span>}
+                      {dayEvents.length > 2 && <span style={{ fontSize: 9, color: 'var(--muted)' }}>+{dayEvents.length - 2}</span>}
                     </div>
+                    {/* Mobile: colored dots */}
+                    {dayEvents.length > 0 && (
+                      <div className="cal-dots" style={{ display: 'none', justifyContent: 'center', gap: 2, marginTop: 4, flexWrap: 'wrap' }}>
+                        {dayEvents.slice(0, 3).map(ev => (
+                          <span key={ev.id} style={{ width: 5, height: 5, borderRadius: '50%', background: ev.type === 'holiday' ? '#7C3AED' : ev.type === 'exam' ? '#DC2626' : ev.type === 'meeting' ? '#1C4ED8' : ev.type === 'sports' ? '#059669' : ev.type === 'event' ? '#D97706' : '#94A3B8', flexShrink: 0 }} title={ev.title} />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )
               })}

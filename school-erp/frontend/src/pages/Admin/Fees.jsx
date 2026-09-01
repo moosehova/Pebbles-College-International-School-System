@@ -368,34 +368,12 @@ export default function Fees() {
             {[['unpaid,partial', 'Outstanding'], ['paid', 'Paid'], ['unpaid,partial,paid', 'All']].map(([val, label]) => (
               <button key={val} className={`btn btn-sm ${invoiceFilter === val ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setInvoiceFilter(val)}>{label}</button>
             ))}
-            <button className="btn btn-ghost btn-sm" onClick={() => setShowSettings(!showSettings)} title="Payment settings">
+            <a href="/admin/settings/school" className="btn btn-ghost btn-sm" title="Edit bank details in School Settings">
               <Building2 size={13} strokeWidth={2} /> Bank details
-            </button>
+            </a>
           </div>
         </div>
 
-        {/* Payment / bank details settings */}
-        {showSettings && (
-          <div className="card-body" style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}>
-            <form onSubmit={handleSaveSettings}>
-              <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink)', marginBottom: 12 }}>Payment & Bank Details</div>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" placeholder="e.g. Zanaco" value={settingsForm.bank_name || ''} onChange={e => setSettingsForm(f => ({ ...f, bank_name: e.target.value }))} /></div>
-                <div className="form-group"><label className="form-label">Account Number</label><input className="form-control" placeholder="e.g. 1234567890" value={settingsForm.bank_account || ''} onChange={e => setSettingsForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
-              </div>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">Branch</label><input className="form-control" placeholder="e.g. Cairo Road" value={settingsForm.bank_branch || ''} onChange={e => setSettingsForm(f => ({ ...f, bank_branch: e.target.value }))} /></div>
-                <div className="form-group"><label className="form-label">SWIFT / Sort Code</label><input className="form-control" placeholder="Optional" value={settingsForm.swift_code || ''} onChange={e => setSettingsForm(f => ({ ...f, swift_code: e.target.value }))} /></div>
-              </div>
-              <div className="form-group"><label className="form-label">Mobile Money <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(e.g. Airtel Money: 0977 000 000)</span></label><input className="form-control" placeholder="Optional" value={settingsForm.mobile_money || ''} onChange={e => setSettingsForm(f => ({ ...f, mobile_money: e.target.value }))} /></div>
-              <div className="form-group"><label className="form-label">Additional Payment Instructions</label><textarea className="form-control" rows={2} placeholder="e.g. Please include the student ID in your payment reference." value={settingsForm.payment_instructions || ''} onChange={e => setSettingsForm(f => ({ ...f, payment_instructions: e.target.value }))} style={{ resize: 'vertical' }} /></div>
-              <div className="flex gap-2">
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingSettings}><Check size={13} strokeWidth={2.5} /> {savingSettings ? 'Saving…' : 'Save'}</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSettings(false)}>Cancel</button>
-              </div>
-            </form>
-          </div>
-        )}
 
         <div className="table-wrap">
           <table style={{ minWidth: 700 }}>

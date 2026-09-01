@@ -55,6 +55,7 @@ const adminNav = [
     { to: '/admin/users',               label: 'User Accounts',   icon: KeyRound },
     { to: '/admin/settings/permissions', label: 'Role Permissions', icon: Shield },
     { to: '/admin/settings/roles',       label: 'Manage Roles',    icon: UserCog },
+    { to: '/admin/settings/school',      label: 'School Settings', icon: School },
   ]},
 ]
 
@@ -75,6 +76,7 @@ const navConfig = {
       { to: '/admin/settings/roles',      label: 'Manage Roles',     icon: UserCog },
       { to: '/admin/settings/permissions', label: 'Role Permissions', icon: Shield },
       { to: '/admin/audit-log',           label: 'Audit Log',        icon: ShieldAlert },
+      { to: '/admin/settings/school',     label: 'School Settings',  icon: School },
     ]},
   ],
   // College Manager uses the full admin nav; permissions system controls which modules they see

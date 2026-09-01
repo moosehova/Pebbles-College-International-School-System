@@ -89,6 +89,7 @@ const ParentOshc = lazyWithRetry(() => import('./pages/Parent/Oshc'))
 const Permissions = lazyWithRetry(() => import('./pages/Admin/Permissions'))
 const Roles = lazyWithRetry(() => import('./pages/Admin/Roles'))
 const UserManagement = lazyWithRetry(() => import('./pages/Admin/Users'))
+const SchoolSettings = lazyWithRetry(() => import('./pages/Admin/SchoolSettings'))
 
 // Inner component — needs to live inside BrowserRouter so useLocation works.
 // Passes the current pathname as resetKey so the ErrorBoundary clears its
@@ -168,6 +169,7 @@ function AllRoutes() {
         <Route path="homework" element={<TeacherHomework />} />
         <Route path="settings/permissions" element={<Permissions />} />
         <Route path="settings/roles" element={<Roles />} />
+        <Route path="settings/school" element={<SchoolSettings />} />
         <Route path="users" element={<UserManagement />} />
       </Route>
 

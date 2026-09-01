@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Download, Eye } from 'lucide-react'
+import { Download, Eye, Send } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
@@ -18,6 +18,7 @@ export default function Fees() {
   const [studentInvoices, setStudentInvoices] = useState([])
   const [studentSearch, setStudentSearch] = useState('')
   const [showStudentList, setShowStudentList] = useState(false)
+  const [notifying, setNotifying] = useState(false)
 
   const load = () => {
     api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
@@ -97,6 +98,27 @@ export default function Fees() {
 
   const handleExportCsv = () => downloadBlob('/fees/payments/export.csv', `fee-payments-${new Date().toISOString().split('T')[0]}.csv`)
   const handleReceipt = (p) => previewPdf(`/fees/payments/${p.id}/receipt.pdf`, `receipt-${p.reference_number || p.id}.pdf`)
+
+  const handleNotifyParent = async () => {
+    if (!form.invoice_id) return
+    setNotifying(true)
+    try {
+      const r = await api.post(`/fees/invoice/${form.invoice_id}/notify`)
+      const { results } = r.data
+      const emailOk = results.email.filter(e => e.status === 'sent').length
+      const waOk = results.whatsapp.filter(e => e.status === 'sent').length
+      const waFail = results.whatsapp.filter(e => e.status === 'failed').length
+      if (emailOk || waOk) {
+        toast.success(`Sent — ${emailOk} email${emailOk !== 1 ? 's' : ''}, ${waOk} WhatsApp${waOk !== 1 ? 's' : ''}`)
+      }
+      if (waFail) toast.error(`WhatsApp failed for ${waFail} recipient(s) — check phone numbers or WhatsApp config`)
+      if (!emailOk && !waOk) toast.error('Nothing sent — parent may have no email or phone on file')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to send notification')
+    } finally {
+      setNotifying(false)
+    }
+  }
 
   const handleZraResync = async (p) => {
     try {
@@ -203,6 +225,18 @@ export default function Fees() {
                 </div>
                 <div className="form-group"><label className="form-label">Reference / Receipt No.</label><input className="form-control" placeholder="Transaction ref..." value={form.reference_number} onChange={e => setForm({...form, reference_number: e.target.value})} /></div>
               </div>
+              {form.invoice_id && (
+                <button
+                  type="button"
+                  className="btn btn-secondary w-full"
+                  style={{ justifyContent: 'center', marginBottom: 8 }}
+                  onClick={handleNotifyParent}
+                  disabled={notifying}
+                >
+                  <Send size={14} strokeWidth={2} />
+                  {notifying ? 'Sending…' : 'Send Invoice Reminder (Email + WhatsApp)'}
+                </button>
+              )}
               <button type="submit" className="btn btn-primary w-full" style={{ justifyContent: 'center' }}>Record payment & print receipt</button>
             </form>
           </div>

@@ -1,25 +1,17 @@
-const nodemailer = require('nodemailer');
+const { Resend } = require('resend');
 
-// If SMTP_HOST is configured, send real email. Otherwise fall back to a dev
-// transport that logs the message to the console instead of delivering it —
-// keeps the app fully runnable without mail credentials, mirroring how the
-// rest of the app degrades gracefully without external services.
-const transporter = process.env.SMTP_HOST
-  ? nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: parseInt(process.env.SMTP_PORT) || 587,
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
-    })
-  : nodemailer.createTransport({ jsonTransport: true });
+const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+const FROM = process.env.MAIL_FROM || 'Pebbles College <no-reply@pebblescollege.edu.zm>';
 
 async function sendMail({ to, subject, html, text }) {
-  const from = process.env.MAIL_FROM || 'Pebbles College International School <no-reply@pebblescollege.edu.zm>';
-  const info = await transporter.sendMail({ from, to, subject, html, text });
-  if (!process.env.SMTP_HOST) {
-    console.log(`[mailer:dev] would send "${subject}" to ${to}\n${text || html}`);
+  if (resend) {
+    const { data, error } = await resend.emails.send({ from: FROM, to, subject, html: html || `<pre>${text}</pre>` });
+    if (error) throw new Error(error.message);
+    return data;
   }
-  return info;
+  // Dev fallback — logs to console, never actually sends
+  console.log(`[mailer:dev] would send "${subject}" to ${to}\n${text || html}`);
+  return { id: 'dev-mode' };
 }
 
 module.exports = { sendMail };

@@ -6,6 +6,8 @@ const pool = require('../config/database');
 const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
 const zra = require('../services/zraService');
 const { logAudit } = require('../utils/auditLog');
+const { sendMail } = require('../utils/mailer');
+const { sendWhatsApp } = require('../utils/whatsapp');
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
@@ -143,6 +145,114 @@ router.post('/invoice', authorize('admin','super_admin','finance'), async (req, 
     `, [student_id, term_id, fee_type, amount_due, due_date]);
     res.status(201).json(result.rows[0]);
   } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/fees/invoice/:id/notify — send invoice reminder via email + WhatsApp to parent(s)
+router.post('/invoice/:id/notify', authorize('admin','super_admin','finance'), async (req, res) => {
+  try {
+    // Load invoice + student + school
+    const invRes = await pool.query(`
+      SELECT fi.*, s.first_name as student_first, s.last_name as student_last,
+             s.student_number, sc.name as school_name
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      JOIN schools sc ON sc.id = s.school_id
+      WHERE fi.id = $1 AND s.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+
+    const inv = invRes.rows[0];
+    if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+
+    const balance = parseFloat(inv.amount_due) - parseFloat(inv.amount_paid);
+    const studentName = `${inv.student_first} ${inv.student_last}`;
+    const dueDate = inv.due_date ? new Date(inv.due_date).toLocaleDateString('en-ZM', { day: 'numeric', month: 'long', year: 'numeric' }) : 'N/A';
+
+    // Find parent(s) linked to this student
+    const parentRes = await pool.query(`
+      SELECT u.email, u.phone, u.first_name, u.last_name
+      FROM parent_student_links psl
+      JOIN parents p ON p.id = psl.parent_id
+      JOIN users u ON u.id = p.user_id
+      WHERE psl.student_id = $1
+    `, [inv.student_id]);
+
+    if (parentRes.rows.length === 0) {
+      return res.status(404).json({ error: 'No parent linked to this student' });
+    }
+
+    const results = { email: [], whatsapp: [] };
+
+    const waMessage = [
+      `*${inv.school_name}*`,
+      `Fee Invoice Reminder`,
+      ``,
+      `Dear Parent/Guardian,`,
+      ``,
+      `This is a reminder regarding ${studentName}'s (${inv.student_number}) fee invoice:`,
+      ``,
+      `📋 Fee Type: ${inv.fee_type}`,
+      `💰 Amount Due: K ${parseFloat(inv.amount_due).toLocaleString()}`,
+      `💳 Amount Paid: K ${parseFloat(inv.amount_paid).toLocaleString()}`,
+      `⚠️ Balance: K ${balance.toLocaleString()}`,
+      `📅 Due Date: ${dueDate}`,
+      ``,
+      `Please contact the school finance office to arrange payment.`,
+      ``,
+      `Thank you.`,
+    ].join('\n');
+
+    const emailHtml = `
+      <div style="font-family:sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">
+        <div style="background:#0F172A;padding:28px 32px">
+          <h2 style="color:#fff;margin:0;font-size:18px">${inv.school_name}</h2>
+          <p style="color:#93c5fd;margin:4px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Fee Invoice Reminder</p>
+        </div>
+        <div style="padding:28px 32px">
+          <p style="color:#475569;margin:0 0 20px">Dear Parent/Guardian,</p>
+          <p style="color:#475569;margin:0 0 20px">This is a reminder regarding <strong>${studentName}</strong> (${inv.student_number})'s outstanding fee invoice:</p>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:24px">
+            <tr style="background:#f8fafc"><td style="padding:10px 14px;color:#64748b;font-size:13px">Fee Type</td><td style="padding:10px 14px;font-weight:600;color:#0f172a">${inv.fee_type}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;font-size:13px">Amount Due</td><td style="padding:10px 14px;font-weight:600;color:#0f172a">K ${parseFloat(inv.amount_due).toLocaleString()}</td></tr>
+            <tr style="background:#f8fafc"><td style="padding:10px 14px;color:#64748b;font-size:13px">Amount Paid</td><td style="padding:10px 14px;color:#059669;font-weight:600">K ${parseFloat(inv.amount_paid).toLocaleString()}</td></tr>
+            <tr style="background:#fef2f2"><td style="padding:10px 14px;color:#64748b;font-size:13px">Balance Outstanding</td><td style="padding:10px 14px;font-weight:700;color:#dc2626">K ${balance.toLocaleString()}</td></tr>
+            <tr style="background:#f8fafc"><td style="padding:10px 14px;color:#64748b;font-size:13px">Due Date</td><td style="padding:10px 14px;color:#0f172a">${dueDate}</td></tr>
+          </table>
+          <p style="color:#475569;font-size:14px">Please contact the school finance office to arrange payment at your earliest convenience.</p>
+          <p style="color:#94a3b8;font-size:12px;margin-top:32px;border-top:1px solid #e2e8f0;padding-top:16px">${inv.school_name} · This is an automated message. Please do not reply directly to this email.</p>
+        </div>
+      </div>
+    `;
+
+    for (const parent of parentRes.rows) {
+      const parentName = `${parent.first_name || ''} ${parent.last_name || ''}`.trim() || 'Parent';
+
+      // Email
+      if (parent.email) {
+        try {
+          await sendMail({ to: parent.email, subject: `Fee Invoice Reminder — ${studentName} (${inv.fee_type})`, html: emailHtml });
+          results.email.push({ to: parent.email, status: 'sent' });
+        } catch (err) {
+          results.email.push({ to: parent.email, status: 'failed', error: err.message });
+        }
+      }
+
+      // WhatsApp
+      if (parent.phone) {
+        try {
+          await sendWhatsApp({ to: parent.phone, message: waMessage });
+          results.whatsapp.push({ to: parent.phone, status: 'sent' });
+        } catch (err) {
+          results.whatsapp.push({ to: parent.phone, status: 'failed', error: err.message });
+        }
+      }
+    }
+
+    logAudit(req, { action: 'notify', entityType: 'fee_invoice', entityId: inv.id, entityLabel: `${studentName} — ${inv.fee_type}`, after: results });
+    res.json({ results, student: studentName, invoice: { fee_type: inv.fee_type, balance } });
+  } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });

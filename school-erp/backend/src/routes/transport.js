@@ -369,6 +369,68 @@ router.post('/manifest/:studentId/drop', authorize('driver'), async (req, res) =
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
+// ── DELETE (admin) ─────────────────────────────────────────────────────────
+router.delete('/vehicles/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    await pool.query('UPDATE bus_routes SET vehicle_id = NULL WHERE vehicle_id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    const result = await pool.query('DELETE FROM vehicles WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Vehicle not found' });
+    res.json({ message: 'Vehicle deleted' });
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
+router.delete('/routes/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const cnt = await pool.query('SELECT COUNT(*) FROM student_transport WHERE route_id = $1 AND is_active = true', [req.params.id]);
+    if (parseInt(cnt.rows[0].count) > 0) {
+      return res.status(400).json({ error: `Cannot delete — ${cnt.rows[0].count} students assigned. Unassign them first.` });
+    }
+    await pool.query('DELETE FROM route_stops WHERE route_id = $1', [req.params.id]);
+    const result = await pool.query('DELETE FROM bus_routes WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Route not found' });
+    res.json({ message: 'Route deleted' });
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
+// GET /transport/manifest/admin — today's boarding status across all routes (admin view)
+router.get('/manifest/admin', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const today = new Date().toISOString().split('T')[0];
+    const result = await pool.query(`
+      SELECT br.id as route_id, br.name as route_name,
+             v.plate_number, v.driver_name,
+             s.id as student_id, s.first_name, s.last_name, s.student_number,
+             rs.name as stop_name,
+             tm.boarded_at, tm.dropped_at
+      FROM student_transport st
+      JOIN students s ON s.id = st.student_id
+      JOIN bus_routes br ON br.id = st.route_id
+      LEFT JOIN vehicles v ON v.id = br.vehicle_id
+      LEFT JOIN route_stops rs ON rs.id = st.stop_id
+      LEFT JOIN transport_manifest tm ON tm.student_id = st.student_id AND tm.date = $2
+      WHERE st.is_active = true AND br.school_id = $1
+      ORDER BY br.name, rs.sequence_order, s.last_name
+    `, [req.user.school_id, today]);
+
+    const routeMap = {};
+    for (const row of result.rows) {
+      if (!routeMap[row.route_id]) {
+        routeMap[row.route_id] = {
+          route_id: row.route_id, route_name: row.route_name,
+          plate_number: row.plate_number, driver_name: row.driver_name,
+          students: [],
+        };
+      }
+      routeMap[row.route_id].students.push({
+        student_id: row.student_id, first_name: row.first_name,
+        last_name: row.last_name, student_number: row.student_number,
+        stop_name: row.stop_name, boarded_at: row.boarded_at, dropped_at: row.dropped_at,
+      });
+    }
+    res.json(Object.values(routeMap));
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
 // ── LIVE LOCATION (admin, or the parent/student on that vehicle's route) ──
 router.get('/vehicles/:id/location', async (req, res) => {
   try {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Plus, Pencil, AlertTriangle, Bus, Users, Route, ShieldAlert, MapPin, ChevronDown, ChevronRight, X } from 'lucide-react'
+import { Plus, Pencil, Trash2, AlertTriangle, Bus, Users, Route, ShieldAlert, MapPin, ChevronDown, ChevronRight, X, CheckCircle2, Circle, Clock, RefreshCw } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 
@@ -41,7 +41,10 @@ export default function Transport() {
   const [assignments, setAssignments] = useState([])
   const [students, setStudents] = useState([])
   const [alerts, setAlerts] = useState([])
+  const [manifest, setManifest] = useState([])
+  const [manifestLoading, setManifestLoading] = useState(false)
   const [expandedRoute, setExpandedRoute] = useState(null)
+  const [expandedManifestRoute, setExpandedManifestRoute] = useState(null)
 
   const [showVehicleForm, setShowVehicleForm] = useState(false)
   const [editingVehicleId, setEditingVehicleId] = useState(null)
@@ -62,7 +65,15 @@ export default function Transport() {
     api.get('/transport/alerts').then(r => setAlerts(r.data)).catch(() => setAlerts([]))
   }
 
-  useEffect(() => { load() }, [])
+  const loadManifest = () => {
+    setManifestLoading(true)
+    api.get('/transport/manifest/admin')
+      .then(r => setManifest(r.data))
+      .catch(() => setManifest([]))
+      .finally(() => setManifestLoading(false))
+  }
+
+  useEffect(() => { load(); loadManifest() }, [])
   useEffect(() => {
     api.get('/students', { params: { limit: 500 } })
       .then(r => setStudents(r.data.students))
@@ -153,6 +164,24 @@ export default function Transport() {
   const handleUnassign = async (studentId) => {
     try { await api.delete(`/transport/assign/${studentId}`); load() }
     catch { toast.error('Failed to unassign') }
+  }
+
+  const handleDeleteVehicle = async (v) => {
+    if (!window.confirm(`Delete vehicle ${v.plate_number}? This cannot be undone.`)) return
+    try {
+      await api.delete(`/transport/vehicles/${v.id}`)
+      toast.success('Vehicle deleted')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to delete vehicle') }
+  }
+
+  const handleDeleteRoute = async (r) => {
+    if (!window.confirm(`Delete route "${r.name}"? Stops will also be removed.`)) return
+    try {
+      await api.delete(`/transport/routes/${r.id}`)
+      toast.success('Route deleted')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Cannot delete route') }
   }
 
   const selectedRouteStops = routes.find(r => String(r.id) === String(assignForm.route_id))?.stops || []
@@ -355,7 +384,7 @@ export default function Transport() {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Plate</th><th>Driver</th><th>Phone</th><th>Cap.</th><th>Route</th><th>Compliance</th><th></th></tr>
+                <tr><th>Plate</th><th>Driver</th><th>Phone</th><th>Cap.</th><th>Route</th><th>Compliance</th><th></th><th></th></tr>
               </thead>
               <tbody>
                 {vehicles.map(v => {
@@ -384,6 +413,11 @@ export default function Transport() {
                       <td>
                         <button className="btn btn-ghost btn-sm" onClick={() => startEditVehicle(v)}>
                           <Pencil size={12} strokeWidth={2} /> Edit
+                        </button>
+                      </td>
+                      <td>
+                        <button className="btn btn-ghost btn-sm" style={{ color: '#DC2626' }} onClick={() => handleDeleteVehicle(v)}>
+                          <Trash2 size={12} strokeWidth={2} />
                         </button>
                       </td>
                     </tr>
@@ -451,6 +485,13 @@ export default function Transport() {
                   >
                     <Pencil size={12} strokeWidth={2} /> Edit
                   </button>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: '#DC2626' }}
+                    onClick={e => { e.stopPropagation(); handleDeleteRoute(r) }}
+                  >
+                    <Trash2 size={12} strokeWidth={2} />
+                  </button>
                 </div>
 
                 {/* Expanded: stops + add stop form */}
@@ -514,6 +555,127 @@ export default function Transport() {
             )
           })}
         </div>
+      </div>
+
+      {/* ── Today's Activity (Live Manifest) ──────────────────────────── */}
+      <div className="card mb-4">
+        <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <CheckCircle2 size={14} strokeWidth={2} color="#059669" /> Today's Activity
+            </span>
+            <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+              Live boarding &amp; drop-off status — {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+            </div>
+          </div>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={loadManifest}
+            disabled={manifestLoading}
+            style={{ display: 'flex', alignItems: 'center', gap: 5 }}
+          >
+            <RefreshCw size={12} strokeWidth={2} style={manifestLoading ? { animation: 'spin 1s linear infinite' } : {}} />
+            Refresh
+          </button>
+        </div>
+
+        {manifest.length === 0 ? (
+          <div className="card-body">
+            <div className="empty" style={{ padding: '24px 0' }}>
+              <div className="empty-icon"><Bus size={28} strokeWidth={1.5} /></div>
+              <div className="empty-title" style={{ fontSize: 13 }}>
+                {assignments.length === 0 ? 'No students assigned to routes yet' : 'No trips started today'}
+              </div>
+              <p className="text-muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 4 }}>
+                Boarding data appears here once drivers start their trips
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div>
+            {manifest.map((route, ri) => {
+              const boarded = route.students.filter(s => s.boarded_at).length
+              const dropped = route.students.filter(s => s.dropped_at).length
+              const waiting = route.students.filter(s => !s.boarded_at).length
+              const onBus = boarded - dropped
+              const isOpen = expandedManifestRoute === route.route_id
+              return (
+                <div key={route.route_id} style={{ borderBottom: ri < manifest.length - 1 ? '1px solid var(--border)' : 'none' }}>
+                  {/* Route summary row */}
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 20px', cursor: 'pointer', flexWrap: 'wrap', background: isOpen ? 'var(--surface)' : 'transparent' }}
+                    onClick={() => setExpandedManifestRoute(isOpen ? null : route.route_id)}
+                  >
+                    <div style={{ color: 'var(--muted)', flexShrink: 0 }}>
+                      {isOpen ? <ChevronDown size={15} strokeWidth={2} /> : <ChevronRight size={15} strokeWidth={2} />}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>{route.route_name}</div>
+                      {(route.plate_number || route.driver_name) && (
+                        <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 1 }}>
+                          {route.plate_number && <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{route.plate_number}</span>}
+                          {route.driver_name && <span> · {route.driver_name}</span>}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                      {waiting > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 8, fontSize: 11, fontWeight: 700, background: '#F1F5F9', color: '#475569' }}>
+                          {waiting} waiting
+                        </span>
+                      )}
+                      {onBus > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 8, fontSize: 11, fontWeight: 700, background: '#ECFDF5', color: '#065F46' }}>
+                          {onBus} on bus
+                        </span>
+                      )}
+                      {dropped > 0 && (
+                        <span style={{ padding: '2px 8px', borderRadius: 8, fontSize: 11, fontWeight: 700, background: '#EFF6FF', color: '#1E40AF' }}>
+                          {dropped} dropped
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Expanded student list */}
+                  {isOpen && (
+                    <div style={{ borderTop: '1px solid var(--border)', background: 'var(--surface)', padding: '8px 0 4px' }}>
+                      {route.students.map((s, si) => {
+                        const isDropped = !!s.dropped_at
+                        const isBoarded = !!s.boarded_at
+                        return (
+                          <div key={s.student_id} style={{
+                            display: 'flex', alignItems: 'center', gap: 10,
+                            padding: '8px 20px 8px 52px',
+                            borderBottom: si < route.students.length - 1 ? '1px solid var(--border)' : 'none',
+                            opacity: isDropped ? 0.65 : 1,
+                          }}>
+                            <div style={{ flexShrink: 0 }}>
+                              {isDropped
+                                ? <CheckCircle2 size={16} strokeWidth={2} color="#3B82F6" />
+                                : isBoarded
+                                ? <CheckCircle2 size={16} strokeWidth={2} color="#10B981" />
+                                : <Circle size={16} strokeWidth={1.5} color="#CBD5E1" />}
+                            </div>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--ink)' }}>{s.first_name} {s.last_name}</span>
+                              {s.stop_name && <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 6 }}><MapPin size={9} strokeWidth={2} style={{ display: 'inline' }} /> {s.stop_name}</span>}
+                            </div>
+                            <div style={{ fontSize: 11, textAlign: 'right', flexShrink: 0 }}>
+                              {isDropped && <span style={{ color: '#3B82F6', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 3 }}><Clock size={10} strokeWidth={2} /> Dropped {new Date(s.dropped_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>}
+                              {isBoarded && !isDropped && <span style={{ color: '#10B981', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 3 }}><Clock size={10} strokeWidth={2} /> Boarded {new Date(s.boarded_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>}
+                              {!isBoarded && <span style={{ color: 'var(--muted)' }}>Awaiting</span>}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* ── Student Assignments ─────────────────────────────────────── */}

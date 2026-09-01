@@ -9,6 +9,7 @@ import {
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
 import logo from '../../assets/pebbles-logo.svg'
+import HelpGuide from './HelpGuide'
 
 const adminNav = [
   { label: 'Overview', items: [
@@ -250,6 +251,8 @@ export default function Layout() {
       <main className="main-content" style={{ flex: 1, overflow: 'auto', padding: '24px 28px' }}>
         <Outlet />
       </main>
+
+      <HelpGuide />
 
       {/* Mobile bottom tab bar */}
       {tabItems.length > 0 && (

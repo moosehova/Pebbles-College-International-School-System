@@ -786,7 +786,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fp.*, s.first_name, s.last_name, s.student_number, s.user_id as student_user_id,
-             fi.fee_type, fi.amount_due,
+             fi.fee_type, fi.amount_due, fi.id as invoice_id,
              sc.name as school_name, sc.address as school_address
       FROM fee_payments fp
       JOIN students s ON s.id = fp.student_id
@@ -797,6 +797,14 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const zraSettings = await zra.getSettings(req.user.school_id);
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payment not found' });
+
+    const receiptItemsRes = await pool.query(
+      'SELECT description, amount FROM fee_invoice_items WHERE invoice_id = $1 ORDER BY sort_order, created_at',
+      [p.invoice_id]
+    );
+    const receiptLineItems = receiptItemsRes.rows.length > 0
+      ? receiptItemsRes.rows
+      : [{ description: p.fee_type, amount: p.amount_due }];
 
     if (!['admin', 'super_admin', 'finance'].includes(req.user.role)) {
       if (req.user.role === 'student') {
@@ -838,7 +846,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
 
     // ── Payment info card ────────────────────────────────
     const infoY = doc.y;
-    const infoH = 90;
+    const infoH = 68;
     doc.roundedRect(marginX, infoY, contentW, infoH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
 
     const field = (label, value, x, y, w) => {
@@ -850,9 +858,28 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     field('Date', new Date(p.payment_date).toLocaleDateString(), col2, infoY + 12, contentW / 2 - 24);
     field('Student', `${p.first_name} ${p.last_name} (${p.student_number})`, col1, infoY + 40, contentW / 2 - 24);
     field('Payment Method', p.payment_method, col2, infoY + 40, contentW / 2 - 24);
-    field('Fee Type', p.fee_type, col1, infoY + 68, contentW / 2 - 24);
 
-    doc.y = infoY + infoH + 24;
+    doc.y = infoY + infoH + 16;
+
+    // ── Line items table ──────────────────────────────────
+    const liTableTop = doc.y;
+    doc.rect(marginX, liTableTop, contentW, 22).fill(BRAND.navy);
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#FFFFFF');
+    doc.text('DESCRIPTION', marginX + 12, liTableTop + 7, { width: contentW * 0.6 });
+    doc.text('AMOUNT (ZMW)', marginX + contentW * 0.6, liTableTop + 7, { width: contentW * 0.4 - 12, align: 'right' });
+
+    let liCursor = liTableTop + 22;
+    receiptLineItems.forEach((item, idx) => {
+      const rowH = 28;
+      const bg = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
+      doc.rect(marginX, liCursor, contentW, rowH).fillAndStroke(bg, BRAND.border);
+      doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy)
+        .text(item.description, marginX + 12, liCursor + 8, { width: contentW * 0.6 });
+      doc.font('Helvetica-Bold').fillColor(BRAND.navy)
+        .text(`K ${parseFloat(item.amount).toLocaleString()}`, marginX + contentW * 0.6, liCursor + 8, { width: contentW * 0.4 - 12, align: 'right' });
+      liCursor += rowH;
+    });
+    doc.y = liCursor + 16;
 
     // ── Amount paid banner ────────────────────────────────
     const amtY = doc.y;

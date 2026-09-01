@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, User, Mail } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
@@ -11,10 +11,14 @@ export default function Staff() {
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [inviting, setInviting] = useState(null)
+  const [portalRoles, setPortalRoles] = useState([])
   const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', employment_type:'permanent', email:'', photo_url:'', portal_role:'' })
 
   useEffect(() => {
     api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
+    api.get('/roles').then(r => {
+      setPortalRoles(r.data.filter(role => !['parent', 'student'].includes(role.base_portal)))
+    }).catch(() => {})
   }, [])
 
   const handleCreate = async (e) => {
@@ -22,7 +26,7 @@ export default function Staff() {
     try {
       const res = await api.post('/staff', form)
       setStaff(prev => [res.data, ...prev])
-      toast.success(res.data.invite_sent ? 'Staff member added â€” invite email sent' : 'Staff member added')
+      toast.success(res.data.invite_sent ? 'Staff member added - invite email sent' : 'Staff member added')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to add staff member')
       return
@@ -111,12 +115,10 @@ export default function Staff() {
               <div className="form-group" style={{ maxWidth: 220 }}>
                 <label className="form-label">Portal Role</label>
                 <select className="form-control" value={form.portal_role} onChange={e=>setForm({...form,portal_role:e.target.value})}>
-                  <option value="">â€” No portal access â€”</option>
-                  <option value="teacher">Teacher</option>
-                  <option value="admin_officer">College Manager</option>
-                  <option value="librarian">Librarian</option>
-                  <option value="finance">Finance Officer</option>
-                  <option value="driver">Driver</option>
+                  <option value="">-- No portal access --</option>
+                  {portalRoles.map(r => (
+                    <option key={r.slug} value={r.slug}>{r.label}</option>
+                  ))}
                 </select>
               </div>
               <div className="flex gap-2">
@@ -158,7 +160,7 @@ export default function Staff() {
                     {s.user_id && (
                       <button className="btn btn-ghost btn-sm" disabled={inviting === s.id} onClick={e => handleResendInvite(s, e)} title="Resend invite email" style={{ gap:4, whiteSpace:'nowrap' }}>
                         <Mail size={12} strokeWidth={2} />
-                        {inviting === s.id ? 'Sendingâ€¦' : 'Invite'}
+                        {inviting === s.id ? 'Sending...' : 'Invite'}
                       </button>
                     )}
                   </td>

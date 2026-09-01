@@ -47,8 +47,11 @@ router.post('/login', [
   const { email, password } = req.body;
   try {
     const result = await pool.query(
-      `SELECT u.*, s.name as school_name FROM users u
+      `SELECT u.*, s.name as school_name,
+         COALESCE(r.base_portal, u.role) AS base_portal
+       FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
+       LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
        WHERE u.email = $1`, [email]
     );
     const user = result.rows[0];
@@ -68,7 +71,7 @@ router.post('/login', [
 
     const csrfToken = setAuthCookies(res, token);
     res.json({
-      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name },
+      user: { id: user.id, email: user.email, role: user.role, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name },
       csrfToken,
       // Vercel's edge proxy strips Set-Cookie from external backend responses,
       // so cookies never reach the browser. The JWT is returned in the body so
@@ -109,8 +112,11 @@ router.post('/demo-login', async (req, res) => {
 
   try {
     const result = await pool.query(
-      `SELECT u.*, s.name as school_name FROM users u
+      `SELECT u.*, s.name as school_name,
+         COALESCE(r.base_portal, u.role) AS base_portal
+       FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
+       LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
        WHERE u.email = $1`, [email]
     );
     const user = result.rows[0];
@@ -126,7 +132,7 @@ router.post('/demo-login', async (req, res) => {
 
     const csrfToken = setAuthCookies(res, token);
     res.json({
-      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, school_name: user.school_name },
+      user: { id: user.id, email: user.email, role: user.role, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name },
       csrfToken,
       token,
     });
@@ -247,8 +253,11 @@ router.post('/register-user', authenticate, authorize('admin', 'super_admin'), [
 router.get('/me', authenticate, async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT u.id, u.email, u.role, u.school_id, s.name as school_name
-       FROM users u LEFT JOIN schools s ON u.school_id = s.id
+      `SELECT u.id, u.email, u.role, u.school_id, s.name as school_name,
+         COALESCE(r.base_portal, u.role) AS base_portal
+       FROM users u
+       LEFT JOIN schools s ON u.school_id = s.id
+       LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
        WHERE u.id = $1`, [req.user.id]
     );
     // The frontend can't read the csrfToken cookie via document.cookie once

@@ -52,6 +52,7 @@ const adminNav = [
     { to: '/admin/reports',              label: 'Reports',         icon: BarChart3,     module: 'reports' },
     { to: '/admin/audit-log',            label: 'Audit Log',       icon: ShieldAlert,   module: 'audit' },
     { to: '/admin/settings/permissions', label: 'Role Permissions', icon: Shield },
+    { to: '/admin/settings/roles',       label: 'Manage Roles',    icon: UserCog },
   ]},
 ]
 
@@ -144,7 +145,9 @@ export default function Layout() {
   const { user, logout } = useAuth()
   const { canAccess } = usePermissions()
   const navigate = useNavigate()
-  const rawNav = navConfig[user?.role] || []
+  // Use base_portal to pick the nav — custom roles (e.g. 'bursar') inherit the
+  // nav of their base portal. Fall back to role for sessions without base_portal.
+  const rawNav = navConfig[user?.base_portal || user?.role] || []
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const handleLogout = () => { logout(); navigate('/login') }
@@ -160,7 +163,9 @@ export default function Layout() {
   const flatNavItems = nav.flatMap(s => s.items)
   const hasMoreTab = flatNavItems.length > 5
   const tabItems = hasMoreTab ? flatNavItems.slice(0, 4) : flatNavItems
-  const roleColor = roleColors[user?.role] || '#1C4ED8'
+  const roleColor = roleColors[user?.role] || roleColors[user?.base_portal] || '#1C4ED8'
+  // Show the role's display label if known, else show the raw role slug
+  const roleLabel = roleLabels[user?.role] || roleLabels[user?.base_portal] || user?.role || 'Staff'
 
   return (
     <div className="app-shell" style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
@@ -232,7 +237,7 @@ export default function Layout() {
             <div style={{ width: 32, height: 32, borderRadius: '50%', background: roleColors[user?.role] + '33', border: `1px solid ${roleColors[user?.role]}55`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff' }}>{initials}</div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ color: '#fff', fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</div>
-              <div style={{ color: 'rgba(255,255,255,.4)', fontSize: 10 }}>{roleLabels[user?.role]}</div>
+              <div style={{ color: 'rgba(255,255,255,.4)', fontSize: 10 }}>{roleLabel}</div>
             </div>
             <button onClick={handleLogout} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.4)', cursor: 'pointer', padding: 4, display: 'flex' }} title="Logout">
               <LogOut size={16} strokeWidth={2} />

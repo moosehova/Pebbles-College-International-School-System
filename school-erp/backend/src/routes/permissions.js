@@ -2,8 +2,8 @@ const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 
-// Default permissions for each configurable role.
-// admin / super_admin always get full access and are not stored here.
+// Sensible defaults for the built-in system roles. Any custom role not listed
+// here starts with all modules disabled — the admin must turn them on.
 const DEFAULTS = {
   admin_officer: {
     students:true, admissions:true, classes:true, promotions:true, attendance:true,
@@ -46,18 +46,31 @@ const DEFAULTS = {
   },
 };
 
-// GET /api/permissions — returns the merged defaults + stored config for the school
+// GET /api/permissions — returns merged defaults+stored config for all non-admin roles
+// Dynamically loads all roles for this school so custom roles are included.
 router.get('/', authenticate, authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const rows = await pool.query(
+    // Get all roles for this school excluding roles that always have full access
+    const rolesRes = await pool.query(`
+      SELECT slug, label FROM roles
+      WHERE school_id = $1
+        AND slug NOT IN ('super_admin', 'admin')
+        AND base_portal NOT IN ('parent', 'student')
+      ORDER BY is_system DESC, label ASC
+    `, [req.user.school_id]);
+
+    // Get stored overrides
+    const storedRes = await pool.query(
       'SELECT role, config FROM role_permissions WHERE school_id = $1',
       [req.user.school_id]
     );
-    // Merge stored config over defaults
+    const storedMap = Object.fromEntries(storedRes.rows.map(r => [r.role, r.config]));
+
     const result = {};
-    for (const [role, defaults] of Object.entries(DEFAULTS)) {
-      const stored = rows.rows.find(r => r.role === role)?.config || {};
-      result[role] = { ...defaults, ...stored };
+    for (const { slug, label } of rolesRes.rows) {
+      const defaults = DEFAULTS[slug] || {};
+      const stored = storedMap[slug] || {};
+      result[slug] = { _label: label, ...defaults, ...stored };
     }
     res.json(result);
   } catch (err) {
@@ -70,8 +83,15 @@ router.get('/', authenticate, authorize('admin', 'super_admin'), async (req, res
 router.patch('/:role/:module', authenticate, authorize('admin', 'super_admin'), async (req, res) => {
   const { role, module: mod } = req.params;
   const { enabled } = req.body;
-  if (!(role in DEFAULTS)) return res.status(400).json({ error: 'Unknown role' });
   if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be boolean' });
+
+  // Verify the role exists for this school
+  const roleCheck = await pool.query(
+    'SELECT 1 FROM roles WHERE school_id = $1 AND slug = $2',
+    [req.user.school_id, role]
+  );
+  if (!roleCheck.rows[0]) return res.status(400).json({ error: 'Unknown role' });
+
   try {
     await pool.query(`
       INSERT INTO role_permissions (school_id, role, config)
@@ -86,12 +106,13 @@ router.patch('/:role/:module', authenticate, authorize('admin', 'super_admin'), 
   }
 });
 
-// GET /api/permissions/my — returns the current user's module permissions (for non-admin roles)
+// GET /api/permissions/my — current user's module permissions
 router.get('/my', authenticate, async (req, res) => {
-  const { role, school_id } = req.user;
-  if (['admin', 'super_admin'].includes(role)) return res.json(null); // full access
-  const defaults = DEFAULTS[role];
-  if (!defaults) return res.json(null);
+  const { role, school_id, base_portal } = req.user;
+  if (['admin', 'super_admin'].includes(role) || ['admin', 'super_admin'].includes(base_portal)) {
+    return res.json(null); // full access
+  }
+  const defaults = DEFAULTS[role] || {};
   try {
     const row = await pool.query(
       'SELECT config FROM role_permissions WHERE school_id=$1 AND role=$2',

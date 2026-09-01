@@ -71,20 +71,26 @@ const KioskPage = lazy(() => import('./pages/Kiosk/index'))
 const AdminOshc = lazy(() => import('./pages/Admin/Oshc'))
 const ParentOshc = lazy(() => import('./pages/Parent/Oshc'))
 const Permissions = lazy(() => import('./pages/Admin/Permissions'))
+const Roles = lazy(() => import('./pages/Admin/Roles'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
   if (loading) return <div className="loading">Loading...</div>
   if (!user) return <Navigate to="/login" replace />
-  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />
+  // Check both the role slug and base_portal so custom roles (e.g. 'bursar' with
+  // base_portal='admin') pass through ProtectedRoute correctly.
+  if (roles && !roles.includes(user.role) && !roles.includes(user.base_portal)) {
+    return <Navigate to="/" replace />
+  }
   return children
 }
+
+const PORTAL_ROUTES = { admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', librarian: '/librarian', finance: '/finance' }
 
 function HomeRedirect() {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" />
-  const routes = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', admin_officer: '/admin', librarian: '/librarian', finance: '/finance' }
-  return <Navigate to={routes[user.role] || '/login'} />
+  return <Navigate to={PORTAL_ROUTES[user.base_portal || user.role] || '/login'} />
 }
 
 const SPLASH_MIN_VISIBLE_MS = 500
@@ -159,6 +165,7 @@ export default function App() {
           <Route path="reports" element={<Reports />} />
           <Route path="homework" element={<TeacherHomework />} />
           <Route path="settings/permissions" element={<Permissions />} />
+          <Route path="settings/roles" element={<Roles />} />
         </Route>
 
         {/* Redirect old admin-officer URL to /admin */}

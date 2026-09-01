@@ -47,11 +47,11 @@ async function runPatches(client) {
   // Widen the role constraint (finance added; receptionist renamed to admin_officer).
   // DROP the old constraint first so the UPDATE can set admin_officer freely,
   // then re-ADD with the new allowed values. All three run in sequence in one call.
+  // Drop the hardcoded role CHECK — roles are now managed via the roles table.
+  // The UPDATE fixes any legacy 'receptionist' slugs left over from before the rename.
   await client.query(`
     ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
     UPDATE users SET role = 'admin_officer' WHERE role = 'receptionist';
-    ALTER TABLE users ADD CONSTRAINT users_role_check
-      CHECK (role IN ('super_admin','admin','teacher','parent','student','driver','admin_officer','librarian','finance'));
   `);
   // Flip the demo finance user from 'admin' to the real 'finance' role.
   await client.query(`
@@ -257,6 +257,41 @@ async function runPatches(client) {
       config JSONB NOT NULL DEFAULT '{}',
       PRIMARY KEY (school_id, role)
     );
+  `);
+
+  // Dynamic roles table — replaces the hardcoded CHECK constraint.
+  // base_portal determines which frontend portal (/admin, /teacher, etc.) the role maps to.
+  // is_system rows are seeded automatically and cannot be deleted from the UI.
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS roles (
+      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
+      slug VARCHAR(50) NOT NULL,
+      label VARCHAR(100) NOT NULL,
+      base_portal VARCHAR(20) NOT NULL,
+      is_system BOOLEAN DEFAULT false,
+      created_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(school_id, slug)
+    );
+  `);
+
+  // Seed the 9 system roles for every school that doesn't have them yet.
+  await client.query(`
+    INSERT INTO roles (school_id, slug, label, base_portal, is_system)
+    SELECT s.id, r.slug, r.label, r.base_portal, true
+    FROM schools s
+    CROSS JOIN (VALUES
+      ('super_admin',   'Super Admin',      'admin'),
+      ('admin',         'Principal / Admin', 'admin'),
+      ('admin_officer', 'College Manager',  'admin'),
+      ('teacher',       'Teacher',          'teacher'),
+      ('parent',        'Parent',           'parent'),
+      ('student',       'Student',          'student'),
+      ('driver',        'Driver',           'driver'),
+      ('librarian',     'Librarian',        'librarian'),
+      ('finance',       'Finance Officer',  'finance')
+    ) AS r(slug, label, base_portal)
+    ON CONFLICT (school_id, slug) DO NOTHING;
   `);
 
   console.log('[migrate] Patches applied.');

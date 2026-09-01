@@ -5,7 +5,8 @@ import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
 import logo from '../assets/pebbles-logo.svg'
 
-const ROLE_ROUTES = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', admin_officer: '/admin', librarian: '/librarian', finance: '/finance' }
+// Keyed by base_portal — custom roles land on their base portal automatically
+const ROLE_ROUTES = { admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', librarian: '/librarian', finance: '/finance' }
 
 // email is only used as a fallback prefill if the server's Demo Mode is off —
 // the primary path (demoLogin) never sends or receives a password at all.
@@ -33,7 +34,7 @@ export default function Login() {
 
   const doLogin = async (email, password) => {
     const user = await login(email, password)
-    navigate(ROLE_ROUTES[user.role] || '/admin')
+    navigate(ROLE_ROUTES[user.base_portal || user.role] || '/admin')
     toast.success('Welcome back!')
   }
 
@@ -53,7 +54,7 @@ export default function Login() {
     setSelectedRole(r.role)
     try {
       const user = await demoLogin(r.role)
-      navigate(ROLE_ROUTES[user.role] || '/admin')
+      navigate(ROLE_ROUTES[user.base_portal || user.role] || '/admin')
       toast.success(`Signed in as ${r.label} (demo)`)
     } catch (err) {
       if (err.response?.status === 404) {

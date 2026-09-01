@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
@@ -55,7 +55,7 @@ export default function Login() {
             </div>
             <div className="form-group">
               <label className="form-label">Password</label>
-              <input ref={passwordRef} className="form-control" type="password" placeholder="••••••••" required
+              <input className="form-control" type="password" placeholder="••••••••" required
                 value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
             </div>
 

@@ -209,10 +209,11 @@ tbody tr:hover td { background: #FAFBFC; }
 
   .mobile-topbar {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: calc(12px + env(safe-area-inset-top)) 16px 12px; background: var(--card); border-bottom: 1px solid var(--border);
+    padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+    background: var(--sidebar); border-bottom: 1px solid rgba(255,255,255,.06);
     flex-shrink: 0;
   }
-  .mobile-menu-btn { background: none; border: none; color: var(--ink); cursor: pointer; padding: 6px; display: flex; }
+  .mobile-menu-btn { background: none; border: none; cursor: pointer; padding: 6px; display: flex; }
 
   .sidebar-overlay {
     display: block; position: fixed; inset: 0; background: rgba(15,23,42,.5); z-index: 40;

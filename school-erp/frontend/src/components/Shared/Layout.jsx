@@ -167,7 +167,10 @@ export default function Layout() {
     items: section.items.filter(item => canAccess(item.module)),
   })).filter(section => section.items.length > 0)
 
-  const initials = user?.email?.slice(0, 2).toUpperCase() || 'U'
+  const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email || 'User'
+  const initials = user?.first_name
+    ? (user.first_name[0] + (user.last_name?.[0] || '')).toUpperCase()
+    : (user?.email?.slice(0, 2).toUpperCase() || 'U')
   const flatNavItems = nav.flatMap(s => s.items)
   const hasMoreTab = flatNavItems.length > 5
   const tabItems = hasMoreTab ? flatNavItems.slice(0, 4) : flatNavItems
@@ -179,13 +182,21 @@ export default function Layout() {
     <div className="app-shell" style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
       {/* Mobile topbar */}
       <div className="mobile-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <img src={logo} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>Pebbles College</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ width: 30, height: 30, borderRadius: 8, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 4, flexShrink: 0 }}>
+            <img src={logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          </div>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#fff', lineHeight: 1.2 }}>Pebbles College</div>
+            <div style={{ fontSize: 10, color: 'rgba(255,255,255,.45)', letterSpacing: '.04em', textTransform: 'uppercase' }}>{roleLabel}</div>
+          </div>
         </div>
-        <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
-          <Menu size={20} strokeWidth={2} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ width: 28, height: 28, borderRadius: '50%', background: roleColor + '33', border: `1.5px solid ${roleColor}66`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff' }}>{initials}</div>
+          <button className="mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu" style={{ color: 'rgba(255,255,255,.7)' }}>
+            <Menu size={20} strokeWidth={2} />
+          </button>
+        </div>
       </div>
 
       {sidebarOpen && <div className="sidebar-overlay" onClick={closeSidebar} />}
@@ -244,7 +255,7 @@ export default function Layout() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ width: 32, height: 32, borderRadius: '50%', background: roleColors[user?.role] + '33', border: `1px solid ${roleColors[user?.role]}55`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff' }}>{initials}</div>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ color: '#fff', fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</div>
+              <div style={{ color: '#fff', fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName}</div>
               <div style={{ color: 'rgba(255,255,255,.4)', fontSize: 10 }}>{roleLabel}</div>
             </div>
             <button onClick={handleLogout} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.4)', cursor: 'pointer', padding: 4, display: 'flex' }} title="Logout">

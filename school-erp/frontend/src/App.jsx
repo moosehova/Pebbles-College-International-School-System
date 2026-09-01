@@ -8,6 +8,7 @@ import { ConfirmProvider } from './context/ConfirmContext'
 import { PermissionsProvider } from './context/PermissionsContext'
 import Layout from './components/Shared/Layout'
 import UpdateBanner from './components/UpdateBanner'
+import ErrorBoundary from './components/Shared/ErrorBoundary'
 // Login/password pages stay eager — they're on the critical path for every
 // unauthenticated visit and are tiny. Everything behind a role (Admin/
 // Teacher/Parent/Student/Driver) is lazy-loaded per route so the initial
@@ -124,6 +125,7 @@ export default function App() {
       <PdfPreviewProvider>
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
       <UpdateBanner />
+      <ErrorBoundary>
       <Suspense fallback={<div className="loading">Loading...</div>}>
       <Routes>
         <Route path="/login" element={<Login />} />
@@ -236,6 +238,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
       </Suspense>
+      </ErrorBoundary>
       </PdfPreviewProvider>
       </ConfirmProvider>
       </PermissionsProvider>

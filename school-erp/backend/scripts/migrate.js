@@ -250,6 +250,13 @@ async function runPatches(client) {
     CREATE INDEX IF NOT EXISTS idx_hw_submissions_student ON homework_submissions(student_id);
   `);
 
+  // Add name/phone fields to users for the User Management page.
+  await client.query(`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name VARCHAR(80);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name  VARCHAR(80);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone      VARCHAR(30);
+  `);
+
   await client.query(`
     CREATE TABLE IF NOT EXISTS role_permissions (
       school_id UUID REFERENCES schools(id) ON DELETE CASCADE,

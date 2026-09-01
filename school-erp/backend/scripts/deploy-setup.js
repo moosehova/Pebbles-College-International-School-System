@@ -25,6 +25,13 @@ function run(script) {
 
 run('migrate.js');
 
+// One-shot wipe: set TRUNCATE_DEMO=true in Vercel env vars, deploy once to
+// clear all demo data, then remove the flag and redeploy for a clean start.
+if (process.env.TRUNCATE_DEMO === 'true') {
+  console.log('[deploy] TRUNCATE_DEMO=true — wiping all demo data for a clean production start...');
+  run('truncate-all.js');
+}
+
 if (process.env.DEMO_MODE === 'true') {
   console.log('[deploy] DEMO_MODE=true — ensuring demo accounts and dataset exist.');
   run('fix-demo-emails.js');

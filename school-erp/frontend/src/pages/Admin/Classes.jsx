@@ -1,20 +1,31 @@
 import { useState, useEffect } from 'react'
-import { X } from 'lucide-react'
+import { X, CheckCircle, Circle, Plus } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 
 export default function Classes() {
+  const [academicYears, setAcademicYears] = useState([])
+  const [terms, setTerms] = useState([])
   const [gradeLevels, setGradeLevels] = useState([])
   const [subjects, setSubjects] = useState([])
   const [classes, setClasses] = useState([])
   const [staff, setStaff] = useState([])
   const [loading, setLoading] = useState(true)
 
+  const [yearForm, setYearForm] = useState({ name: '', start_date: '', end_date: '' })
+  const [showYearForm, setShowYearForm] = useState(false)
+  const [termForm, setTermForm] = useState({ name: '', start_date: '', end_date: '', academic_year_id: '' })
+  const [showTermForm, setShowTermForm] = useState(false)
   const [gradeForm, setGradeForm] = useState({ name: '', sort_order: '' })
   const [subjectForm, setSubjectForm] = useState({ name: '', code: '', department: '' })
   const [classForm, setClassForm] = useState({ name: '', grade_level_id: '', capacity: 40 })
 
+  const currentYear = academicYears.find(y => y.is_current)
+  const currentTerm = terms.find(t => t.is_current)
+
   const load = () => {
+    api.get('/classes/academic-years').then(r => setAcademicYears(r.data)).catch(() => setAcademicYears([]))
+    api.get('/classes/terms').then(r => setTerms(r.data)).catch(() => setTerms([]))
     api.get('/classes/grade-levels').then(r => setGradeLevels(r.data)).catch(() => setGradeLevels([]))
     api.get('/classes/subjects').then(r => setSubjects(r.data)).catch(() => setSubjects([]))
     api.get('/classes').then(r => setClasses(r.data)).catch(() => setClasses([])).finally(() => setLoading(false))
@@ -22,6 +33,37 @@ export default function Classes() {
   }
 
   useEffect(() => { load() }, [])
+
+  const handleCreateYear = async (e) => {
+    e.preventDefault()
+    try {
+      await api.post('/classes/academic-years', yearForm)
+      toast.success('Academic year created — Term 1 added automatically')
+      setYearForm({ name: '', start_date: '', end_date: '' })
+      setShowYearForm(false)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to create academic year') }
+  }
+
+  const handleCreateTerm = async (e) => {
+    e.preventDefault()
+    if (!termForm.academic_year_id) return toast.error('Select an academic year first')
+    try {
+      await api.post('/classes/terms', termForm)
+      toast.success('Term added')
+      setTermForm({ name: '', start_date: '', end_date: '', academic_year_id: '' })
+      setShowTermForm(false)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add term') }
+  }
+
+  const handleSetCurrentTerm = async (termId) => {
+    try {
+      await api.put(`/classes/terms/${termId}/set-current`)
+      toast.success('Current term updated')
+      load()
+    } catch { toast.error('Failed to update current term') }
+  }
 
   const handleAssignFormTeacher = async (classId, formTeacherId) => {
     try {
@@ -61,6 +103,7 @@ export default function Classes() {
 
   const handleAddClass = async (e) => {
     e.preventDefault()
+    if (!currentYear) return toast.error('Create an academic year first before adding classes')
     try {
       await api.post('/classes', classForm)
       toast.success('Class created')
@@ -81,7 +124,132 @@ export default function Classes() {
     <div>
       <div className="page-header">
         <h1 className="page-title">Classes & Subjects</h1>
-        <p className="page-subtitle">Academic structure — grade levels, subjects, class sections</p>
+        <p className="page-subtitle">Set up your academic year, grade levels, class sections, and subjects</p>
+      </div>
+
+      {/* Setup status banner */}
+      {(!currentYear || !currentTerm) && (
+        <div className="alert alert-info mb-4" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+          <strong style={{ fontSize: 14 }}>⚠️ Complete setup before adding students or fees</strong>
+          <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            <span style={{ color: currentYear ? 'var(--green)' : 'var(--amber)' }}>
+              {currentYear ? `✓ Academic Year: ${currentYear.name}` : '✗ No academic year set'}
+            </span>
+            <span style={{ color: currentTerm ? 'var(--green)' : 'var(--amber)' }}>
+              {currentTerm ? `✓ Current Term: ${currentTerm.name}` : '✗ No current term set'}
+            </span>
+            <span style={{ color: gradeLevels.length ? 'var(--green)' : 'var(--amber)' }}>
+              {gradeLevels.length ? `✓ ${gradeLevels.length} grade level(s)` : '✗ No grade levels'}
+            </span>
+            <span style={{ color: classes.length ? 'var(--green)' : 'var(--amber)' }}>
+              {classes.length ? `✓ ${classes.length} class(es)` : '✗ No classes'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Academic Years */}
+      <div className="card mb-4">
+        <div className="card-header">
+          <span className="card-title">Academic Years</span>
+          <button className="btn btn-primary btn-sm" onClick={() => setShowYearForm(v => !v)}>
+            <Plus size={14} strokeWidth={2.5} /> New Year
+          </button>
+        </div>
+        <div className="card-body">
+          {showYearForm && (
+            <form onSubmit={handleCreateYear} style={{ background: 'var(--bg)', borderRadius: 8, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Year Name *</label>
+                  <input className="form-control" placeholder="e.g. 2026" required value={yearForm.name} onChange={e => setYearForm({ ...yearForm, name: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Start Date *</label>
+                  <input className="form-control" type="date" required value={yearForm.start_date} onChange={e => setYearForm({ ...yearForm, start_date: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">End Date *</label>
+                  <input className="form-control" type="date" required value={yearForm.end_date} onChange={e => setYearForm({ ...yearForm, end_date: e.target.value })} />
+                </div>
+              </div>
+              <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>Term 1 is created automatically. Add Term 2 and 3 below after creating the year.</p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="submit" className="btn btn-primary btn-sm">Create Academic Year</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowYearForm(false)}>Cancel</button>
+              </div>
+            </form>
+          )}
+          {academicYears.length === 0 ? (
+            <p className="text-muted text-sm">No academic years yet. Create one above to get started.</p>
+          ) : (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {academicYears.map(y => (
+                <div key={y.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 20, background: y.is_current ? 'var(--blue)' : 'var(--bg)', border: '1px solid var(--border)', fontSize: 13, fontWeight: 600, color: y.is_current ? '#fff' : 'var(--ink)' }}>
+                  {y.is_current ? <CheckCircle size={14} strokeWidth={2.5} /> : <Circle size={14} strokeWidth={1.5} />}
+                  {y.name}
+                  {y.is_current && <span style={{ fontSize: 10, opacity: .8, fontWeight: 400 }}>current</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Terms */}
+      <div className="card mb-4">
+        <div className="card-header">
+          <span className="card-title">Terms</span>
+          {academicYears.length > 0 && (
+            <button className="btn btn-primary btn-sm" onClick={() => setShowTermForm(v => !v)}>
+              <Plus size={14} strokeWidth={2.5} /> Add Term
+            </button>
+          )}
+        </div>
+        <div className="card-body">
+          {showTermForm && (
+            <form onSubmit={handleCreateTerm} style={{ background: 'var(--bg)', borderRadius: 8, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Academic Year *</label>
+                  <select className="form-control" required value={termForm.academic_year_id} onChange={e => setTermForm({ ...termForm, academic_year_id: e.target.value })}>
+                    <option value="">Select year</option>
+                    {academicYears.map(y => <option key={y.id} value={y.id}>{y.name}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Term Name *</label>
+                  <input className="form-control" placeholder="e.g. Term 2" required value={termForm.name} onChange={e => setTermForm({ ...termForm, name: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Start Date</label>
+                  <input className="form-control" type="date" value={termForm.start_date} onChange={e => setTermForm({ ...termForm, start_date: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">End Date</label>
+                  <input className="form-control" type="date" value={termForm.end_date} onChange={e => setTermForm({ ...termForm, end_date: e.target.value })} />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="submit" className="btn btn-primary btn-sm">Add Term</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowTermForm(false)}>Cancel</button>
+              </div>
+            </form>
+          )}
+          {terms.length === 0 ? (
+            <p className="text-muted text-sm">No terms yet. Create an academic year first — Term 1 is added automatically.</p>
+          ) : (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {terms.map(t => (
+                <button key={t.id} onClick={() => !t.is_current && handleSetCurrentTerm(t.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 20, background: t.is_current ? 'var(--green)' : 'var(--bg)', border: '1px solid var(--border)', fontSize: 13, fontWeight: 600, color: t.is_current ? '#fff' : 'var(--ink)', cursor: t.is_current ? 'default' : 'pointer' }}>
+                  {t.is_current ? <CheckCircle size={14} strokeWidth={2.5} /> : <Circle size={14} strokeWidth={1.5} />}
+                  {t.name}
+                  {t.is_current ? <span style={{ fontSize: 10, opacity: .8, fontWeight: 400 }}>current</span> : <span style={{ fontSize: 10, color: 'var(--muted)', fontWeight: 400 }}>click to set</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid-2">
@@ -89,7 +257,7 @@ export default function Classes() {
           <div className="card-header"><span className="card-title">Grade Levels</span></div>
           <div className="card-body">
             <form onSubmit={handleAddGrade} className="flex gap-2 mb-4">
-              <input className="form-control" style={{ flex: 1, minWidth: 0 }} placeholder="e.g. Grade 8" required value={gradeForm.name} onChange={e => setGradeForm({ ...gradeForm, name: e.target.value })} />
+              <input className="form-control" style={{ flex: 1, minWidth: 0 }} placeholder="e.g. Year 1" required value={gradeForm.name} onChange={e => setGradeForm({ ...gradeForm, name: e.target.value })} />
               <input className="form-control" type="number" placeholder="Order" style={{ maxWidth: 90 }} value={gradeForm.sort_order} onChange={e => setGradeForm({ ...gradeForm, sort_order: e.target.value })} />
               <button className="btn btn-primary btn-sm" type="submit">Add</button>
             </form>
@@ -130,6 +298,9 @@ export default function Classes() {
       <div className="card mb-4">
         <div className="card-header"><span className="card-title">New Class Section</span></div>
         <div className="card-body">
+          {!currentYear && (
+            <p className="text-muted text-sm mb-4" style={{ color: 'var(--amber)' }}>⚠️ Create an academic year above before adding classes.</p>
+          )}
           <form onSubmit={handleAddClass}>
             <div className="form-row">
               <div className="form-group">
@@ -139,19 +310,21 @@ export default function Classes() {
                   {gradeLevels.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>
               </div>
-              <div className="form-group"><label className="form-label">Section Name *</label><input className="form-control" placeholder="e.g. 8A" required value={classForm.name} onChange={e => setClassForm({ ...classForm, name: e.target.value })} /></div>
+              <div className="form-group"><label className="form-label">Section Name *</label><input className="form-control" placeholder="e.g. Year 1A" required value={classForm.name} onChange={e => setClassForm({ ...classForm, name: e.target.value })} /></div>
+              <div className="form-group" style={{ maxWidth: 120 }}>
+                <label className="form-label">Capacity</label>
+                <input className="form-control" type="number" min={1} value={classForm.capacity} onChange={e => setClassForm({ ...classForm, capacity: e.target.value })} />
+              </div>
             </div>
-            <div className="form-group" style={{ maxWidth: 160 }}>
-              <label className="form-label">Capacity</label>
-              <input className="form-control" type="number" min={1} value={classForm.capacity} onChange={e => setClassForm({ ...classForm, capacity: e.target.value })} />
-            </div>
-            <button type="submit" className="btn btn-primary">Create class</button>
+            <button type="submit" className="btn btn-primary" disabled={!currentYear}>Create class</button>
           </form>
         </div>
       </div>
 
       <div className="card">
-        <div className="card-header"><span className="card-title">Classes</span></div>
+        <div className="card-header"><span className="card-title">Classes</span>
+          {currentYear && <span className="badge badge-blue" style={{ fontSize: 11 }}>{currentYear.name}</span>}
+        </div>
         <div className="table-wrap">
           <table style={{ minWidth: 500 }}>
             <thead><tr><th>Section</th><th>Grade</th><th>Enrolled</th><th>Capacity</th><th>Form Teacher</th><th></th></tr></thead>

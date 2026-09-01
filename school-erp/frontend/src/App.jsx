@@ -1,5 +1,5 @@
 import { useEffect, lazy, Suspense } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -11,70 +11,98 @@ import UpdateBanner from './components/UpdateBanner'
 import ErrorBoundary from './components/Shared/ErrorBoundary'
 import PWAInstallPrompt from './components/Shared/PWAInstallPrompt'
 // Login/password pages stay eager — they're on the critical path for every
-// unauthenticated visit and are tiny. Everything behind a role (Admin/
-// Teacher/Parent/Student/Driver) is lazy-loaded per route so the initial
-// bundle only ships the code for the page actually being viewed.
+// unauthenticated visit and are tiny. Everything behind a role is lazy-loaded.
 import Login from './pages/Login'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 
-const AdminDashboard = lazy(() => import('./pages/Admin/Dashboard'))
+// After a new Vercel deploy, old JS chunk filenames no longer exist. If a lazy
+// import gets a 404/network error, reload once to fetch the updated manifest.
+function lazyWithRetry(factory) {
+  return lazy(() =>
+    factory().catch((err) => {
+      const key = 'chunk-reload-' + factory.toString().slice(0, 60)
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1')
+        window.location.reload()
+        return new Promise(() => {}) // suspend until reload
+      }
+      throw err // second failure — show error boundary
+    })
+  )
+}
+
+const AdminDashboard = lazyWithRetry(() => import('./pages/Admin/Dashboard'))
 const Students = lazy(() => import('./pages/Admin/Students'))
 const Staff = lazy(() => import('./pages/Admin/Staff'))
 const Fees = lazy(() => import('./pages/Admin/Fees'))
 const Payroll = lazy(() => import('./pages/Admin/Payroll'))
-const Admissions = lazy(() => import('./pages/Admin/Admissions'))
-const Attendance = lazy(() => import('./pages/Admin/Attendance'))
-const Grades = lazy(() => import('./pages/Admin/Grades'))
-const Timetable = lazy(() => import('./pages/Admin/Timetable'))
-const Notices = lazy(() => import('./pages/Admin/Notices'))
-const Library = lazy(() => import('./pages/Admin/Library'))
-const Classes = lazy(() => import('./pages/Admin/Classes'))
-const Promotions = lazy(() => import('./pages/Admin/Promotions'))
-const Calendar = lazy(() => import('./pages/Admin/Calendar'))
-const ZraSmartInvoice = lazy(() => import('./pages/Admin/ZraSmartInvoice'))
-const AuditLog = lazy(() => import('./pages/Admin/AuditLog'))
-const StaffAttendance = lazy(() => import('./pages/Admin/StaffAttendance'))
-const TeacherDashboard = lazy(() => import('./pages/Teacher/Dashboard'))
-const TeacherMyStudents = lazy(() => import('./pages/Teacher/MyStudents'))
-const TeacherAttendance = lazy(() => import('./pages/Teacher/Attendance'))
-const TeacherGrades = lazy(() => import('./pages/Teacher/Grades'))
-const ParentDashboard = lazy(() => import('./pages/Parent/Dashboard'))
-const ParentGrades = lazy(() => import('./pages/Parent/Grades'))
-const ParentAttendance = lazy(() => import('./pages/Parent/Attendance'))
-const ParentFees = lazy(() => import('./pages/Parent/Fees'))
-const ParentNotices = lazy(() => import('./pages/Parent/Notices'))
-const StudentDashboard = lazy(() => import('./pages/Student/Dashboard'))
-const StudentGrades = lazy(() => import('./pages/Student/Grades'))
-const StudentAttendance = lazy(() => import('./pages/Student/Attendance'))
-const StudentTimetable = lazy(() => import('./pages/Student/Timetable'))
-const StudentNotices = lazy(() => import('./pages/Student/Notices'))
-const Transport = lazy(() => import('./pages/Admin/Transport'))
-const ParentTransport = lazy(() => import('./pages/Parent/Transport'))
-const DriverDashboard = lazy(() => import('./pages/Driver/Dashboard'))
-const StudentProfile = lazy(() => import('./pages/Admin/StudentProfile'))
-const StaffProfile = lazy(() => import('./pages/Admin/StaffProfile'))
-const Leave = lazy(() => import('./pages/Admin/Leave'))
-const TeacherLeave = lazy(() => import('./pages/Teacher/Leave'))
-const StaffDocuments = lazy(() => import('./pages/Admin/StaffDocuments'))
-const StaffRecords = lazy(() => import('./pages/Admin/StaffRecords'))
-const Expenses = lazy(() => import('./pages/Admin/Expenses'))
-const ChartOfAccounts = lazy(() => import('./pages/Admin/ChartOfAccounts'))
-const JournalEntries = lazy(() => import('./pages/Admin/JournalEntries'))
-const IncomeExpenditure = lazy(() => import('./pages/Admin/IncomeExpenditure'))
-const Reports = lazy(() => import('./pages/Admin/Reports'))
-const StudentTransport = lazy(() => import('./pages/Student/Transport'))
-const TeacherHomework = lazy(() => import('./pages/Teacher/Homework'))
-const StudentHomework = lazy(() => import('./pages/Student/Homework'))
-const ParentHomework = lazy(() => import('./pages/Parent/Homework'))
-const ReceptionistDashboard = lazy(() => import('./pages/Receptionist/Dashboard'))
-const KioskSetup = lazy(() => import('./pages/Admin/KioskSetup'))
-const KioskPage = lazy(() => import('./pages/Kiosk/index'))
-const AdminOshc = lazy(() => import('./pages/Admin/Oshc'))
-const ParentOshc = lazy(() => import('./pages/Parent/Oshc'))
-const Permissions = lazy(() => import('./pages/Admin/Permissions'))
-const Roles = lazy(() => import('./pages/Admin/Roles'))
-const UserManagement = lazy(() => import('./pages/Admin/Users'))
+const Admissions = lazyWithRetry(() => import('./pages/Admin/Admissions'))
+const Attendance = lazyWithRetry(() => import('./pages/Admin/Attendance'))
+const Grades = lazyWithRetry(() => import('./pages/Admin/Grades'))
+const Timetable = lazyWithRetry(() => import('./pages/Admin/Timetable'))
+const Notices = lazyWithRetry(() => import('./pages/Admin/Notices'))
+const Library = lazyWithRetry(() => import('./pages/Admin/Library'))
+const Classes = lazyWithRetry(() => import('./pages/Admin/Classes'))
+const Promotions = lazyWithRetry(() => import('./pages/Admin/Promotions'))
+const Calendar = lazyWithRetry(() => import('./pages/Admin/Calendar'))
+const ZraSmartInvoice = lazyWithRetry(() => import('./pages/Admin/ZraSmartInvoice'))
+const AuditLog = lazyWithRetry(() => import('./pages/Admin/AuditLog'))
+const StaffAttendance = lazyWithRetry(() => import('./pages/Admin/StaffAttendance'))
+const TeacherDashboard = lazyWithRetry(() => import('./pages/Teacher/Dashboard'))
+const TeacherMyStudents = lazyWithRetry(() => import('./pages/Teacher/MyStudents'))
+const TeacherAttendance = lazyWithRetry(() => import('./pages/Teacher/Attendance'))
+const TeacherGrades = lazyWithRetry(() => import('./pages/Teacher/Grades'))
+const ParentDashboard = lazyWithRetry(() => import('./pages/Parent/Dashboard'))
+const ParentGrades = lazyWithRetry(() => import('./pages/Parent/Grades'))
+const ParentAttendance = lazyWithRetry(() => import('./pages/Parent/Attendance'))
+const ParentFees = lazyWithRetry(() => import('./pages/Parent/Fees'))
+const ParentNotices = lazyWithRetry(() => import('./pages/Parent/Notices'))
+const StudentDashboard = lazyWithRetry(() => import('./pages/Student/Dashboard'))
+const StudentGrades = lazyWithRetry(() => import('./pages/Student/Grades'))
+const StudentAttendance = lazyWithRetry(() => import('./pages/Student/Attendance'))
+const StudentTimetable = lazyWithRetry(() => import('./pages/Student/Timetable'))
+const StudentNotices = lazyWithRetry(() => import('./pages/Student/Notices'))
+const Transport = lazyWithRetry(() => import('./pages/Admin/Transport'))
+const ParentTransport = lazyWithRetry(() => import('./pages/Parent/Transport'))
+const DriverDashboard = lazyWithRetry(() => import('./pages/Driver/Dashboard'))
+const StudentProfile = lazyWithRetry(() => import('./pages/Admin/StudentProfile'))
+const StaffProfile = lazyWithRetry(() => import('./pages/Admin/StaffProfile'))
+const Leave = lazyWithRetry(() => import('./pages/Admin/Leave'))
+const TeacherLeave = lazyWithRetry(() => import('./pages/Teacher/Leave'))
+const StaffDocuments = lazyWithRetry(() => import('./pages/Admin/StaffDocuments'))
+const StaffRecords = lazyWithRetry(() => import('./pages/Admin/StaffRecords'))
+const Expenses = lazyWithRetry(() => import('./pages/Admin/Expenses'))
+const ChartOfAccounts = lazyWithRetry(() => import('./pages/Admin/ChartOfAccounts'))
+const JournalEntries = lazyWithRetry(() => import('./pages/Admin/JournalEntries'))
+const IncomeExpenditure = lazyWithRetry(() => import('./pages/Admin/IncomeExpenditure'))
+const Reports = lazyWithRetry(() => import('./pages/Admin/Reports'))
+const StudentTransport = lazyWithRetry(() => import('./pages/Student/Transport'))
+const TeacherHomework = lazyWithRetry(() => import('./pages/Teacher/Homework'))
+const StudentHomework = lazyWithRetry(() => import('./pages/Student/Homework'))
+const ParentHomework = lazyWithRetry(() => import('./pages/Parent/Homework'))
+const ReceptionistDashboard = lazyWithRetry(() => import('./pages/Receptionist/Dashboard'))
+const KioskSetup = lazyWithRetry(() => import('./pages/Admin/KioskSetup'))
+const KioskPage = lazyWithRetry(() => import('./pages/Kiosk/index'))
+const AdminOshc = lazyWithRetry(() => import('./pages/Admin/Oshc'))
+const ParentOshc = lazyWithRetry(() => import('./pages/Parent/Oshc'))
+const Permissions = lazyWithRetry(() => import('./pages/Admin/Permissions'))
+const Roles = lazyWithRetry(() => import('./pages/Admin/Roles'))
+const UserManagement = lazyWithRetry(() => import('./pages/Admin/Users'))
+
+// Inner component — needs to live inside BrowserRouter so useLocation works.
+// Passes the current pathname as resetKey so the ErrorBoundary clears its
+// error state every time the user navigates to a different page.
+function AppRoutes() {
+  const location = useLocation()
+  return (
+    <ErrorBoundary resetKey={location.pathname}>
+      <Suspense fallback={<div className="loading">Loading...</div>}>
+        <AllRoutes />
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -94,6 +122,121 @@ function HomeRedirect() {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" />
   return <Navigate to={PORTAL_ROUTES[user.base_portal || user.role] || '/login'} />
+}
+
+function AllRoutes() {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/kiosk" element={<KioskPage />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/" element={<HomeRedirect />} />
+
+      {/* Admin & College Manager */}
+      <Route path="/admin" element={<ProtectedRoute roles={['admin','super_admin','admin_officer']}><Layout /></ProtectedRoute>}>
+        <Route index element={<AdminDashboard />} />
+        <Route path="students" element={<Students />} />
+        <Route path="students/:id" element={<StudentProfile />} />
+        <Route path="staff" element={<Staff />} />
+        <Route path="staff/:id" element={<StaffProfile />} />
+        <Route path="fees" element={<Fees />} />
+        <Route path="payroll" element={<Payroll />} />
+        <Route path="admissions" element={<Admissions />} />
+        <Route path="attendance" element={<Attendance />} />
+        <Route path="grades" element={<Grades />} />
+        <Route path="timetable" element={<Timetable />} />
+        <Route path="notices" element={<Notices />} />
+        <Route path="library" element={<Library />} />
+        <Route path="classes" element={<Classes />} />
+        <Route path="promotions" element={<Promotions />} />
+        <Route path="calendar" element={<Calendar />} />
+        <Route path="staff-attendance" element={<StaffAttendance />} />
+        <Route path="transport" element={<Transport />} />
+        <Route path="leave" element={<Leave />} />
+        <Route path="staff-documents" element={<StaffDocuments />} />
+        <Route path="staff-records" element={<StaffRecords />} />
+        <Route path="expenses" element={<Expenses />} />
+        <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
+        <Route path="journal-entries" element={<JournalEntries />} />
+        <Route path="income-expenditure" element={<IncomeExpenditure />} />
+        <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
+        <Route path="kiosk-setup" element={<KioskSetup />} />
+        <Route path="oshc" element={<AdminOshc />} />
+        <Route path="audit-log" element={<AuditLog />} />
+        <Route path="reports" element={<Reports />} />
+        <Route path="homework" element={<TeacherHomework />} />
+        <Route path="settings/permissions" element={<Permissions />} />
+        <Route path="settings/roles" element={<Roles />} />
+        <Route path="users" element={<UserManagement />} />
+      </Route>
+
+      {/* Redirect old admin-officer URL to /admin */}
+      <Route path="/admin-officer/*" element={<Navigate to="/admin" replace />} />
+
+      {/* Teacher */}
+      <Route path="/teacher" element={<ProtectedRoute roles={['teacher','admin']}><Layout /></ProtectedRoute>}>
+        <Route index element={<TeacherDashboard />} />
+        <Route path="my-students" element={<TeacherMyStudents />} />
+        <Route path="attendance" element={<TeacherAttendance />} />
+        <Route path="grades" element={<TeacherGrades />} />
+        <Route path="leave" element={<TeacherLeave />} />
+        <Route path="calendar" element={<Calendar />} />
+        <Route path="homework" element={<TeacherHomework />} />
+      </Route>
+
+      {/* Parent */}
+      <Route path="/parent" element={<ProtectedRoute roles={['parent','admin']}><Layout /></ProtectedRoute>}>
+        <Route index element={<ParentDashboard />} />
+        <Route path="grades" element={<ParentGrades />} />
+        <Route path="attendance" element={<ParentAttendance />} />
+        <Route path="fees" element={<ParentFees />} />
+        <Route path="notices" element={<ParentNotices />} />
+        <Route path="transport" element={<ParentTransport />} />
+        <Route path="homework" element={<ParentHomework />} />
+        <Route path="oshc" element={<ParentOshc />} />
+      </Route>
+
+      {/* Librarian */}
+      <Route path="/librarian" element={<ProtectedRoute roles={['librarian','admin','super_admin']}><Layout /></ProtectedRoute>}>
+        <Route index element={<Library />} />
+        <Route path="library" element={<Library />} />
+        <Route path="students" element={<Students />} />
+        <Route path="students/:id" element={<StudentProfile />} />
+      </Route>
+
+      {/* Finance */}
+      <Route path="/finance" element={<ProtectedRoute roles={['finance']}><Layout /></ProtectedRoute>}>
+        <Route index element={<Navigate to="/finance/fees" replace />} />
+        <Route path="fees" element={<Fees />} />
+        <Route path="payroll" element={<Payroll />} />
+        <Route path="expenses" element={<Expenses />} />
+        <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
+        <Route path="journal-entries" element={<JournalEntries />} />
+        <Route path="income-expenditure" element={<IncomeExpenditure />} />
+        <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
+        <Route path="reports" element={<Reports />} />
+      </Route>
+
+      {/* Driver */}
+      <Route path="/driver" element={<ProtectedRoute roles={['driver']}><Layout /></ProtectedRoute>}>
+        <Route index element={<DriverDashboard />} />
+      </Route>
+
+      {/* Student */}
+      <Route path="/student" element={<ProtectedRoute roles={['student','admin']}><Layout /></ProtectedRoute>}>
+        <Route index element={<StudentDashboard />} />
+        <Route path="grades" element={<StudentGrades />} />
+        <Route path="attendance" element={<StudentAttendance />} />
+        <Route path="timetable" element={<StudentTimetable />} />
+        <Route path="notices" element={<StudentNotices />} />
+        <Route path="transport" element={<StudentTransport />} />
+        <Route path="homework" element={<StudentHomework />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" />} />
+    </Routes>
+  )
 }
 
 const SPLASH_MIN_VISIBLE_MS = 500
@@ -127,120 +270,7 @@ export default function App() {
       <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
       <UpdateBanner />
       <PWAInstallPrompt />
-      <ErrorBoundary>
-      <Suspense fallback={<div className="loading">Loading...</div>}>
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/kiosk" element={<KioskPage />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/" element={<HomeRedirect />} />
-
-        {/* Admin & College Manager */}
-        <Route path="/admin" element={<ProtectedRoute roles={['admin','super_admin','admin_officer']}><Layout /></ProtectedRoute>}>
-          <Route index element={<AdminDashboard />} />
-          <Route path="students" element={<Students />} />
-          <Route path="students/:id" element={<StudentProfile />} />
-          <Route path="staff" element={<Staff />} />
-          <Route path="staff/:id" element={<StaffProfile />} />
-          <Route path="fees" element={<Fees />} />
-          <Route path="payroll" element={<Payroll />} />
-          <Route path="admissions" element={<Admissions />} />
-          <Route path="attendance" element={<Attendance />} />
-          <Route path="grades" element={<Grades />} />
-          <Route path="timetable" element={<Timetable />} />
-          <Route path="notices" element={<Notices />} />
-          <Route path="library" element={<Library />} />
-          <Route path="classes" element={<Classes />} />
-          <Route path="promotions" element={<Promotions />} />
-          <Route path="calendar" element={<Calendar />} />
-          <Route path="staff-attendance" element={<StaffAttendance />} />
-          <Route path="transport" element={<Transport />} />
-          <Route path="leave" element={<Leave />} />
-          <Route path="staff-documents" element={<StaffDocuments />} />
-          <Route path="staff-records" element={<StaffRecords />} />
-          <Route path="expenses" element={<Expenses />} />
-          <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
-          <Route path="journal-entries" element={<JournalEntries />} />
-          <Route path="income-expenditure" element={<IncomeExpenditure />} />
-          <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
-          <Route path="kiosk-setup" element={<KioskSetup />} />
-          <Route path="oshc" element={<AdminOshc />} />
-          <Route path="audit-log" element={<AuditLog />} />
-          <Route path="reports" element={<Reports />} />
-          <Route path="homework" element={<TeacherHomework />} />
-          <Route path="settings/permissions" element={<Permissions />} />
-          <Route path="settings/roles" element={<Roles />} />
-          <Route path="users" element={<UserManagement />} />
-        </Route>
-
-        {/* Redirect old admin-officer URL to /admin */}
-        <Route path="/admin-officer/*" element={<Navigate to="/admin" replace />} />
-
-        {/* Teacher */}
-        <Route path="/teacher" element={<ProtectedRoute roles={['teacher','admin']}><Layout /></ProtectedRoute>}>
-          <Route index element={<TeacherDashboard />} />
-          <Route path="my-students" element={<TeacherMyStudents />} />
-          <Route path="attendance" element={<TeacherAttendance />} />
-          <Route path="grades" element={<TeacherGrades />} />
-          <Route path="leave" element={<TeacherLeave />} />
-          <Route path="calendar" element={<Calendar />} />
-          <Route path="homework" element={<TeacherHomework />} />
-        </Route>
-
-        {/* Parent */}
-        <Route path="/parent" element={<ProtectedRoute roles={['parent','admin']}><Layout /></ProtectedRoute>}>
-          <Route index element={<ParentDashboard />} />
-          <Route path="grades" element={<ParentGrades />} />
-          <Route path="attendance" element={<ParentAttendance />} />
-          <Route path="fees" element={<ParentFees />} />
-          <Route path="notices" element={<ParentNotices />} />
-          <Route path="transport" element={<ParentTransport />} />
-          <Route path="homework" element={<ParentHomework />} />
-          <Route path="oshc" element={<ParentOshc />} />
-        </Route>
-
-        {/* Librarian */}
-        <Route path="/librarian" element={<ProtectedRoute roles={['librarian','admin','super_admin']}><Layout /></ProtectedRoute>}>
-          <Route index element={<Library />} />
-          <Route path="library" element={<Library />} />
-          <Route path="students" element={<Students />} />
-          <Route path="students/:id" element={<StudentProfile />} />
-        </Route>
-
-        {/* Finance */}
-        <Route path="/finance" element={<ProtectedRoute roles={['finance']}><Layout /></ProtectedRoute>}>
-          <Route index element={<Navigate to="/finance/fees" replace />} />
-          <Route path="fees" element={<Fees />} />
-          <Route path="payroll" element={<Payroll />} />
-          <Route path="expenses" element={<Expenses />} />
-          <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
-          <Route path="journal-entries" element={<JournalEntries />} />
-          <Route path="income-expenditure" element={<IncomeExpenditure />} />
-          <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
-          <Route path="reports" element={<Reports />} />
-        </Route>
-
-        {/* Driver */}
-        <Route path="/driver" element={<ProtectedRoute roles={['driver']}><Layout /></ProtectedRoute>}>
-          <Route index element={<DriverDashboard />} />
-        </Route>
-
-        {/* Student */}
-        <Route path="/student" element={<ProtectedRoute roles={['student','admin']}><Layout /></ProtectedRoute>}>
-          <Route index element={<StudentDashboard />} />
-          <Route path="grades" element={<StudentGrades />} />
-          <Route path="attendance" element={<StudentAttendance />} />
-          <Route path="timetable" element={<StudentTimetable />} />
-          <Route path="notices" element={<StudentNotices />} />
-          <Route path="transport" element={<StudentTransport />} />
-          <Route path="homework" element={<StudentHomework />} />
-        </Route>
-
-        <Route path="*" element={<Navigate to="/" />} />
-      </Routes>
-      </Suspense>
-      </ErrorBoundary>
+      <AppRoutes />
       </PdfPreviewProvider>
       </ConfirmProvider>
       </PermissionsProvider>

@@ -72,6 +72,7 @@ const AdminOshc = lazy(() => import('./pages/Admin/Oshc'))
 const ParentOshc = lazy(() => import('./pages/Parent/Oshc'))
 const Permissions = lazy(() => import('./pages/Admin/Permissions'))
 const Roles = lazy(() => import('./pages/Admin/Roles'))
+const UserManagement = lazy(() => import('./pages/Admin/Users'))
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth()
@@ -166,6 +167,7 @@ export default function App() {
           <Route path="homework" element={<TeacherHomework />} />
           <Route path="settings/permissions" element={<Permissions />} />
           <Route path="settings/roles" element={<Roles />} />
+          <Route path="users" element={<UserManagement />} />
         </Route>
 
         {/* Redirect old admin-officer URL to /admin */}

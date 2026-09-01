@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield,
+  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
@@ -52,6 +52,7 @@ const adminNav = [
     { to: '/admin/calendar',             label: 'Calendar',        icon: CalendarDays,  module: 'calendar' },
     { to: '/admin/reports',              label: 'Reports',         icon: BarChart3,     module: 'reports' },
     { to: '/admin/audit-log',            label: 'Audit Log',       icon: ShieldAlert,   module: 'audit' },
+    { to: '/admin/users',               label: 'User Accounts',   icon: KeyRound },
     { to: '/admin/settings/permissions', label: 'Role Permissions', icon: Shield },
     { to: '/admin/settings/roles',       label: 'Manage Roles',    icon: UserCog },
   ]},
@@ -68,6 +69,12 @@ const navConfig = {
       { to: '/admin/staff',    label: 'Staff',          icon: UserCog },
       { to: '/admin/fees',     label: 'Fee Management', icon: CreditCard },
       { to: '/admin/payroll',  label: 'Payroll',        icon: Wallet },
+    ]},
+    { label: 'System', items: [
+      { to: '/admin/users',               label: 'User Accounts',    icon: KeyRound },
+      { to: '/admin/settings/roles',      label: 'Manage Roles',     icon: UserCog },
+      { to: '/admin/settings/permissions', label: 'Role Permissions', icon: Shield },
+      { to: '/admin/audit-log',           label: 'Audit Log',        icon: ShieldAlert },
     ]},
   ],
   // College Manager uses the full admin nav; permissions system controls which modules they see

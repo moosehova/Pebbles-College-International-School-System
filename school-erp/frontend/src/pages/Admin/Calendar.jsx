@@ -9,6 +9,60 @@ const TYPE_LABEL = { holiday: 'Holiday', exam: 'Exam', meeting: 'Meeting', sport
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 const fmtMonth = (d) => d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 
+// Anonymous Gregorian algorithm for Easter Sunday
+function easterDate(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25)
+  const g = Math.floor((b - f + 1) / 3)
+  const h = (19 * a + b - d - g + 15) % 30
+  const i = Math.floor(c / 4), k = c % 4
+  const l = (32 + 2 * e + 2 * i - h - k) % 7
+  const m = Math.floor((a + 11 * h + 22 * l) / 451)
+  const mo = Math.floor((h + l - 7 * m + 114) / 31)
+  const dy = ((h + l - 7 * m + 114) % 31) + 1
+  return new Date(year, mo - 1, dy)
+}
+
+function firstWeekdayOfMonth(year, month, weekday) {
+  const d = new Date(year, month - 1, 1)
+  const diff = (weekday - d.getDay() + 7) % 7
+  return new Date(year, month - 1, 1 + diff)
+}
+
+function zambianHolidays(year) {
+  const easter = easterDate(year)
+  const add = (date, n) => { const d = new Date(date); d.setDate(d.getDate() + n); return d }
+  const fmt = (d) => d.toISOString().slice(0, 10)
+  const heroesDay = firstWeekdayOfMonth(year, 7, 1) // First Monday of July
+  const unityDay = add(heroesDay, 1)                // Tuesday after Heroes' Day
+  const farmersDay = firstWeekdayOfMonth(year, 8, 1) // First Monday of August
+
+  return [
+    { date: `${year}-01-01`, name: "New Year's Day" },
+    { date: `${year}-03-12`, name: 'Youth Day' },
+    { date: fmt(add(easter, -2)), name: 'Good Friday' },
+    { date: fmt(add(easter, -1)), name: 'Holy Saturday' },
+    { date: fmt(add(easter, 1)), name: 'Easter Monday' },
+    { date: `${year}-05-01`, name: "Workers' Day" },
+    { date: `${year}-05-25`, name: 'African Freedom Day' },
+    { date: fmt(heroesDay), name: "Heroes' Day" },
+    { date: fmt(unityDay), name: 'Unity Day' },
+    { date: fmt(farmersDay), name: "Farmers' Day" },
+    { date: `${year}-10-18`, name: 'National Day of Prayer' },
+    { date: `${year}-10-24`, name: 'Independence Day' },
+    { date: `${year}-12-25`, name: 'Christmas Day' },
+    { date: `${year}-12-26`, name: 'Boxing Day' },
+  ].map(h => ({
+    id: `ph-${h.date}`,
+    title: h.name,
+    event_date: h.date,
+    end_date: null,
+    type: 'holiday',
+    audience: 'all',
+    isPublicHoliday: true,
+  }))
+}
+
 export default function Calendar() {
   const [cursor, setCursor] = useState(new Date())
   const [events, setEvents] = useState([])
@@ -51,14 +105,22 @@ export default function Calendar() {
   const todayStr = new Date().toISOString().slice(0, 10)
   const cells = [...Array(firstDay).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)]
 
+  // Merge school events with Zambian public holidays for the viewed year
+  const publicHolidays = zambianHolidays(year)
+  const allEvents = [...events, ...publicHolidays].sort((a, b) => a.event_date.localeCompare(b.event_date))
+
   const eventsForDay = (day) => {
     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-    return events.filter(e => {
+    return allEvents.filter(e => {
       const start = e.event_date.slice(0, 10)
       const end = (e.end_date || e.event_date).slice(0, 10)
       return dateStr >= start && dateStr <= end
     })
   }
+
+  // Public holidays in the current month (for the list section)
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`
+  const publicHolidaysThisMonth = publicHolidays.filter(h => h.event_date.startsWith(monthPrefix))
 
   return (
     <div>
@@ -154,21 +216,28 @@ export default function Calendar() {
           <table>
             <thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Audience</th><th></th></tr></thead>
             <tbody>
-              {events.length === 0 ? (
+              {events.length === 0 && publicHolidaysThisMonth.length === 0 ? (
                 <tr><td colSpan={5} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
                   <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}><CalendarDays size={24} strokeWidth={1.5} /></div>
                   No events this month
                 </td></tr>
-              ) : events.map(ev => (
+              ) : [...events, ...publicHolidaysThisMonth].sort((a, b) => a.event_date.localeCompare(b.event_date)).map(ev => (
                 <tr key={ev.id}>
                   <td style={{ fontSize: 12 }}>
                     {new Date(ev.event_date).toLocaleDateString()}
                     {ev.end_date && ev.end_date.slice(0, 10) !== ev.event_date.slice(0, 10) && ` – ${new Date(ev.end_date).toLocaleDateString()}`}
                   </td>
-                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{ev.title}{ev.class_name ? ` (${ev.class_name})` : ''}</td>
+                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>
+                    {ev.isPublicHoliday && <span style={{ marginRight: 5 }}>🇿🇲</span>}
+                    {ev.title}{ev.class_name ? ` (${ev.class_name})` : ''}
+                  </td>
                   <td><span className={`badge ${TYPE_BADGE[ev.type] || 'badge-gray'}`}>{TYPE_LABEL[ev.type] || ev.type}</span></td>
                   <td style={{ textTransform: 'capitalize', fontSize: 12 }}>{ev.audience === 'all' ? 'Everyone' : ev.audience}</td>
-                  <td><button className="btn btn-ghost btn-sm" onClick={() => handleDelete(ev.id)}><X size={13} strokeWidth={2} /></button></td>
+                  <td>
+                    {!ev.isPublicHoliday && (
+                      <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(ev.id)}><X size={13} strokeWidth={2} /></button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

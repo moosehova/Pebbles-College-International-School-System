@@ -149,6 +149,51 @@ router.post('/invoice', authorize('admin','super_admin','finance'), async (req, 
   }
 });
 
+// POST /api/fees/bulk-generate — generate invoices for all enrolled students in a grade (skips existing)
+router.post('/bulk-generate', authorize('admin','super_admin','finance'), async (req, res) => {
+  try {
+    const { grade_level_id, term_id, fee_type, amount_due, due_date } = req.body;
+    if (!fee_type || !amount_due) return res.status(400).json({ error: 'fee_type and amount_due are required' });
+
+    // Get all active enrolled students in the given grade (or all grades if none specified)
+    let studentQuery = `
+      SELECT DISTINCT s.id FROM students s
+      JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      JOIN classes c ON c.id = e.class_id
+      WHERE s.school_id = $1 AND s.is_active = true
+    `;
+    const params = [req.user.school_id];
+    if (grade_level_id) {
+      params.push(grade_level_id);
+      studentQuery += ` AND c.grade_level_id = $${params.length}`;
+    }
+
+    const studentRes = await pool.query(studentQuery, params);
+    if (studentRes.rows.length === 0) return res.json({ created: 0, skipped: 0, message: 'No enrolled students found for the selected grade' });
+
+    let created = 0, skipped = 0;
+    for (const { id: student_id } of studentRes.rows) {
+      // Skip if an invoice already exists for this student + term + fee_type
+      const existing = await pool.query(
+        `SELECT id FROM fee_invoices WHERE student_id=$1 AND fee_type=$2 AND ($3::uuid IS NULL OR term_id=$3)`,
+        [student_id, fee_type, term_id || null]
+      );
+      if (existing.rows.length > 0) { skipped++; continue; }
+
+      await pool.query(
+        `INSERT INTO fee_invoices (student_id, term_id, fee_type, amount_due, due_date) VALUES ($1,$2,$3,$4,$5)`,
+        [student_id, term_id || null, fee_type, amount_due, due_date || null]
+      );
+      created++;
+    }
+
+    res.json({ created, skipped, message: `Generated ${created} invoice${created !== 1 ? 's' : ''}${skipped ? `, skipped ${skipped} (already had one)` : ''}` });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // POST /api/fees/invoice/:id/notify — send invoice reminder via email + WhatsApp to parent(s)
 router.post('/invoice/:id/notify', authorize('admin','super_admin','finance'), async (req, res) => {
   try {

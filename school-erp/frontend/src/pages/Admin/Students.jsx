@@ -10,6 +10,7 @@ import { useConfirm } from '../../context/ConfirmContext'
 
 const EMPTY_FORM = {
   first_name: '', last_name: '', gender: '', date_of_birth: '', email: '', password: '', photo_url: '',
+  class_id: '',
   blood_type: '', allergies: '', medical_conditions: '', medications: '', emergency_contact_name: '', emergency_contact_phone: '', medical_notes: '',
 }
 const DRAFT_KEY = 'pcis_student_enroll_draft'
@@ -28,6 +29,7 @@ export default function Students() {
   const [showMedical, setShowMedical] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
   const [hasDraft, setHasDraft] = useState(() => !!localStorage.getItem(DRAFT_KEY))
+  const [classes, setClasses] = useState([])
 
   const load = () => {
     api.get('/students', { params: { search, status: showArchived ? 'inactive' : 'active' } })
@@ -37,6 +39,10 @@ export default function Students() {
   }
 
   useEffect(() => { load() }, [search, showArchived])
+
+  useEffect(() => {
+    api.get('/classes').then(r => setClasses(r.data)).catch(() => setClasses([]))
+  }, [])
 
   // Autosave the enrolment form to localStorage as it's filled in, so a
   // crashed browser/dead battery doesn't wipe out a half-completed enrolment.
@@ -144,6 +150,17 @@ export default function Students() {
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Portal Email</label><input className="form-control" type="email" placeholder="student@school.edu.zm" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
                 <div className="form-group"><label className="form-label">Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={form.password} onChange={e => setForm({...form, password: e.target.value})} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Assign to Class <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(optional)</span></label>
+                  <select className="form-control" value={form.class_id} onChange={e => setForm({...form, class_id: e.target.value})}>
+                    <option value="">— No class yet —</option>
+                    {classes.map(c => (
+                      <option key={c.id} value={c.id}>{c.grade_name} · {c.name}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <button type="button" className="btn btn-ghost btn-sm mb-4" onClick={() => setShowMedical(!showMedical)}>

@@ -33,10 +33,10 @@ function lazyWithRetry(factory) {
 }
 
 const AdminDashboard = lazyWithRetry(() => import('./pages/Admin/Dashboard'))
-const Students = lazy(() => import('./pages/Admin/Students'))
-const Staff = lazy(() => import('./pages/Admin/Staff'))
-const Fees = lazy(() => import('./pages/Admin/Fees'))
-const Payroll = lazy(() => import('./pages/Admin/Payroll'))
+const Students = lazyWithRetry(() => import('./pages/Admin/Students'))
+const Staff = lazyWithRetry(() => import('./pages/Admin/Staff'))
+const Fees = lazyWithRetry(() => import('./pages/Admin/Fees'))
+const Payroll = lazyWithRetry(() => import('./pages/Admin/Payroll'))
 const Admissions = lazyWithRetry(() => import('./pages/Admin/Admissions'))
 const Attendance = lazyWithRetry(() => import('./pages/Admin/Attendance'))
 const Grades = lazyWithRetry(() => import('./pages/Admin/Grades'))

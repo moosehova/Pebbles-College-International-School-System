@@ -136,10 +136,14 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
 
     if (class_id) {
       const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id = $1 AND is_current = true', [req.user.school_id]);
-      const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id = $1 AND is_current = true', [yearRes.rows[0]?.id]);
+      const academicYearId = yearRes.rows[0]?.id || null;
+      const termRes = academicYearId
+        ? await client.query('SELECT id FROM terms WHERE academic_year_id = $1 AND is_current = true', [academicYearId])
+        : { rows: [] };
+      const termId = termRes.rows[0]?.id || null;
       await client.query(
         'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
-        [studentRes.rows[0].id, class_id, yearRes.rows[0]?.id, termRes.rows[0]?.id]
+        [studentRes.rows[0].id, class_id, academicYearId, termId]
       );
     }
 

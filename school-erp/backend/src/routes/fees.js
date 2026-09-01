@@ -175,6 +175,202 @@ router.post('/invoice', authorize('admin','super_admin','finance'), async (req, 
   }
 });
 
+// PUT /api/fees/invoice/:id — edit invoice fields
+router.put('/invoice/:id', authorize('admin','super_admin','finance'), async (req, res) => {
+  try {
+    const { fee_type, amount_due, due_date, term_id } = req.body;
+    const result = await pool.query(`
+      UPDATE fee_invoices fi
+      SET fee_type = COALESCE($1, fee_type),
+          amount_due = COALESCE($2, amount_due),
+          due_date = $3,
+          term_id = $4,
+          status = CASE
+            WHEN COALESCE($2, amount_due) <= amount_paid THEN 'paid'
+            WHEN amount_paid > 0 THEN 'partial'
+            ELSE 'unpaid'
+          END
+      FROM students s
+      WHERE fi.id = $5 AND s.id = fi.student_id AND s.school_id = $6
+      RETURNING fi.*
+    `, [fee_type || null, amount_due || null, due_date || null, term_id || null, req.params.id, req.user.school_id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Invoice not found' });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/fees/invoice/:id/pdf — generate professional invoice PDF
+router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
+  try {
+    const invRes = await pool.query(`
+      SELECT fi.*, s.first_name, s.last_name, s.student_number,
+             t.name as term_name, c.name as class_name, gl.name as grade_name,
+             sc.name as school_name, sc.address as school_address, sc.phone as school_phone,
+             sc.email as school_email, sc.logo_url,
+             sc.bank_name, sc.bank_account, sc.bank_branch, sc.swift_code,
+             sc.mobile_money, sc.payment_instructions
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      JOIN schools sc ON sc.id = s.school_id
+      LEFT JOIN terms t ON t.id = fi.term_id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE fi.id = $1 AND s.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+
+    const inv = invRes.rows[0];
+    if (!inv) return res.status(404).json({ error: 'Invoice not found' });
+
+    const balance = parseFloat(inv.amount_due) - parseFloat(inv.amount_paid);
+    const invoiceNo = `INV-${new Date(inv.created_at).getFullYear()}-${String(inv.id).slice(-6).toUpperCase()}`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${invoiceNo}.pdf"`);
+
+    const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    doc.pipe(res);
+
+    const pageW = doc.page.width;
+    const marginX = 50;
+    const contentW = pageW - marginX * 2;
+
+    // ── Header banner ──────────────────────────────────────────
+    const bannerH = 110;
+    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
+    doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
+    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
+
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
+      .text(inv.school_name, marginX + 68, 28, { width: contentW - 68 });
+    if (inv.school_address) {
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7)
+        .text(inv.school_address, marginX + 68, 50, { width: contentW - 68 });
+    }
+    const contactLine = [inv.school_phone, inv.school_email].filter(Boolean).join('   ·   ');
+    if (contactLine) {
+      doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF', 0.5)
+        .text(contactLine, marginX + 68, 64, { width: contentW - 68 });
+    }
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#93C5FD').text('INVOICE', marginX + 68, 80);
+
+    doc.y = bannerH + 24;
+
+    // ── Invoice meta row ────────────────────────────────────────
+    const metaY = doc.y;
+    const metaH = 70;
+    doc.roundedRect(marginX, metaY, contentW, metaH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
+
+    const field = (label, value, x, y, w) => {
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.5 });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w });
+    };
+    const col1 = marginX + 16, col2 = marginX + contentW / 3 + 8, col3 = marginX + (contentW / 3) * 2 + 8;
+    const colW = contentW / 3 - 24;
+    field('Invoice No', invoiceNo, col1, metaY + 12, colW);
+    field('Issue Date', new Date(inv.created_at).toLocaleDateString('en-ZM', { day: 'numeric', month: 'long', year: 'numeric' }), col2, metaY + 12, colW);
+    field('Due Date', inv.due_date ? new Date(inv.due_date).toLocaleDateString('en-ZM', { day: 'numeric', month: 'long', year: 'numeric' }) : 'On receipt', col3, metaY + 12, colW);
+    field('Term', inv.term_name || '—', col1, metaY + 42, colW);
+    field('Status', inv.status.toUpperCase(), col2, metaY + 42, colW);
+
+    doc.y = metaY + metaH + 20;
+
+    // ── Bill To ─────────────────────────────────────────────────
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text('BILL TO', marginX, doc.y, { characterSpacing: 0.5 });
+    doc.moveDown(0.3);
+    doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy).text(`${inv.first_name} ${inv.last_name}`);
+    doc.font('Helvetica').fontSize(10).fillColor(BRAND.slate).text(`Student ID: ${inv.student_number}`);
+    if (inv.class_name) doc.text(`Class: ${inv.grade_name ? `${inv.grade_name} — ` : ''}${inv.class_name}`);
+    doc.moveDown(0.8);
+
+    // ── Line items table ────────────────────────────────────────
+    const tableTop = doc.y;
+    doc.rect(marginX, tableTop, contentW, 26).fill(BRAND.navy);
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF');
+    doc.text('DESCRIPTION', marginX + 12, tableTop + 8, { width: contentW * 0.6 });
+    doc.text('AMOUNT (ZMW)', marginX + contentW * 0.6, tableTop + 8, { width: contentW * 0.4 - 12, align: 'right' });
+
+    const rowTop = tableTop + 26;
+    doc.rect(marginX, rowTop, contentW, 32).fillAndStroke('#F8FAFC', BRAND.border);
+    doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy);
+    doc.text(inv.fee_type, marginX + 12, rowTop + 10, { width: contentW * 0.6 });
+    doc.font('Helvetica-Bold').text(`K ${parseFloat(inv.amount_due).toLocaleString()}`, marginX + contentW * 0.6, rowTop + 10, { width: contentW * 0.4 - 12, align: 'right' });
+
+    doc.y = rowTop + 32 + 4;
+
+    // ── Totals ──────────────────────────────────────────────────
+    const totalsX = marginX + contentW * 0.55;
+    const totalsW = contentW * 0.45;
+    const totRow = (label, val, bold, color) => {
+      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor(color || BRAND.slate);
+      doc.text(label, totalsX, doc.y, { width: totalsW * 0.5 });
+      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fillColor(color || BRAND.navy);
+      doc.text(val, totalsX + totalsW * 0.5, doc.y - doc.currentLineHeight() - 2, { width: totalsW * 0.5, align: 'right' });
+      doc.moveDown(0.3);
+    };
+    doc.moveDown(0.5);
+    totRow('Amount Due:', `K ${parseFloat(inv.amount_due).toLocaleString()}`, false);
+    totRow('Amount Paid:', `K ${parseFloat(inv.amount_paid).toLocaleString()}`, false, BRAND.green);
+    doc.moveTo(totalsX, doc.y).lineTo(totalsX + totalsW, doc.y).strokeColor(BRAND.border).lineWidth(1).stroke();
+    doc.moveDown(0.3);
+    totRow('Balance Due:', `K ${balance.toLocaleString()}`, true, balance > 0 ? BRAND.red : BRAND.green);
+
+    doc.moveDown(1);
+
+    // ── Payment details ─────────────────────────────────────────
+    const hasBank = inv.bank_name || inv.bank_account || inv.mobile_money || inv.payment_instructions;
+    if (hasBank) {
+      const pdY = doc.y;
+      doc.rect(marginX, pdY, contentW, 14).fill(BRAND.navy);
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF')
+        .text('PAYMENT DETAILS', marginX + 12, pdY + 3, { characterSpacing: 0.5 });
+      doc.y = pdY + 14;
+
+      const pdBoxTop = doc.y;
+      const pdItems = [];
+      if (inv.bank_name) pdItems.push(['Bank', inv.bank_name]);
+      if (inv.bank_account) pdItems.push(['Account Number', inv.bank_account]);
+      if (inv.bank_branch) pdItems.push(['Branch', inv.bank_branch]);
+      if (inv.swift_code) pdItems.push(['SWIFT / Sort Code', inv.swift_code]);
+      if (inv.mobile_money) pdItems.push(['Mobile Money', inv.mobile_money]);
+
+      const pdBoxH = pdItems.length * 18 + (inv.payment_instructions ? 32 : 0) + 16;
+      doc.rect(marginX, pdBoxTop, contentW, pdBoxH).fillAndStroke('#F8FAFC', BRAND.border);
+      doc.y = pdBoxTop + 10;
+
+      for (const [label, value] of pdItems) {
+        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted).text(label + ':', marginX + 12, doc.y, { width: contentW * 0.35, continued: false });
+        doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy).text(value, marginX + contentW * 0.38, doc.y - doc.currentLineHeight() - 1, { width: contentW * 0.6 });
+        doc.y += 18;
+      }
+
+      if (inv.payment_instructions) {
+        doc.font('Helvetica').fontSize(8.5).fillColor(BRAND.slate)
+          .text(inv.payment_instructions, marginX + 12, doc.y, { width: contentW - 24 });
+        doc.y += 24;
+      }
+
+      doc.y = pdBoxTop + pdBoxH + 16;
+    } else {
+      doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+        .text('Please contact the school finance office for payment methods and bank details.', marginX, doc.y, { width: contentW, align: 'center' });
+      doc.moveDown(1);
+    }
+
+    // ── Footer ──────────────────────────────────────────────────
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
+      .text(`Generated ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · This is a system-generated invoice.`, marginX, doc.y, { width: contentW, align: 'center' });
+
+    doc.end();
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) res.status(500).json({ error: 'PDF generation failed' });
+  }
+});
+
 // POST /api/fees/bulk-generate — generate invoices for all enrolled students in a grade (skips existing)
 router.post('/bulk-generate', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
@@ -223,10 +419,12 @@ router.post('/bulk-generate', authorize('admin','super_admin','finance'), async 
 // POST /api/fees/invoice/:id/notify — send invoice reminder via email + WhatsApp to parent(s)
 router.post('/invoice/:id/notify', authorize('admin','super_admin','finance'), async (req, res) => {
   try {
-    // Load invoice + student + school
+    // Load invoice + student + school (including bank details for the message)
     const invRes = await pool.query(`
       SELECT fi.*, s.first_name as student_first, s.last_name as student_last,
-             s.student_number, sc.name as school_name
+             s.student_number, sc.name as school_name,
+             sc.bank_name, sc.bank_account, sc.bank_branch, sc.swift_code,
+             sc.mobile_money, sc.payment_instructions
       FROM fee_invoices fi
       JOIN students s ON s.id = fi.student_id
       JOIN schools sc ON sc.id = s.school_id
@@ -255,21 +453,28 @@ router.post('/invoice/:id/notify', authorize('admin','super_admin','finance'), a
 
     const results = { email: [], whatsapp: [] };
 
+    const bankLines = [];
+    if (inv.bank_name) bankLines.push(`🏦 Bank: ${inv.bank_name}`);
+    if (inv.bank_account) bankLines.push(`🔢 Account: ${inv.bank_account}`);
+    if (inv.bank_branch) bankLines.push(`📍 Branch: ${inv.bank_branch}`);
+    if (inv.swift_code) bankLines.push(`🌐 SWIFT: ${inv.swift_code}`);
+    if (inv.mobile_money) bankLines.push(`📱 Mobile Money: ${inv.mobile_money}`);
+    if (inv.payment_instructions) bankLines.push(``, inv.payment_instructions);
+
     const waMessage = [
       `*${inv.school_name}*`,
-      `Fee Invoice Reminder`,
+      `Fee Invoice`,
       ``,
       `Dear Parent/Guardian,`,
       ``,
-      `This is a reminder regarding ${studentName}'s (${inv.student_number}) fee invoice:`,
+      `Please find below the fee invoice for ${studentName} (${inv.student_number}):`,
       ``,
       `📋 Fee Type: ${inv.fee_type}`,
       `💰 Amount Due: K ${parseFloat(inv.amount_due).toLocaleString()}`,
       `💳 Amount Paid: K ${parseFloat(inv.amount_paid).toLocaleString()}`,
       `⚠️ Balance: K ${balance.toLocaleString()}`,
       `📅 Due Date: ${dueDate}`,
-      ``,
-      `Please contact the school finance office to arrange payment.`,
+      ...(bankLines.length ? [``, `*Payment Details*`, ...bankLines] : [``, `Please contact the school finance office to arrange payment.`]),
       ``,
       `Thank you.`,
     ].join('\n');

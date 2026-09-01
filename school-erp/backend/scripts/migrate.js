@@ -301,6 +301,16 @@ async function runPatches(client) {
     ON CONFLICT (school_id, slug) DO NOTHING;
   `);
 
+  // Bank details + payment instructions for invoice PDFs
+  await client.query(`
+    ALTER TABLE schools ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100);
+    ALTER TABLE schools ADD COLUMN IF NOT EXISTS bank_account VARCHAR(50);
+    ALTER TABLE schools ADD COLUMN IF NOT EXISTS bank_branch VARCHAR(100);
+    ALTER TABLE schools ADD COLUMN IF NOT EXISTS swift_code VARCHAR(20);
+    ALTER TABLE schools ADD COLUMN IF NOT EXISTS mobile_money VARCHAR(100);
+    ALTER TABLE schools ADD COLUMN IF NOT EXISTS payment_instructions TEXT;
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Download, Eye, Send, FileText, Users } from 'lucide-react'
+import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
@@ -21,6 +21,12 @@ export default function Fees() {
   const [notifying, setNotifying] = useState(false)
   const [invoices, setInvoices] = useState([])
   const [invoiceFilter, setInvoiceFilter] = useState('unpaid,partial')
+  const [editingInvoice, setEditingInvoice] = useState(null)
+  const [editForm, setEditForm] = useState({})
+  const [schoolSettings, setSchoolSettings] = useState(null)
+  const [showSettings, setShowSettings] = useState(false)
+  const [settingsForm, setSettingsForm] = useState({})
+  const [savingSettings, setSavingSettings] = useState(false)
   const [terms, setTerms] = useState([])
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [invoiceMode, setInvoiceMode] = useState('single') // 'single' | 'bulk'
@@ -38,6 +44,7 @@ export default function Fees() {
     api.get('/students?limit=500&status=active').catch(() => null).then(r => r?.data?.students && setAllStudents(r.data.students))
     api.get('/classes/terms').catch(() => null).then(r => r?.data && setTerms(r.data))
     api.get(`/fees/invoices?status=${invoiceFilter}`).catch(() => null).then(r => r?.data && setInvoices(r.data))
+    api.get('/settings').catch(() => null).then(r => { if (r?.data) { setSchoolSettings(r.data); setSettingsForm(r.data) } })
   }
 
   const handleGenerateInvoice = async (e) => {
@@ -77,6 +84,47 @@ export default function Fees() {
   useEffect(() => {
     api.get(`/fees/invoices?status=${invoiceFilter}`).catch(() => null).then(r => r?.data && setInvoices(r.data))
   }, [invoiceFilter])
+
+  const handleEditInvoice = (inv) => {
+    setEditingInvoice(inv.id)
+    setEditForm({ fee_type: inv.fee_type, amount_due: inv.amount_due, due_date: inv.due_date ? inv.due_date.slice(0, 10) : '', term_id: inv.term_id || '' })
+  }
+
+  const handleSaveInvoice = async (invId) => {
+    try {
+      await api.put(`/fees/invoice/${invId}`, editForm)
+      toast.success('Invoice updated')
+      setEditingInvoice(null)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to update invoice') }
+  }
+
+  const handleViewInvoicePdf = (inv) => {
+    previewPdf(`/fees/invoice/${inv.id}/pdf`, `invoice-${inv.student_number || inv.id}.pdf`)
+  }
+
+  const handleSendInvoice = async (inv) => {
+    try {
+      const r = await api.post(`/fees/invoice/${inv.id}/notify`)
+      const { results } = r.data
+      const emailOk = results.email.filter(e => e.status === 'sent').length
+      const waOk = results.whatsapp.filter(e => e.status === 'sent').length
+      if (emailOk || waOk) toast.success(`Sent — ${emailOk} email${emailOk !== 1 ? 's' : ''}, ${waOk} WhatsApp${waOk !== 1 ? 's' : ''}`)
+      else toast.error('Nothing sent — parent may have no email or phone on file')
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to send') }
+  }
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault()
+    setSavingSettings(true)
+    try {
+      const r = await api.put('/settings', settingsForm)
+      setSchoolSettings(r.data)
+      toast.success('Payment settings saved')
+      setShowSettings(false)
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save settings') }
+    finally { setSavingSettings(false) }
+  }
 
   // Quick-select an invoice from the invoices list into the payment form
   const selectInvoiceForPayment = async (inv) => {
@@ -314,21 +362,63 @@ export default function Fees() {
 
       {/* Outstanding invoices */}
       <div className="card mb-4">
-        <div className="card-header">
+        <div className="card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
           <span className="card-title">Invoices</span>
-          <div className="flex gap-2">
+          <div className="flex gap-2" style={{ marginLeft: 'auto', flexWrap: 'wrap' }}>
             {[['unpaid,partial', 'Outstanding'], ['paid', 'Paid'], ['unpaid,partial,paid', 'All']].map(([val, label]) => (
               <button key={val} className={`btn btn-sm ${invoiceFilter === val ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setInvoiceFilter(val)}>{label}</button>
             ))}
+            <button className="btn btn-ghost btn-sm" onClick={() => setShowSettings(!showSettings)} title="Payment settings">
+              <Building2 size={13} strokeWidth={2} /> Bank details
+            </button>
           </div>
         </div>
+
+        {/* Payment / bank details settings */}
+        {showSettings && (
+          <div className="card-body" style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}>
+            <form onSubmit={handleSaveSettings}>
+              <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--ink)', marginBottom: 12 }}>Payment & Bank Details</div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" placeholder="e.g. Zanaco" value={settingsForm.bank_name || ''} onChange={e => setSettingsForm(f => ({ ...f, bank_name: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Account Number</label><input className="form-control" placeholder="e.g. 1234567890" value={settingsForm.bank_account || ''} onChange={e => setSettingsForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Branch</label><input className="form-control" placeholder="e.g. Cairo Road" value={settingsForm.bank_branch || ''} onChange={e => setSettingsForm(f => ({ ...f, bank_branch: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">SWIFT / Sort Code</label><input className="form-control" placeholder="Optional" value={settingsForm.swift_code || ''} onChange={e => setSettingsForm(f => ({ ...f, swift_code: e.target.value }))} /></div>
+              </div>
+              <div className="form-group"><label className="form-label">Mobile Money <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(e.g. Airtel Money: 0977 000 000)</span></label><input className="form-control" placeholder="Optional" value={settingsForm.mobile_money || ''} onChange={e => setSettingsForm(f => ({ ...f, mobile_money: e.target.value }))} /></div>
+              <div className="form-group"><label className="form-label">Additional Payment Instructions</label><textarea className="form-control" rows={2} placeholder="e.g. Please include the student ID in your payment reference." value={settingsForm.payment_instructions || ''} onChange={e => setSettingsForm(f => ({ ...f, payment_instructions: e.target.value }))} style={{ resize: 'vertical' }} /></div>
+              <div className="flex gap-2">
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingSettings}><Check size={13} strokeWidth={2.5} /> {savingSettings ? 'Saving…' : 'Save'}</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSettings(false)}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        )}
+
         <div className="table-wrap">
-          <table style={{ minWidth: 640 }}>
+          <table style={{ minWidth: 700 }}>
             <thead><tr><th>Student</th><th>ID</th><th>Class</th><th>Fee Type</th><th>Due</th><th>Paid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {invoices.length === 0 ? (
                 <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No invoices</td></tr>
-              ) : invoices.map(inv => (
+              ) : invoices.map(inv => editingInvoice === inv.id ? (
+                <tr key={inv.id} style={{ background: 'var(--blue-l)' }}>
+                  <td colSpan={3} style={{ fontWeight: 600, color: 'var(--ink)', fontSize: 13 }}>{inv.first_name} {inv.last_name} <span style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{inv.student_number}</span></td>
+                  <td>
+                    <select className="form-control" style={{ fontSize: 12, padding: '4px 8px' }} value={editForm.fee_type} onChange={e => setEditForm(f => ({ ...f, fee_type: e.target.value }))}>
+                      <option>Tuition Fee</option><option>Activity Fee</option><option>Boarding Fee</option><option>Transport Fee</option><option>Exam Fee</option>
+                    </select>
+                  </td>
+                  <td><input className="form-control" type="number" style={{ fontSize: 12, padding: '4px 8px', width: 110 }} value={editForm.amount_due} onChange={e => setEditForm(f => ({ ...f, amount_due: e.target.value }))} /></td>
+                  <td colSpan={2}><input className="form-control" type="date" style={{ fontSize: 12, padding: '4px 8px' }} value={editForm.due_date} onChange={e => setEditForm(f => ({ ...f, due_date: e.target.value }))} /></td>
+                  <td colSpan={2} className="flex gap-1">
+                    <button className="btn btn-primary btn-sm" onClick={() => handleSaveInvoice(inv.id)}><Check size={13} strokeWidth={2.5} /></button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setEditingInvoice(null)}><X size={13} strokeWidth={2} /></button>
+                  </td>
+                </tr>
+              ) : (
                 <tr key={inv.id}>
                   <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{inv.first_name} {inv.last_name}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{inv.student_number}</td>
@@ -339,9 +429,14 @@ export default function Fees() {
                   <td style={{ fontWeight: 700, color: parseFloat(inv.balance) > 0 ? 'var(--red)' : 'var(--green)' }}>K {parseFloat(inv.balance).toLocaleString()}</td>
                   <td><span className={`badge ${inv.status === 'paid' ? 'badge-green' : inv.status === 'partial' ? 'badge-amber' : 'badge-red'}`}>{inv.status}</span></td>
                   <td>
-                    {inv.status !== 'paid' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => selectInvoiceForPayment(inv)}>Record payment</button>
-                    )}
+                    <div className="flex gap-1">
+                      <button className="btn btn-ghost btn-sm" title="Edit invoice" onClick={() => handleEditInvoice(inv)}><Pencil size={12} strokeWidth={2} /></button>
+                      <button className="btn btn-ghost btn-sm" title="View PDF" onClick={() => handleViewInvoicePdf(inv)}><Eye size={12} strokeWidth={2} /></button>
+                      <button className="btn btn-ghost btn-sm" title="Send to parent" onClick={() => handleSendInvoice(inv)}><Send size={12} strokeWidth={2} /></button>
+                      {inv.status !== 'paid' && (
+                        <button className="btn btn-ghost btn-sm" onClick={() => selectInvoiceForPayment(inv)}>Pay</button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

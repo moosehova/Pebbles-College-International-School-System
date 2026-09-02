@@ -38,7 +38,7 @@ function setAuthCookies(res, token) {
 
 // POST /api/auth/login
 router.post('/login', [
-  body('email').isEmail().normalizeEmail(),
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
   body('password').notEmpty()
 ], async (req, res) => {
   const errors = validationResult(req);
@@ -143,7 +143,7 @@ router.post('/demo-login', async (req, res) => {
 });
 
 // POST /api/auth/forgot-password
-router.post('/forgot-password', [body('email').isEmail().normalizeEmail()], async (req, res) => {
+router.post('/forgot-password', [body('email').isEmail().normalizeEmail({ gmail_remove_dots: false })], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
@@ -232,7 +232,7 @@ router.post('/logout', (req, res) => {
 
 // POST /api/auth/register-user
 router.post('/register-user', authenticate, authorize('admin', 'super_admin'), [
-  body('email').isEmail().normalizeEmail(),
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
   body('password').isLength({ min: 8 }),
   body('role').isIn(['admin','teacher','parent','student'])
 ], async (req, res) => {

@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { logAudit } = require('../utils/auditLog');
 
 router.use(authenticate);
 
@@ -210,6 +211,45 @@ router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
+// PATCH /api/staff/:id/deactivate — soft-delete (keeps all payroll/leave history)
+router.patch('/:id/deactivate', authorize('admin','super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE staff SET is_active = false WHERE id = $1 AND school_id = $2 RETURNING id, first_name, last_name`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
+    logAudit(req, { action: 'deactivate', entityType: 'staff', entityId: req.params.id, entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}` });
+    res.json({ message: 'Staff member deactivated.' });
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
+// PATCH /api/staff/:id/reactivate
+router.patch('/:id/reactivate', authorize('admin','super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE staff SET is_active = true WHERE id = $1 AND school_id = $2 RETURNING id, first_name, last_name`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
+    logAudit(req, { action: 'reactivate', entityType: 'staff', entityId: req.params.id, entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}` });
+    res.json({ message: 'Staff member reactivated.' });
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
+// DELETE /api/staff/:id — permanent delete (super_admin only; use deactivate unless certain)
+router.delete('/:id', authorize('super_admin'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      `DELETE FROM staff WHERE id = $1 AND school_id = $2 RETURNING id, first_name, last_name`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
+    logAudit(req, { action: 'delete', entityType: 'staff', entityId: req.params.id, entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}` });
+    res.json({ message: 'Staff member permanently deleted.' });
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 
 module.exports = router;

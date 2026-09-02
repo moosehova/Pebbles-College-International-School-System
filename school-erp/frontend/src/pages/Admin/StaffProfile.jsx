@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, User, FileText, MapPin, AlertTriangle, Star, ClipboardList } from 'lucide-react'
+import { useParams, Link, useNavigate } from 'react-router-dom'
+import { ArrowLeft, User, FileText, MapPin, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2 } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
+import toast from 'react-hot-toast'
+import { useAuth } from '../../context/AuthContext'
 
 const TYPE_META = {
   disciplinary: { badge: 'badge-red', icon: AlertTriangle },
@@ -12,12 +14,47 @@ const statusBadge = { pending: 'badge-amber', approved: 'badge-green', rejected:
 
 export default function StaffProfile() {
   const { id } = useParams()
+  const navigate = useNavigate()
+  const { user: currentUser } = useAuth()
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [actioning, setActioning] = useState(false)
 
   useEffect(() => {
     api.get(`/staff/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
   }, [id])
+
+  const handleDeactivate = async () => {
+    if (!window.confirm('Deactivate this staff member? They will no longer appear in active lists or payroll runs. You can reactivate them at any time.')) return
+    setActioning(true)
+    try {
+      await api.patch(`/staff/${id}/deactivate`)
+      toast.success('Staff member deactivated')
+      setProfile(p => ({ ...p, staff: { ...p.staff, is_active: false } }))
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed') }
+    finally { setActioning(false) }
+  }
+
+  const handleReactivate = async () => {
+    setActioning(true)
+    try {
+      await api.patch(`/staff/${id}/reactivate`)
+      toast.success('Staff member reactivated')
+      setProfile(p => ({ ...p, staff: { ...p.staff, is_active: true } }))
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed') }
+    finally { setActioning(false) }
+  }
+
+  const handleDelete = async () => {
+    if (!window.confirm('PERMANENTLY delete this staff member and all their records? This cannot be undone.')) return
+    setActioning(true)
+    try {
+      await api.delete(`/staff/${id}`)
+      toast.success('Staff member deleted')
+      navigate('/admin/staff')
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed') }
+    finally { setActioning(false) }
+  }
 
   if (loading) return <div className="loading">Loading...</div>
   if (!profile) return <div className="empty"><div className="empty-title">Staff member not found</div></div>
@@ -31,7 +68,7 @@ export default function StaffProfile() {
         <ArrowLeft size={14} strokeWidth={2} /> Back to Staff
       </Link>
 
-      <div className="page-header flex justify-between items-center">
+      <div className="page-header flex justify-between items-center" style={{ flexWrap:'wrap', gap:12 }}>
         <div className="flex items-center gap-3">
           <div style={{ width: 56, height: 56, borderRadius: '50%', overflow: 'hidden', background: '#F1F5F9', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
             {staff.photo_url ? <img src={resolveMediaUrl(staff.photo_url)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User size={26} strokeWidth={1.5} />}
@@ -44,6 +81,22 @@ export default function StaffProfile() {
               {' · '}<span className={`badge ${staff.is_active ? 'badge-green' : 'badge-gray'}`}>{staff.is_active ? 'Active' : 'Inactive'}</span>
             </p>
           </div>
+        </div>
+        <div className="flex gap-2">
+          {staff.is_active ? (
+            <button className="btn btn-ghost btn-sm" onClick={handleDeactivate} disabled={actioning} style={{ color:'var(--amber)' }}>
+              <UserX size={14} strokeWidth={2} /> Deactivate
+            </button>
+          ) : (
+            <button className="btn btn-ghost btn-sm" onClick={handleReactivate} disabled={actioning} style={{ color:'var(--green)' }}>
+              <UserCheck size={14} strokeWidth={2} /> Reactivate
+            </button>
+          )}
+          {currentUser?.role === 'super_admin' && (
+            <button className="btn btn-ghost btn-sm" onClick={handleDelete} disabled={actioning} style={{ color:'var(--red)' }}>
+              <Trash2 size={14} strokeWidth={2} /> Delete
+            </button>
+          )}
         </div>
       </div>
 

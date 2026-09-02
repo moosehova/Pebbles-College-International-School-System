@@ -5,6 +5,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
+const { syncSchema } = require('./syncSchema');
 
 async function main() {
   if (!process.env.DATABASE_URL) {
@@ -36,6 +37,10 @@ async function main() {
     // Incremental, idempotent patches for features added after the initial
     // schema.sql apply — safe to re-run on every deploy.
     await runPatches(client);
+
+    // Auto-sync: detect and add any columns that are referenced in route code
+    // but missing from the live DB. Runs after every deploy with zero manual steps.
+    await syncSchema(client);
   } finally {
     await client.end();
   }
@@ -49,7 +54,25 @@ async function runPatches(client) {
     ALTER TABLE staff
       ADD COLUMN IF NOT EXISTS housing_allowance DECIMAL(10,2) DEFAULT 0,
       ADD COLUMN IF NOT EXISTS transport_allowance DECIMAL(10,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS responsibility_allowance DECIMAL(10,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS nrc_number VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS bank_account VARCHAR(50),
+      ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100),
+      ADD COLUMN IF NOT EXISTS employment_date DATE;
+  `);
+
+  // Add individual allowance breakdown columns to payroll_items so payslips show the split.
+  await client.query(`
+    ALTER TABLE payroll_items
+      ADD COLUMN IF NOT EXISTS housing_allowance DECIMAL(10,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS transport_allowance DECIMAL(10,2) DEFAULT 0,
       ADD COLUMN IF NOT EXISTS responsibility_allowance DECIMAL(10,2) DEFAULT 0;
+  `);
+
+  // Add house column to students (school house / boarding house).
+  await client.query(`
+    ALTER TABLE students
+      ADD COLUMN IF NOT EXISTS house VARCHAR(30);
   `);
 
   // Widen the role constraint (finance added; receptionist renamed to admin_officer).

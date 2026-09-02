@@ -103,7 +103,7 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
   try {
     await client.query('BEGIN');
     const {
-      first_name, last_name, gender, date_of_birth, address, admission_date, class_id, email, password, photo_url,
+      first_name, last_name, gender, date_of_birth, address, admission_date, class_id, house, email, password, photo_url,
       blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
     } = req.body;
 
@@ -125,12 +125,12 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
 
     const studentRes = await client.query(`
       INSERT INTO students (
-        user_id, school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date, photo_url,
+        user_id, school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date, house, photo_url,
         blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *
     `, [
-      user_id, req.user.school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date || new Date(), photo_url || null,
+      user_id, req.user.school_id, student_number, first_name, last_name, gender, date_of_birth, address, admission_date || new Date(), house||null, photo_url || null,
       blood_type || null, allergies || null, medical_conditions || null, medications || null, emergency_contact_name || null, emergency_contact_phone || null, medical_notes || null,
     ]);
 
@@ -162,7 +162,7 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
 router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const {
-      first_name, last_name, gender, date_of_birth, address, is_active, photo_url,
+      first_name, last_name, gender, date_of_birth, address, house, is_active, photo_url,
       blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
     } = req.body;
 
@@ -170,13 +170,13 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
     if (!before.rows[0]) return res.status(404).json({ error: 'Student not found' });
 
     const result = await pool.query(`
-      UPDATE students SET first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, address=$5, is_active=$6,
-        photo_url = COALESCE($9, photo_url),
-        blood_type=$10, allergies=$11, medical_conditions=$12, medications=$13,
-        emergency_contact_name=$14, emergency_contact_phone=$15, medical_notes=$16
-      WHERE id=$7 AND school_id=$8 RETURNING *
+      UPDATE students SET first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, address=$5, house=$6, is_active=$7,
+        photo_url = COALESCE($10, photo_url),
+        blood_type=$11, allergies=$12, medical_conditions=$13, medications=$14,
+        emergency_contact_name=$15, emergency_contact_phone=$16, medical_notes=$17
+      WHERE id=$8 AND school_id=$9 RETURNING *
     `, [
-      first_name, last_name, gender, date_of_birth, address, is_active, req.params.id, req.user.school_id, photo_url,
+      first_name, last_name, gender, date_of_birth, address, house||null, is_active, req.params.id, req.user.school_id, photo_url,
       blood_type || null, allergies || null, medical_conditions || null, medications || null, emergency_contact_name || null, emergency_contact_phone || null, medical_notes || null,
     ]);
 

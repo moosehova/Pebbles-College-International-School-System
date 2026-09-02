@@ -9,7 +9,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useConfirm } from '../../context/ConfirmContext'
 
 const EMPTY_FORM = {
-  first_name: '', last_name: '', gender: '', date_of_birth: '', email: '', password: '', photo_url: '',
+  first_name: '', last_name: '', gender: '', date_of_birth: '', address: '', house: '', email: '', password: '', photo_url: '',
   class_id: '',
   blood_type: '', allergies: '', medical_conditions: '', medications: '', emergency_contact_name: '', emergency_contact_phone: '', medical_notes: '',
 }
@@ -146,6 +146,10 @@ export default function Students() {
                   </select>
                 </div>
                 <div className="form-group"><label className="form-label">Date of Birth</label><input className="form-control" type="date" value={form.date_of_birth} onChange={e => setForm({...form, date_of_birth: e.target.value})} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Address</label><input className="form-control" value={form.address} onChange={e => setForm({...form, address: e.target.value})} placeholder="Home address" /></div>
+                <div className="form-group"><label className="form-label">House <span style={{ color:'var(--muted)', fontWeight:400 }}>(optional)</span></label><input className="form-control" value={form.house} onChange={e => setForm({...form, house: e.target.value})} placeholder="e.g. Red, Blue, Eagles" /></div>
               </div>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Portal Email</label><input className="form-control" type="email" placeholder="student@school.edu.zm" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>

@@ -44,6 +44,14 @@ async function main() {
 async function runPatches(client) {
   console.log('[migrate] Applying incremental patches...');
 
+  // Add payroll allowance columns to staff table (were in INSERT but missing from schema).
+  await client.query(`
+    ALTER TABLE staff
+      ADD COLUMN IF NOT EXISTS housing_allowance DECIMAL(10,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS transport_allowance DECIMAL(10,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS responsibility_allowance DECIMAL(10,2) DEFAULT 0;
+  `);
+
   // Widen the role constraint (finance added; receptionist renamed to admin_officer).
   // DROP the old constraint first so the UPDATE can set admin_officer freely,
   // then re-ADD with the new allowed values. All three run in sequence in one call.

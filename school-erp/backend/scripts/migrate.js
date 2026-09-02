@@ -323,6 +323,115 @@ async function runPatches(client) {
     );
   `);
 
+  // ── Maintenance & Logistics ────────────────────────────────────────────────
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS maintenance_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      title VARCHAR(200) NOT NULL,
+      description TEXT,
+      location VARCHAR(200),
+      category VARCHAR(50) NOT NULL DEFAULT 'general',
+      priority VARCHAR(20) NOT NULL DEFAULT 'normal',
+      status VARCHAR(30) NOT NULL DEFAULT 'open',
+      reported_by UUID REFERENCES users(id),
+      assigned_to UUID REFERENCES users(id),
+      contractor_name VARCHAR(150),
+      contractor_phone VARCHAR(30),
+      estimated_cost NUMERIC(12,2),
+      actual_cost NUMERIC(12,2),
+      notes TEXT,
+      resolved_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS maintenance_comments (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      request_id UUID NOT NULL REFERENCES maintenance_requests(id) ON DELETE CASCADE,
+      user_id UUID REFERENCES users(id),
+      comment TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS assets (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      asset_number VARCHAR(50),
+      name VARCHAR(200) NOT NULL,
+      category VARCHAR(50) NOT NULL DEFAULT 'other',
+      description TEXT,
+      serial_number VARCHAR(100),
+      brand VARCHAR(100),
+      model VARCHAR(100),
+      location VARCHAR(200),
+      assigned_to UUID REFERENCES staff(id),
+      condition VARCHAR(20) NOT NULL DEFAULT 'good',
+      purchase_date DATE,
+      purchase_price NUMERIC(12,2),
+      supplier VARCHAR(150),
+      warranty_expiry DATE,
+      is_active BOOLEAN NOT NULL DEFAULT true,
+      notes TEXT,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS store_items (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      item_code VARCHAR(50),
+      name VARCHAR(200) NOT NULL,
+      category VARCHAR(50) NOT NULL DEFAULT 'stationery',
+      unit VARCHAR(30) NOT NULL DEFAULT 'piece',
+      quantity_in_stock NUMERIC(10,2) NOT NULL DEFAULT 0,
+      reorder_level NUMERIC(10,2) NOT NULL DEFAULT 0,
+      unit_cost NUMERIC(12,2) NOT NULL DEFAULT 0,
+      location VARCHAR(100),
+      notes TEXT,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS store_transactions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      item_id UUID NOT NULL REFERENCES store_items(id),
+      type VARCHAR(10) NOT NULL CHECK (type IN ('in','out')),
+      quantity NUMERIC(10,2) NOT NULL,
+      reference VARCHAR(150),
+      notes TEXT,
+      issued_to VARCHAR(150),
+      recorded_by UUID REFERENCES users(id),
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS purchase_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      title VARCHAR(200) NOT NULL,
+      requested_by UUID REFERENCES users(id),
+      department VARCHAR(100),
+      status VARCHAR(30) NOT NULL DEFAULT 'pending',
+      total_estimated NUMERIC(12,2),
+      approved_by UUID REFERENCES users(id),
+      approved_at TIMESTAMP,
+      notes TEXT,
+      created_at TIMESTAMP DEFAULT NOW(),
+      updated_at TIMESTAMP DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS purchase_request_items (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      request_id UUID NOT NULL REFERENCES purchase_requests(id) ON DELETE CASCADE,
+      description VARCHAR(200) NOT NULL,
+      quantity NUMERIC(10,2) NOT NULL DEFAULT 1,
+      unit VARCHAR(30),
+      estimated_unit_cost NUMERIC(12,2),
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

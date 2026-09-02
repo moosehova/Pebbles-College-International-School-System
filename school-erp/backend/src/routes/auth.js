@@ -161,7 +161,11 @@ router.post('/forgot-password', [body('email').isEmail().normalizeEmail()], asyn
         [user.id, hashToken(token), expires_at]
       );
 
-      const resetUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/reset-password?token=${token}`;
+      // Route the reset link to the correct portal based on the user's role
+      const staffUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
+      const parentUrl = (process.env.PARENT_PORTAL_URL || 'http://localhost:5174').split(',')[0].trim();
+      const isPortalUser = ['parent', 'student'].includes(user.role);
+      const resetUrl = `${isPortalUser ? parentUrl : staffUrl}/reset-password?token=${token}`;
       await sendMail({
         to: user.email,
         subject: 'Reset your Pebbles College password',
@@ -254,10 +258,21 @@ router.get('/me', authenticate, async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT u.id, u.email, u.role, u.school_id, u.first_name, u.last_name, s.name as school_name,
-         COALESCE(r.base_portal, u.role) AS base_portal
+         COALESCE(r.base_portal, u.role) AS base_portal,
+         st.id AS student_id, st.student_number,
+         lc.class_id, lc.class_name,
+         p.id AS parent_id
        FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
        LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
+       LEFT JOIN students st ON st.user_id = u.id
+       LEFT JOIN LATERAL (
+         SELECT e.class_id, c.name AS class_name
+         FROM enrollments e JOIN classes c ON c.id = e.class_id
+         WHERE e.student_id = st.id AND e.status = 'active'
+         ORDER BY e.created_at DESC LIMIT 1
+       ) lc ON true
+       LEFT JOIN parents p ON p.user_id = u.id
        WHERE u.id = $1`, [req.user.id]
     );
     // The frontend can't read the csrfToken cookie via document.cookie once

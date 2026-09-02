@@ -4,19 +4,29 @@ import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
 import logo from '../assets/pebbles-logo.svg'
 
-const ROLE_ROUTES = { admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', librarian: '/librarian', finance: '/finance' }
+const ROLE_ROUTES = { admin: '/admin', super_admin: '/admin', teacher: '/teacher', driver: '/driver', librarian: '/librarian', finance: '/finance', admin_officer: '/admin-officer' }
+const PORTAL_ROLES = ['parent', 'student']
+const PARENT_PORTAL_URL = import.meta.env.VITE_PARENT_PORTAL_URL || 'https://portal.pebblescollege.edu.zm'
 
 export default function Login() {
   const { login } = useAuth()
   const navigate = useNavigate()
   const [form, setForm] = useState({ email: '', password: '' })
   const [loading, setLoading] = useState(false)
+  const [wrongPortal, setWrongPortal] = useState(false)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    setWrongPortal(false)
     setLoading(true)
     try {
       const user = await login(form.email, form.password)
+      if (PORTAL_ROLES.includes(user.base_portal)) {
+        // Clear the token and show the right-portal message
+        import('../utils/api').then(m => m.setStoredToken(null))
+        setWrongPortal(true)
+        return
+      }
       navigate(ROLE_ROUTES[user.base_portal || user.role] || '/admin')
       toast.success('Welcome back!')
     } catch (err) {
@@ -44,8 +54,18 @@ export default function Login() {
 
         {/* Card */}
         <div style={{ background: '#fff', borderRadius: 16, padding: 32 }}>
-          <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Sign in</h2>
-          <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 24 }}>Enter your email and password</p>
+          <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Staff sign in</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: wrongPortal ? 12 : 24 }}>For school staff only</p>
+
+          {wrongPortal && (
+            <div style={{ background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '10px 14px', marginBottom: 20, fontSize: 13, color: '#92400e' }}>
+              Parents and students use the{' '}
+              <a href={PARENT_PORTAL_URL} style={{ color: '#1C4ED8', fontWeight: 600 }}>
+                parent & student portal
+              </a>
+              . This system is for staff only.
+            </div>
+          )}
 
           <form onSubmit={handleSubmit}>
             <div className="form-group">

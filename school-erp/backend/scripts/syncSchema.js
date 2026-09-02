@@ -1,104 +1,215 @@
 /**
- * syncSchema — auto-detects missing columns in the live DB and adds them.
+ * syncSchema — fully automatic schema drift detector and fixer.
  *
- * Every column the routes actually reference is declared here. On server
- * startup (called from migrate.js → runPatches) this function checks
- * information_schema.columns for each entry and issues ADD COLUMN IF NOT EXISTS
- * for any that are absent. This prevents the "column does not exist" 500s
- * that can happen when a new field is coded before a migration is written.
+ * No manual declarations needed. On every deploy this script:
+ *   1. Scans every backend/src/routes/*.js file
+ *   2. Extracts every (table, column) pair from INSERT and UPDATE statements
+ *   3. Parses schema.sql to discover the intended type for each column
+ *   4. Falls back to smart type inference by column-name convention if not found
+ *   5. Checks information_schema.columns in the live DB
+ *   6. Issues ALTER TABLE … ADD COLUMN IF NOT EXISTS for anything missing
  *
- * Add a new entry whenever you add a column to a route INSERT/UPDATE.
- * Format: { table, column, definition }
+ * To add a new column: just write it in the route INSERT/UPDATE — no other step.
  */
 
-const REQUIRED_COLUMNS = [
-  // ── staff ──────────────────────────────────────────────────────────────────
-  { table: 'staff', column: 'housing_allowance',      definition: 'DECIMAL(10,2) DEFAULT 0' },
-  { table: 'staff', column: 'transport_allowance',    definition: 'DECIMAL(10,2) DEFAULT 0' },
-  { table: 'staff', column: 'responsibility_allowance', definition: 'DECIMAL(10,2) DEFAULT 0' },
-  { table: 'staff', column: 'nrc_number',             definition: 'VARCHAR(30)' },
-  { table: 'staff', column: 'bank_account',           definition: 'VARCHAR(50)' },
-  { table: 'staff', column: 'bank_name',              definition: 'VARCHAR(100)' },
-  { table: 'staff', column: 'employment_date',        definition: 'DATE' },
+const fs   = require('fs');
+const path = require('path');
 
-  // ── payroll_items ──────────────────────────────────────────────────────────
-  { table: 'payroll_items', column: 'housing_allowance',      definition: 'DECIMAL(10,2) DEFAULT 0' },
-  { table: 'payroll_items', column: 'transport_allowance',    definition: 'DECIMAL(10,2) DEFAULT 0' },
-  { table: 'payroll_items', column: 'responsibility_allowance', definition: 'DECIMAL(10,2) DEFAULT 0' },
+// ── Column names that are always DB-managed or auth-injected ─────────────────
+const SKIP_COLS = new Set([
+  'id', 'created_at', 'updated_at', 'school_id', 'password_hash',
+  'token_hash', 'expires_at', 'is_current',
+]);
 
-  // ── students ───────────────────────────────────────────────────────────────
-  { table: 'students', column: 'house',              definition: 'VARCHAR(30)' },
-  { table: 'students', column: 'archived_at',        definition: 'TIMESTAMP' },
+// ── SQL keywords that appear after SET col= but aren't real columns ──────────
+const SQL_KEYWORDS = new Set([
+  'where', 'and', 'or', 'not', 'null', 'true', 'false',
+  'now', 'coalesce', 'case', 'when', 'then', 'else', 'end',
+  'select', 'from', 'join', 'left', 'inner', 'on', 'group', 'by',
+  'order', 'limit', 'offset', 'having', 'distinct', 'count', 'sum',
+  'avg', 'min', 'max', 'returning', 'exists', 'in', 'like', 'ilike',
+  'between', 'is', 'as', 'set', 'values', 'update', 'insert', 'delete',
+  'into', 'table', 'begin', 'commit', 'rollback', 'extract', 'date_part',
+  'interval', 'cast', 'current_date', 'current_timestamp', 'gen_random_uuid',
+  'uuid_generate_v4', 'greatest', 'least', 'nullif', 'substring', 'trim',
+  'lower', 'upper', 'concat', 'format', 'to_char', 'to_date', 'to_timestamp',
+  'array_agg', 'json_agg', 'jsonb_build_object', 'row_number', 'over',
+  'partition', 'rank', 'dense_rank', 'filter', 'do', 'nothing', 'conflict',
+]);
 
-  // ── fee_invoices ───────────────────────────────────────────────────────────
-  { table: 'fee_invoices', column: 'term_id',        definition: 'UUID REFERENCES terms(id) ON DELETE SET NULL' },
+// ── Smart type inference by column name convention ───────────────────────────
+function inferType(col) {
+  if (col === 'status')                                              return "VARCHAR(30) DEFAULT 'active'";
+  if (col === 'notes' || col === 'description' || col === 'address' || col === 'html') return 'TEXT';
+  if (col === 'is_active' || col === 'is_system')                   return 'BOOLEAN DEFAULT true';
+  if (/^is_|^has_|^can_|^allow_/.test(col))                        return 'BOOLEAN DEFAULT false';
+  if (col.endsWith('_at') || col === 'archived_at')                 return 'TIMESTAMP';
+  if (col.endsWith('_date') || col === 'date')                      return 'DATE';
+  if (col.endsWith('_id'))                                          return 'UUID';
+  if (/allowance|salary|amount|cost|price|fee|balance|total|gross|net|paye|napsa/.test(col)) return 'DECIMAL(12,2) DEFAULT 0';
+  if (/quantity|qty|stock|count|level|order/.test(col))             return 'NUMERIC(10,2) DEFAULT 0';
+  if (/number|num|code|nrc/.test(col))                              return 'VARCHAR(50)';
+  if (/phone|mobile/.test(col))                                     return 'VARCHAR(30)';
+  if (col === 'priority')                                           return "VARCHAR(20) DEFAULT 'normal'";
+  if (col === 'category' || col === 'type')                         return 'VARCHAR(50)';
+  if (col === 'unit')                                               return "VARCHAR(30) DEFAULT 'piece'";
+  if (col === 'location')                                           return 'VARCHAR(200)';
+  if (col === 'url' || col.endsWith('_url'))                        return 'TEXT';
+  if (col === 'config' || col.endsWith('_json'))                    return 'JSONB DEFAULT \'{}\'';
+  return 'VARCHAR(200)';
+}
 
-  // ── maintenance_requests ───────────────────────────────────────────────────
-  { table: 'maintenance_requests', column: 'title',           definition: 'VARCHAR(200)' },
-  { table: 'maintenance_requests', column: 'category',        definition: "VARCHAR(50) NOT NULL DEFAULT 'general'" },
-  { table: 'maintenance_requests', column: 'priority',        definition: "VARCHAR(20) NOT NULL DEFAULT 'normal'" },
-  { table: 'maintenance_requests', column: 'status',          definition: "VARCHAR(30) NOT NULL DEFAULT 'open'" },
-  { table: 'maintenance_requests', column: 'contractor_name', definition: 'VARCHAR(150)' },
-  { table: 'maintenance_requests', column: 'contractor_phone',definition: 'VARCHAR(30)' },
-  { table: 'maintenance_requests', column: 'estimated_cost',  definition: 'NUMERIC(12,2)' },
-  { table: 'maintenance_requests', column: 'actual_cost',     definition: 'NUMERIC(12,2)' },
-  { table: 'maintenance_requests', column: 'resolved_at',     definition: 'TIMESTAMP' },
+// ── Step 1: scan route files for INSERT/UPDATE column references ─────────────
+function scanRouteFiles() {
+  const routesDir = path.join(__dirname, '..', 'src', 'routes');
+  const refs = new Map(); // "table.col" -> true
 
-  // ── assets ─────────────────────────────────────────────────────────────────
-  { table: 'assets', column: 'asset_number',    definition: 'VARCHAR(50)' },
-  { table: 'assets', column: 'serial_number',   definition: 'VARCHAR(100)' },
-  { table: 'assets', column: 'brand',           definition: 'VARCHAR(100)' },
-  { table: 'assets', column: 'model',           definition: 'VARCHAR(100)' },
-  { table: 'assets', column: 'warranty_expiry', definition: 'DATE' },
-  { table: 'assets', column: 'is_active',       definition: 'BOOLEAN NOT NULL DEFAULT true' },
-  { table: 'assets', column: 'purchase_date',   definition: 'DATE' },
-  { table: 'assets', column: 'purchase_price',  definition: 'NUMERIC(12,2)' },
-  { table: 'assets', column: 'supplier',        definition: 'VARCHAR(150)' },
+  const files = fs.existsSync(routesDir)
+    ? fs.readdirSync(routesDir).filter(f => f.endsWith('.js'))
+    : [];
 
-  // ── store_items ────────────────────────────────────────────────────────────
-  { table: 'store_items', column: 'item_code',          definition: 'VARCHAR(50)' },
-  { table: 'store_items', column: 'quantity_in_stock',  definition: 'NUMERIC(10,2) NOT NULL DEFAULT 0' },
-  { table: 'store_items', column: 'reorder_level',      definition: 'NUMERIC(10,2) NOT NULL DEFAULT 0' },
-  { table: 'store_items', column: 'unit_cost',          definition: 'NUMERIC(12,2) NOT NULL DEFAULT 0' },
+  for (const file of files) {
+    const src = fs.readFileSync(path.join(routesDir, file), 'utf8');
 
-  // ── purchase_requests ──────────────────────────────────────────────────────
-  { table: 'purchase_requests', column: 'total_estimated', definition: 'NUMERIC(12,2)' },
-  { table: 'purchase_requests', column: 'approved_by',     definition: 'UUID REFERENCES users(id)' },
-  { table: 'purchase_requests', column: 'approved_at',     definition: 'TIMESTAMP' },
-];
+    // Extract INSERT INTO table (col, col, ...) VALUES
+    const insertRe = /INSERT\s+INTO\s+(\w+)\s*\(\s*([\w\s,]+?)\s*\)\s*(?:VALUES|SELECT)/gi;
+    let m;
+    while ((m = insertRe.exec(src)) !== null) {
+      const table = m[1].toLowerCase();
+      const cols  = m[2].split(',').map(s => s.trim().toLowerCase()).filter(s => /^\w+$/.test(s));
+      for (const col of cols) {
+        if (!SKIP_COLS.has(col)) refs.set(`${table}.${col}`, true);
+      }
+    }
 
+    // Extract UPDATE table SET col=$N, col2=COALESCE(...), ... WHERE
+    // We capture everything from SET to the first WHERE (single-line or multi-line).
+    const updateRe = /UPDATE\s+(\w+)\s+SET\s+([\s\S]+?)\s+WHERE\b/gi;
+    while ((m = updateRe.exec(src)) !== null) {
+      const table     = m[1].toLowerCase();
+      const setClause = m[2];
+      // Find word before each = that isn't a SQL keyword
+      const colRe = /\b([a-z_][a-z0-9_]*)\s*=/gi;
+      let cm;
+      while ((cm = colRe.exec(setClause)) !== null) {
+        const col = cm[1].toLowerCase();
+        if (!SKIP_COLS.has(col) && !SQL_KEYWORDS.has(col)) {
+          refs.set(`${table}.${col}`, true);
+        }
+      }
+    }
+  }
+
+  return refs;
+}
+
+// ── Step 2: parse schema.sql for column type definitions ─────────────────────
+function parseSchemaTypes() {
+  const schemaPath = path.join(__dirname, '..', 'schema.sql');
+  const typeMap = new Map(); // "table.col" -> "TYPE definition"
+
+  if (!fs.existsSync(schemaPath)) return typeMap;
+
+  const src = fs.readFileSync(schemaPath, 'utf8');
+
+  // Match each CREATE TABLE block (greedy between parens, stops at ;)
+  const tableRe = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]+?)\)\s*;/gi;
+  let tm;
+  while ((tm = tableRe.exec(src)) !== null) {
+    const table = tm[1].toLowerCase();
+    const body  = tm[2];
+
+    for (const rawLine of body.split('\n')) {
+      const line = rawLine.trim().replace(/,\s*$/, '').replace(/\s*--.*$/, '');
+      if (!line) continue;
+
+      // Skip constraint lines
+      if (/^(CONSTRAINT|PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK)\b/i.test(line)) continue;
+
+      // Column line: identifier followed by a type keyword
+      const colMatch = line.match(
+        /^(\w+)\s+((?:VARCHAR|TEXT|UUID|INTEGER|INT|BIGINT|SMALLINT|DECIMAL|NUMERIC|BOOLEAN|BOOL|TIMESTAMP|DATE|JSONB|JSON|FLOAT|DOUBLE\s+PRECISION|SERIAL|REAL)[\w\s(),.'"-]*)/i
+      );
+      if (!colMatch) continue;
+
+      const col  = colMatch[1].toLowerCase();
+      // Strip trailing constraint keywords to get just the type + default
+      const defn = colMatch[2]
+        .replace(/\s*(REFERENCES|CHECK|UNIQUE|PRIMARY)\b.*/i, '')
+        .trim();
+
+      typeMap.set(`${table}.${col}`, defn);
+    }
+  }
+
+  return typeMap;
+}
+
+// ── Main exported function ───────────────────────────────────────────────────
 async function syncSchema(client) {
-  // Fetch all existing columns in one query instead of N round-trips
+  const refs     = scanRouteFiles();
+  const typeMap  = parseSchemaTypes();
+
+  if (refs.size === 0) {
+    console.log('[syncSchema] No route column references found — nothing to sync.');
+    return;
+  }
+
+  const tables = [...new Set([...refs.keys()].map(k => k.split('.')[0]))];
+
+  // Fetch every existing column for the relevant tables in one query
   const existing = await client.query(`
     SELECT table_name, column_name
     FROM information_schema.columns
     WHERE table_schema = 'public'
       AND table_name = ANY($1)
-  `, [[ ...new Set(REQUIRED_COLUMNS.map(r => r.table)) ]]);
+  `, [tables]);
 
   const existingSet = new Set(existing.rows.map(r => `${r.table_name}.${r.column_name}`));
 
-  const missing = REQUIRED_COLUMNS.filter(r => !existingSet.has(`${r.table}.${r.column}`));
+  // Determine what's missing
+  const missing = [...refs.keys()].filter(key => !existingSet.has(key));
 
   if (missing.length === 0) {
-    console.log('[syncSchema] All columns present — nothing to add.');
+    console.log('[syncSchema] All referenced columns present in DB — nothing to add.');
     return;
   }
 
-  // Group by table to minimise ALTER TABLE round-trips
+  // Group by table
   const byTable = {};
-  for (const m of missing) {
-    if (!byTable[m.table]) byTable[m.table] = [];
-    byTable[m.table].push(m);
+  for (const key of missing) {
+    const [table, col] = key.split('.');
+    // Skip if the table itself doesn't exist yet (CREATE TABLE handles that separately)
+    if (!tables.includes(table)) continue;
+    if (!byTable[table]) byTable[table] = [];
+    const defn = typeMap.get(key) || inferType(col);
+    byTable[table].push({ col, defn });
   }
 
   for (const [table, cols] of Object.entries(byTable)) {
-    const additions = cols.map(c => `ADD COLUMN IF NOT EXISTS ${c.column} ${c.definition}`).join(', ');
-    console.log(`[syncSchema] ALTER TABLE ${table}: adding ${cols.map(c => c.column).join(', ')}`);
-    await client.query(`ALTER TABLE ${table} ${additions};`);
+    // Verify the table actually exists before altering it
+    const tableExists = await client.query(
+      `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name=$1`,
+      [table]
+    );
+    if (!tableExists.rows.length) {
+      console.log(`[syncSchema] Table "${table}" doesn't exist yet — skipping.`);
+      continue;
+    }
+
+    const additions = cols
+      .map(({ col, defn }) => `ADD COLUMN IF NOT EXISTS ${col} ${defn}`)
+      .join(', ');
+    console.log(`[syncSchema] ALTER TABLE ${table}: adding ${cols.map(c => c.col).join(', ')}`);
+    try {
+      await client.query(`ALTER TABLE ${table} ${additions};`);
+    } catch (err) {
+      // Log but don't crash — a bad type inference shouldn't block the server.
+      console.error(`[syncSchema] Failed to alter ${table}:`, err.message);
+    }
   }
 
-  console.log(`[syncSchema] Done — added ${missing.length} missing column(s).`);
+  console.log(`[syncSchema] Done — processed ${missing.length} missing column(s) across ${Object.keys(byTable).length} table(s).`);
 }
 
 module.exports = { syncSchema };

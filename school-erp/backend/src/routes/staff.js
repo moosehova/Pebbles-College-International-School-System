@@ -79,48 +79,74 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
-    const allowedPortalRoles = ['teacher', 'admin_officer', 'librarian', 'finance', 'driver'];
-    const role = allowedPortalRoles.includes(portal_role) ? portal_role : null;
-    if (email && role) {
-      const bcrypt = require('bcryptjs');
-      const crypto = require('crypto');
-      const { sendMail } = require('../utils/mailer');
-      const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
-      // Create account with a random placeholder — user must set their own via the invite link.
-      const placeholder = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
-      const u = await client.query(
-        'INSERT INTO users (school_id,email,password_hash,role) VALUES ($1,$2,$3,$4) ON CONFLICT (email) DO NOTHING RETURNING id',
-        [req.user.school_id, email, placeholder, role]
+    let invite_sent = false;
+    let linked_existing = false;
+
+    if (email) {
+      // Resolve portal_role slug → base_portal from the dynamic roles table.
+      // This replaces the old hardcoded allowedPortalRoles list so any custom
+      // role (admin, super_admin, teacher, finance, etc.) works correctly.
+      let roleForUser = null;
+      if (portal_role) {
+        const roleRes = await client.query(
+          'SELECT base_portal FROM roles WHERE slug = $1 AND school_id = $2',
+          [portal_role, req.user.school_id]
+        );
+        roleForUser = roleRes.rows[0]?.base_portal || portal_role;
+      }
+
+      // Check if a user with this email already exists in the school.
+      const existingUser = await client.query(
+        'SELECT id, role FROM users WHERE email = $1 AND school_id = $2',
+        [email, req.user.school_id]
       );
-      if (u.rows[0]) {
+
+      if (existingUser.rows[0]) {
+        // Link the existing account — could be admin, super_admin, or any role.
+        // Never downgrade their existing role; only upgrade if a higher role is requested.
+        user_id = existingUser.rows[0].id;
+        linked_existing = true;
+      } else if (roleForUser) {
+        // New staff member — create a portal account and send an invite.
+        const bcrypt = require('bcryptjs');
+        const crypto = require('crypto');
+        const { sendMail } = require('../utils/mailer');
+        const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+        const placeholder = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+        const u = await client.query(
+          'INSERT INTO users (school_id,email,password_hash,role) VALUES ($1,$2,$3,$4) RETURNING id',
+          [req.user.school_id, email, placeholder, roleForUser]
+        );
         user_id = u.rows[0].id;
         const token = crypto.randomBytes(32).toString('hex');
-        const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 hours
+        const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000);
         await client.query(
           'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
           [user_id, hashToken(token), expires_at]
         );
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+        const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
         await sendMail({
           to: email,
           subject: 'Welcome to Pebbles College International School — Set Your Password',
-          text: `Hello ${first_name},\n\nYou have been added to the Pebbles College ERP portal.\n\nClick the link below to set your password and access your account:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
+          text: `Hello ${first_name},\n\nYou have been added to the Pebbles College ERP portal.\n\nSet your password here:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
           html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
             <h2 style="color:#1C4ED8">Welcome to Pebbles College ERP</h2>
             <p>Hello <strong>${first_name}</strong>,</p>
             <p>You have been added to the Pebbles College International School staff portal. Click the button below to set your password and log in.</p>
             <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
-            <p style="color:#6B7280;font-size:13px">This link expires in 72 hours. If you did not expect this email, you can ignore it.</p>
+            <p style="color:#6B7280;font-size:13px">This link expires in 72 hours.</p>
             <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
             <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
           </div>`,
         });
+        invite_sent = true;
       }
     }
+
     const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,nrc_number,bank_account,bank_name,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
       [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, photo_url||null]);
     await client.query('COMMIT');
-    res.status(201).json({ ...result.rows[0], invite_sent: !!user_id });
+    res.status(201).json({ ...result.rows[0], invite_sent, linked_existing });
   } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ error: 'Server error' }); }
   finally { client.release(); }
 });

@@ -19,6 +19,7 @@ export default function Staff() {
     api.get('/roles').then(r => {
       setPortalRoles(r.data.filter(role => !['parent', 'student'].includes(role.base_portal)))
     }).catch(() => {})
+    // Note: admin/super_admin roles are included — linking works for any role now
   }, [])
 
   const handleCreate = async (e) => {
@@ -26,7 +27,12 @@ export default function Staff() {
     try {
       const res = await api.post('/staff', form)
       setStaff(prev => [res.data, ...prev])
-      toast.success(res.data.invite_sent ? 'Staff member added - invite email sent' : 'Staff member added')
+      const msg = res.data.invite_sent
+        ? 'Staff member added — invite email sent'
+        : res.data.linked_existing
+          ? 'Staff member added — linked to existing account'
+          : 'Staff member added'
+      toast.success(msg)
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to add staff member')
       return

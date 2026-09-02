@@ -156,7 +156,7 @@ export default function StaffProfile() {
               <UserCheck size={14} strokeWidth={2} /> Reactivate
             </button>
           )}
-          {currentUser?.role === 'super_admin' && (
+          {['admin', 'super_admin'].includes(currentUser?.role) && (
             <button className="btn btn-ghost btn-sm" onClick={handleDelete} disabled={actioning} style={{ color:'var(--red)' }}>
               <Trash2 size={14} strokeWidth={2} /> Delete
             </button>

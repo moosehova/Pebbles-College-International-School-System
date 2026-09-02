@@ -240,7 +240,7 @@ router.patch('/:id/reactivate', authorize('admin','super_admin'), async (req, re
 });
 
 // DELETE /api/staff/:id — permanent delete (super_admin only; use deactivate unless certain)
-router.delete('/:id', authorize('super_admin'), async (req, res) => {
+router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const result = await pool.query(
       `DELETE FROM staff WHERE id = $1 AND school_id = $2 RETURNING id, first_name, last_name`,

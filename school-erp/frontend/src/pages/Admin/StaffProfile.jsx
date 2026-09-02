@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, FileText, MapPin, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2 } from 'lucide-react'
+import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
+import PhotoUpload from '../../components/Shared/PhotoUpload'
 
 const TYPE_META = {
   disciplinary: { badge: 'badge-red', icon: AlertTriangle },
@@ -19,6 +20,11 @@ export default function StaffProfile() {
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [actioning, setActioning] = useState(false)
+  const [showEdit, setShowEdit] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [editForm, setEditForm] = useState({})
+  const [uploading, setUploading] = useState(false)
+  const fileRef = useRef()
 
   useEffect(() => {
     api.get(`/staff/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
@@ -56,6 +62,61 @@ export default function StaffProfile() {
     finally { setActioning(false) }
   }
 
+  const openEdit = () => {
+    const s = profile.staff
+    setEditForm({
+      first_name: s.first_name || '', last_name: s.last_name || '', gender: s.gender || '',
+      date_of_birth: s.date_of_birth ? s.date_of_birth.slice(0, 10) : '',
+      phone: s.phone || '', address: s.address || '', department: s.department || '',
+      position: s.position || '', employment_date: s.employment_date ? s.employment_date.slice(0, 10) : '',
+      employment_type: s.employment_type || 'permanent',
+      basic_salary: s.basic_salary || '', housing_allowance: s.housing_allowance || '',
+      transport_allowance: s.transport_allowance || '', responsibility_allowance: s.responsibility_allowance || '',
+      nrc_number: s.nrc_number || '', bank_name: s.bank_name || '', bank_account: s.bank_account || '',
+      is_active: s.is_active, photo_url: s.photo_url || '',
+    })
+    setShowEdit(true)
+  }
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const res = await api.put(`/staff/${id}`, editForm)
+      setProfile(p => ({ ...p, staff: { ...p.staff, ...res.data } }))
+      toast.success('Staff details updated')
+      setShowEdit(false)
+    } catch (err) { toast.error(err.response?.data?.error || 'Save failed') }
+    finally { setSaving(false) }
+  }
+
+  const handleDocUpload = async (e) => {
+    e.preventDefault()
+    const form = e.target
+    const file = form.file.files[0]
+    if (!file) return toast.error('Choose a file')
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('title', form.title.value || file.name)
+    fd.append('doc_type', form.doc_type.value)
+    setUploading(true)
+    try {
+      const res = await api.post(`/hr/staff/${id}/documents`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+      setProfile(p => ({ ...p, documents: [res.data, ...p.documents] }))
+      toast.success('Document uploaded')
+      form.reset()
+    } catch (err) { toast.error(err.response?.data?.error || 'Upload failed') }
+    finally { setUploading(false) }
+  }
+
+  const handleDocDelete = async (docId) => {
+    try {
+      await api.delete(`/hr/documents/${docId}`)
+      setProfile(p => ({ ...p, documents: p.documents.filter(d => d.id !== docId) }))
+      toast.success('Document removed')
+    } catch { toast.error('Failed to remove document') }
+  }
+
   if (loading) return <div className="loading">Loading...</div>
   if (!profile) return <div className="empty"><div className="empty-title">Staff member not found</div></div>
 
@@ -83,6 +144,9 @@ export default function StaffProfile() {
           </div>
         </div>
         <div className="flex gap-2">
+          <button className="btn btn-secondary btn-sm" onClick={openEdit}>
+            <Pencil size={13} strokeWidth={2} /> Edit
+          </button>
           {staff.is_active ? (
             <button className="btn btn-ghost btn-sm" onClick={handleDeactivate} disabled={actioning} style={{ color:'var(--amber)' }}>
               <UserX size={14} strokeWidth={2} /> Deactivate
@@ -99,6 +163,68 @@ export default function StaffProfile() {
           )}
         </div>
       </div>
+
+      {/* ── Edit panel ─────────────────────────────────────────────────────── */}
+      {showEdit && (
+        <div className="card mb-4" style={{ border: '2px solid var(--blue)' }}>
+          <div className="card-header">
+            <span className="card-title">Edit Staff Details</span>
+            <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setShowEdit(false)}><X size={16} strokeWidth={2} /></button>
+          </div>
+          <div className="card-body">
+            <form onSubmit={handleSaveEdit}>
+              <PhotoUpload value={editForm.photo_url} onChange={url => setEditForm(f => ({ ...f, photo_url: url }))} />
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">First Name *</label><input className="form-control" required value={editForm.first_name} onChange={e => setEditForm(f => ({ ...f, first_name: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Last Name *</label><input className="form-control" required value={editForm.last_name} onChange={e => setEditForm(f => ({ ...f, last_name: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Gender</label>
+                  <select className="form-control" value={editForm.gender} onChange={e => setEditForm(f => ({ ...f, gender: e.target.value }))}>
+                    <option value="">—</option><option value="male">Male</option><option value="female">Female</option>
+                  </select>
+                </div>
+                <div className="form-group"><label className="form-label">Date of Birth</label><input className="form-control" type="date" value={editForm.date_of_birth} onChange={e => setEditForm(f => ({ ...f, date_of_birth: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Position</label><input className="form-control" value={editForm.position} onChange={e => setEditForm(f => ({ ...f, position: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Department</label><input className="form-control" value={editForm.department} onChange={e => setEditForm(f => ({ ...f, department: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Phone</label><input className="form-control" value={editForm.phone} onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">NRC Number</label><input className="form-control" value={editForm.nrc_number} onChange={e => setEditForm(f => ({ ...f, nrc_number: e.target.value }))} placeholder="123456/78/1" /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Employment Date</label><input className="form-control" type="date" value={editForm.employment_date} onChange={e => setEditForm(f => ({ ...f, employment_date: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Employment Type</label>
+                  <select className="form-control" value={editForm.employment_type} onChange={e => setEditForm(f => ({ ...f, employment_type: e.target.value }))}>
+                    <option value="permanent">Permanent</option><option value="contract">Contract</option><option value="part_time">Part-time</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group" style={{ gridColumn:'1/-1' }}><label className="form-label">Home Address</label><input className="form-control" value={editForm.address} onChange={e => setEditForm(f => ({ ...f, address: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Basic Salary (ZMW)</label><input className="form-control" type="number" min="0" value={editForm.basic_salary} onChange={e => setEditForm(f => ({ ...f, basic_salary: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Housing Allowance</label><input className="form-control" type="number" min="0" value={editForm.housing_allowance} onChange={e => setEditForm(f => ({ ...f, housing_allowance: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Transport Allowance</label><input className="form-control" type="number" min="0" value={editForm.transport_allowance} onChange={e => setEditForm(f => ({ ...f, transport_allowance: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Responsibility Allowance</label><input className="form-control" type="number" min="0" value={editForm.responsibility_allowance} onChange={e => setEditForm(f => ({ ...f, responsibility_allowance: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={editForm.bank_name} onChange={e => setEditForm(f => ({ ...f, bank_name: e.target.value }))} placeholder="Zanaco, Stanbic…" /></div>
+                <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={editForm.bank_account} onChange={e => setEditForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
+              </div>
+              <div className="flex gap-2">
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowEdit(false)}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-label">Basic Salary</div><div className="stat-value">K {parseFloat(staff.basic_salary || 0).toLocaleString()}</div></div>
@@ -144,17 +270,37 @@ export default function StaffProfile() {
 
         <div className="card mb-4">
           <div className="card-header"><span className="card-title">Documents</span></div>
-          <div className="card-body">
-            {documents.length === 0 ? (
-              <p className="text-muted text-sm">No documents uploaded</p>
-            ) : documents.map(d => (
-              <a key={d.id} href={d.file_url} target="_blank" rel="noreferrer" className="flex items-center gap-2" style={{ padding: '6px 0', fontSize: 13, color: 'inherit', textDecoration: 'none' }}>
-                <FileText size={14} strokeWidth={2} />
-                {d.title}
-                <span className="badge badge-gray" style={{ textTransform: 'capitalize', marginLeft: 'auto' }}>{d.doc_type}</span>
-              </a>
-            ))}
+          <div className="card-body" style={{ paddingBottom: 0 }}>
+            <form onSubmit={handleDocUpload} style={{ marginBottom: 16 }}>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Title</label><input name="title" className="form-control" placeholder="e.g. Employment Contract 2026" /></div>
+                <div className="form-group"><label className="form-label">Type</label>
+                  <select name="doc_type" className="form-control">
+                    <option value="contract">Contract</option><option value="certificate">Certificate</option><option value="id">ID Document</option><option value="other">Other</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">File (PDF, Word or image, max 4MB)</label>
+                <input name="file" className="form-control" type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" />
+              </div>
+              <button type="submit" className="btn btn-secondary btn-sm" disabled={uploading}>
+                <Upload size={13} strokeWidth={2} /> {uploading ? 'Uploading…' : 'Upload document'}
+              </button>
+            </form>
           </div>
+          {documents.length === 0 ? (
+            <div className="card-body" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+              <p className="text-muted text-sm">No documents uploaded yet</p>
+            </div>
+          ) : documents.map(d => (
+            <div key={d.id} className="flex items-center gap-2" style={{ padding: '10px 20px', borderTop: '1px solid var(--border)', fontSize: 13 }}>
+              <FileText size={14} strokeWidth={2} style={{ flexShrink: 0, color: 'var(--muted)' }} />
+              <a href={d.file_url} target="_blank" rel="noreferrer" style={{ flex: 1, color: 'var(--ink)', textDecoration: 'none', fontWeight: 500 }}>{d.title}</a>
+              <span className="badge badge-gray" style={{ textTransform: 'capitalize' }}>{d.doc_type}</span>
+              <button className="btn btn-ghost btn-sm btn-icon" style={{ color: 'var(--red)' }} onClick={() => handleDocDelete(d.id)} title="Remove"><Trash2 size={13} strokeWidth={2} /></button>
+            </div>
+          ))}
         </div>
       </div>
 

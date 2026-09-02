@@ -70,20 +70,31 @@ export default function Staff() {
                   <label className="form-label">Position *</label>
                   <input className="form-control" required list="position-list" value={form.position} onChange={e=>setForm({...form,position:e.target.value})} />
                   <datalist id="position-list">
-                    <option value="Headteacher" />
-                    <option value="Lead Teacher Lower Section" />
-                    <option value="Lead Teacher Upper Section" />
+                    {/* Group Leadership */}
+                    <option value="Head of Teaching & Learning" />
+                    {/* Campus Leadership */}
+                    <option value="Campus Leader" />
+                    {/* Academic & Program Leadership */}
+                    <option value="Lead Teacher – Primary" />
+                    <option value="Lead Teacher – Middle & Senior School" />
+                    <option value="Lead Teacher – Child Care" />
+                    {/* Specialist Leads */}
+                    <option value="Creative Arts & Digital Learning Lead" />
+                    <option value="OSHC, Health & Safety Lead" />
+                    <option value="Finance & Administration Lead" />
+                    {/* Teaching */}
                     <option value="Teacher" />
-                    <option value="College Manager" />
+                    <option value="Early Childhood Educator" />
+                    {/* Administration & Support */}
+                    <option value="Registrar" />
+                    <option value="Accounts Clerk" />
                     <option value="Stores Officer" />
                     <option value="Librarian" />
+                    {/* Other */}
                     <option value="Chef" />
                     <option value="Driver" />
                     <option value="Ground Keeper" />
                     <option value="Maintenance Officer" />
-                    <option value="Finance Officer" />
-                    <option value="Accounts Clerk" />
-                    <option value="Registrar" />
                   </datalist>
                 </div>
                 <div className="form-group"><label className="form-label">Department</label><input className="form-control" value={form.department} onChange={e=>setForm({...form,department:e.target.value})} /></div>

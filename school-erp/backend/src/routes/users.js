@@ -4,7 +4,9 @@ const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 
-const ROLES = ['super_admin', 'admin', 'teacher', 'parent', 'student', 'driver', 'admin_officer', 'librarian', 'finance'];
+// Legacy list — kept only for the admin-cannot-self-escalate guard below.
+// Role validity is now checked against the school's roles table so custom roles work.
+const PROTECTED_ROLES = ['super_admin', 'admin'];
 
 router.use(authenticate, authorize('super_admin', 'admin'));
 
@@ -47,15 +49,16 @@ router.get('/', async (req, res) => {
 router.post('/', authorize('super_admin', 'admin'), async (req, res) => {
   const { email, password, role, first_name, last_name, phone } = req.body;
   if (!email || !password || !role) return res.status(400).json({ error: 'email, password, and role are required' });
-  if (!ROLES.includes(role)) return res.status(400).json({ error: `role must be one of: ${ROLES.join(', ')}` });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
 
   // Non-super_admins cannot create super_admin or admin accounts
-  if (req.user.role === 'admin' && ['super_admin', 'admin'].includes(role)) {
+  if (req.user.role === 'admin' && PROTECTED_ROLES.includes(role)) {
     return res.status(403).json({ error: 'Admins cannot create super_admin or admin accounts' });
   }
 
   try {
+    const validRole = await pool.query('SELECT slug FROM roles WHERE school_id=$1 AND slug=$2', [req.user.school_id, role]);
+    if (!validRole.rows[0]) return res.status(400).json({ error: 'Invalid role' });
     const password_hash = await bcrypt.hash(password, 10);
     const result = await pool.query(
       `INSERT INTO users (school_id, email, password_hash, role, first_name, last_name, phone)
@@ -78,9 +81,12 @@ router.put('/:id', async (req, res) => {
     const existing = await pool.query('SELECT * FROM users WHERE id=$1 AND school_id=$2', [req.params.id, req.user.school_id]);
     if (!existing.rows[0]) return res.status(404).json({ error: 'User not found' });
 
-    if (role && !ROLES.includes(role)) return res.status(400).json({ error: `Invalid role` });
-    if (req.user.role === 'admin' && role && ['super_admin', 'admin'].includes(role)) {
-      return res.status(403).json({ error: 'Admins cannot assign super_admin or admin role' });
+    if (role) {
+      const validRole = await pool.query('SELECT slug FROM roles WHERE school_id=$1 AND slug=$2', [req.user.school_id, role]);
+      if (!validRole.rows[0]) return res.status(400).json({ error: 'Invalid role' });
+      if (req.user.role === 'admin' && PROTECTED_ROLES.includes(role)) {
+        return res.status(403).json({ error: 'Admins cannot assign super_admin or admin role' });
+      }
     }
 
     const result = await pool.query(

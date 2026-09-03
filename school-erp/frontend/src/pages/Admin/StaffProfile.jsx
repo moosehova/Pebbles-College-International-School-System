@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, X, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X, ShieldCheck } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'

@@ -125,7 +125,24 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
           'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
           [user_id, hashToken(token), expires_at]
         );
-        const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
+        invite_sent = true;
+      }
+    }
+
+    const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,nrc_number,bank_account,bank_name,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+      [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, photo_url||null]);
+    await client.query('COMMIT');
+
+    // Send invite outside the transaction — mailer failure must not block account creation
+    if (invite_sent && user_id) {
+      const crypto = require('crypto');
+      const { sendMail } = require('../utils/mailer');
+      const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
+      try {
+        const token = crypto.randomBytes(32).toString('hex');
+        const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000);
+        await pool.query('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)', [user_id, hashToken(token), expires_at]);
         await sendMail({
           to: email,
           subject: 'Welcome to Pebbles College International School — Set Your Password',
@@ -140,15 +157,11 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
             <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
           </div>`,
         });
-        invite_sent = true;
-      }
+      } catch (mailErr) { console.error('[staff POST] invite email failed:', mailErr.message); }
     }
 
-    const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,nrc_number,bank_account,bank_name,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
-      [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, photo_url||null]);
-    await client.query('COMMIT');
     res.status(201).json({ ...result.rows[0], invite_sent, linked_existing });
-  } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ error: 'Server error' }); }
+  } catch (err) { await client.query('ROLLBACK'); console.error('[staff POST]', err.message); res.status(500).json({ error: err.message }); }
   finally { client.release(); }
 });
 
@@ -213,34 +226,45 @@ router.post('/:id/grant-access', authorize('admin', 'super_admin'), async (req, 
       action = 'updated';
     }
 
-    // Always (re)send an invite so they can set / reset their password
+    // Commit the account first — email failure must not roll back the user record
     const token = crypto.randomBytes(32).toString('hex');
     const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000);
     await client.query(
       'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
       [user_id, hashToken(token), expires_at]
     );
-    await sendMail({
-      to: email,
-      subject: 'Welcome to Pebbles College International School — Set Your Password',
-      text: `Hello ${staff.first_name},\n\nYou have been given access to the Pebbles College ERP staff portal.\n\nSet your password here:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
-      html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
-        <h2 style="color:#1C4ED8">Welcome to Pebbles College ERP</h2>
-        <p>Hello <strong>${staff.first_name}</strong>,</p>
-        <p>You have been given access to the Pebbles College International School staff portal. Click the button below to set your password and log in.</p>
-        <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
-        <p style="color:#6B7280;font-size:13px">This link expires in 72 hours.</p>
-        <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
-        <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
-      </div>`,
-    });
-
     await client.query('COMMIT');
-    res.json({ message: 'Portal access granted — invite email sent.', action, user_id });
+
+    // Send invite email outside the transaction so a mailer failure is non-fatal
+    let emailError = null;
+    try {
+      await sendMail({
+        to: email,
+        subject: 'Welcome to Pebbles College International School — Set Your Password',
+        text: `Hello ${staff.first_name},\n\nYou have been given access to the Pebbles College ERP staff portal.\n\nSet your password here:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
+        html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
+          <h2 style="color:#1C4ED8">Welcome to Pebbles College ERP</h2>
+          <p>Hello <strong>${staff.first_name}</strong>,</p>
+          <p>You have been given access to the Pebbles College International School staff portal. Click the button below to set your password and log in.</p>
+          <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
+          <p style="color:#6B7280;font-size:13px">This link expires in 72 hours.</p>
+          <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
+          <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
+        </div>`,
+      });
+    } catch (e) {
+      emailError = e.message;
+      console.error('[grant-access] email failed:', e.message);
+    }
+
+    const msg = emailError
+      ? `Portal access granted. Email delivery failed (${emailError}) — check Vercel logs for the reset link.`
+      : 'Portal access granted — invite email sent.';
+    res.json({ message: msg, action, user_id, email_error: emailError || undefined });
   } catch (err) {
     await client.query('ROLLBACK');
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[grant-access] error:', err.message);
+    res.status(500).json({ error: err.message });
   } finally { client.release(); }
 });
 

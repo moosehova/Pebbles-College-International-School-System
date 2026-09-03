@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X } from 'lucide-react'
+import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, X, ShieldCheck } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
@@ -24,10 +24,17 @@ export default function StaffProfile() {
   const [saving, setSaving] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [uploading, setUploading] = useState(false)
+  const [portalRoles, setPortalRoles] = useState([])
+  const [accessForm, setAccessForm] = useState({ email: '', portal_role: '' })
+  const [grantingAccess, setGrantingAccess] = useState(false)
   const fileRef = useRef()
 
   useEffect(() => {
-    api.get(`/staff/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
+    api.get(`/staff/${id}/profile`).then(r => {
+      setProfile(r.data)
+      setAccessForm({ email: r.data.staff.email || '', portal_role: '' })
+    }).catch(() => setProfile(null)).finally(() => setLoading(false))
+    api.get('/roles').then(r => setPortalRoles(r.data.filter(role => !['parent','student'].includes(role.base_portal)))).catch(() => {})
   }, [id])
 
   const handleDeactivate = async () => {
@@ -115,6 +122,17 @@ export default function StaffProfile() {
       setProfile(p => ({ ...p, documents: p.documents.filter(d => d.id !== docId) }))
       toast.success('Document removed')
     } catch { toast.error('Failed to remove document') }
+  }
+
+  const handleGrantAccess = async (e) => {
+    e.preventDefault()
+    setGrantingAccess(true)
+    try {
+      await api.post(`/staff/${id}/grant-access`, accessForm)
+      toast.success('Portal access granted — invite email sent')
+      setProfile(p => ({ ...p, staff: { ...p.staff, email: accessForm.email } }))
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed') }
+    finally { setGrantingAccess(false) }
   }
 
   if (loading) return <div className="loading">Loading...</div>
@@ -240,6 +258,45 @@ export default function StaffProfile() {
         <div className="stat-card"><div className="stat-label">Employment</div><div className="stat-value" style={{ fontSize: 16, textTransform: 'capitalize' }}>{staff.employment_type}</div></div>
         <div className="stat-card"><div className="stat-label">Documents</div><div className="stat-value">{documents.length}</div></div>
         <div className="stat-card"><div className="stat-label">Conduct Records</div><div className="stat-value">{records.length}</div></div>
+      </div>
+
+      {/* ── Portal Access card ───────────────────────────────────────────── */}
+      <div className="card mb-4">
+        <div className="card-header">
+          <span className="card-title"><ShieldCheck size={14} strokeWidth={2} style={{ display:'inline', marginRight:6 }} />Portal Access</span>
+          {staff.email && <span className="badge badge-green">Active</span>}
+        </div>
+        <div className="card-body">
+          {staff.email ? (
+            <div>
+              <p style={{ fontSize:13, marginBottom:12 }}>
+                Logged in as <strong>{staff.email}</strong>. Use the <em>Resend Invite</em> button above to send a new password-set link.
+              </p>
+              <form onSubmit={handleGrantAccess} className="flex gap-2" style={{ flexWrap:'wrap' }}>
+                <input className="form-control" style={{ maxWidth:260 }} type="email" required placeholder="Update email address" value={accessForm.email} onChange={e => setAccessForm(f => ({ ...f, email: e.target.value }))} />
+                <select className="form-control" style={{ maxWidth:200 }} value={accessForm.portal_role} onChange={e => setAccessForm(f => ({ ...f, portal_role: e.target.value }))}>
+                  <option value="">— keep current role —</option>
+                  {portalRoles.map(r => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                </select>
+                <button type="submit" className="btn btn-secondary btn-sm" disabled={grantingAccess}>{grantingAccess ? 'Saving…' : 'Update & resend invite'}</button>
+              </form>
+            </div>
+          ) : (
+            <div>
+              <p style={{ fontSize:13, color:'var(--muted)', marginBottom:14 }}>
+                This staff member has no portal account. Add an email and role to grant login access — an invite will be sent automatically.
+              </p>
+              <form onSubmit={handleGrantAccess} className="flex gap-2" style={{ flexWrap:'wrap' }}>
+                <input className="form-control" style={{ maxWidth:260 }} type="email" required placeholder="Email address" value={accessForm.email} onChange={e => setAccessForm(f => ({ ...f, email: e.target.value }))} />
+                <select className="form-control" style={{ maxWidth:200 }} value={accessForm.portal_role} onChange={e => setAccessForm(f => ({ ...f, portal_role: e.target.value }))}>
+                  <option value="">— select role —</option>
+                  {portalRoles.map(r => <option key={r.slug} value={r.slug}>{r.label}</option>)}
+                </select>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={grantingAccess}>{grantingAccess ? 'Granting…' : 'Grant access'}</button>
+              </form>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid-2">

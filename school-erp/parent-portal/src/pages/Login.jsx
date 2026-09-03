@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
+import logo from '../assets/pebbles-logo.svg'
 
 const STAFF_PORTAL_URL = import.meta.env.VITE_STAFF_PORTAL_URL || 'https://pebbles-college-erp.vercel.app'
 
@@ -46,8 +47,10 @@ export default function Login() {
           <div style={{
             width: 62, height: 62, borderRadius: 18, background: '#fff',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            margin: '0 auto 14px', fontSize: 28,
-          }}>🏫</div>
+            margin: '0 auto 14px', padding: 10,
+          }}>
+            <img src={logo} alt="Pebbles College" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          </div>
           <h1 style={{ color: '#fff', fontSize: 20, fontWeight: 700, margin: 0 }}>Pebbles College</h1>
           <p style={{ color: 'rgba(255,255,255,.5)', fontSize: 13, marginTop: 4 }}>Parent & Student Portal</p>
         </div>

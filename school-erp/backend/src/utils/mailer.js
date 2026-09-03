@@ -1,7 +1,7 @@
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
 
-const FROM = process.env.MAIL_FROM || 'Pebbles College <no-reply@pebblescollege.edu.zm>';
+const FROM = process.env.MAIL_FROM || 'Pebbles College <no-reply@pebbleseducation.com.au>';
 
 // Priority: Resend → SMTP → console log
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;

@@ -24,6 +24,10 @@ export default function StudentProfile() {
   const [terms, setTerms] = useState([])
   const [selectedTermId, setSelectedTermId] = useState(null)
   const [termGrades, setTermGrades] = useState(null)
+  const [showPortalForm, setShowPortalForm] = useState(false)
+  const [portalForm, setPortalForm] = useState({ email: '', password: '' })
+  const [grantingParentId, setGrantingParentId] = useState(null)
+  const [grantPassword, setGrantPassword] = useState('')
 
   const load = () => {
     api.get(`/students/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
@@ -94,6 +98,27 @@ export default function StudentProfile() {
   const handleUnlink = async (parentId) => {
     try { await api.delete(`/students/${id}/link-parent/${parentId}`); toast.success('Guardian unlinked'); load() }
     catch { toast.error('Failed to unlink guardian') }
+  }
+
+  const handleSetStudentPortal = async (e) => {
+    e.preventDefault()
+    try {
+      await api.post(`/students/${id}/portal-access`, portalForm)
+      toast.success(student?.user_id ? 'Portal credentials updated' : 'Portal access created')
+      setShowPortalForm(false)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to set portal access') }
+  }
+
+  const handleGrantParentAccess = async (parentId) => {
+    if (!grantPassword || grantPassword.length < 8) { toast.error('Password must be at least 8 characters'); return }
+    try {
+      await api.post(`/students/${id}/link-parent/${parentId}/portal-access`, { password: grantPassword })
+      toast.success('Portal access granted')
+      setGrantingParentId(null)
+      setGrantPassword('')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to grant access') }
   }
 
   const handleReportCard = () => {
@@ -185,12 +210,43 @@ export default function StudentProfile() {
             {parents.length === 0 ? (
               <p className="text-muted text-sm">No guardians linked yet</p>
             ) : parents.map(p => (
-              <div key={p.id} className="flex justify-between items-center" style={{ padding: '8px 0', borderBottom: '1px solid #F1F5F9' }}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{p.first_name} {p.last_name} <span className="badge badge-blue" style={{ textTransform: 'capitalize', marginLeft: 4 }}>{p.relationship}</span></div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>{p.email} {p.phone ? `· ${p.phone}` : ''} {p.user_id ? '· Has portal access' : '· No portal access'}</div>
+              <div key={p.id} style={{ padding: '8px 0', borderBottom: '1px solid #F1F5F9' }}>
+                <div className="flex justify-between items-center">
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>{p.first_name} {p.last_name} <span className="badge badge-blue" style={{ textTransform: 'capitalize', marginLeft: 4 }}>{p.relationship}</span></div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      {p.email}{p.phone ? ` · ${p.phone}` : ''}{' · '}
+                      {p.user_id
+                        ? <span style={{ color: 'var(--green)', fontWeight: 600 }}>Has portal access</span>
+                        : <span style={{ color: 'var(--muted)' }}>No portal access</span>}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    {!p.user_id && (
+                      <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => { setGrantingParentId(p.id); setGrantPassword('') }}>
+                        Grant access
+                      </button>
+                    )}
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleUnlink(p.id)}><Trash2 size={13} strokeWidth={2} /></button>
+                  </div>
                 </div>
-                <button className="btn btn-ghost btn-sm" onClick={() => handleUnlink(p.id)}><Trash2 size={13} strokeWidth={2} /></button>
+                {grantingParentId === p.id && (
+                  <div style={{ marginTop: 8, padding: '10px 12px', background: '#F8FAFC', borderRadius: 8, border: '1px solid var(--border)' }}>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>Set a portal password for {p.first_name} — they'll log in with <strong>{p.email}</strong></div>
+                    <div className="flex gap-2" style={{ alignItems: 'center' }}>
+                      <input
+                        className="form-control"
+                        type="password"
+                        placeholder="Min 8 characters"
+                        value={grantPassword}
+                        onChange={e => setGrantPassword(e.target.value)}
+                        style={{ flex: 1, fontSize: 13 }}
+                      />
+                      <button className="btn btn-primary btn-sm" onClick={() => handleGrantParentAccess(p.id)}>Save</button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setGrantingParentId(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -249,6 +305,62 @@ export default function StudentProfile() {
                 {student.emergency_contact_name && <div><strong>Emergency Contact:</strong> {student.emergency_contact_name} {student.emergency_contact_phone ? `(${student.emergency_contact_phone})` : ''}</div>}
                 {student.medical_notes && <div><strong>Notes:</strong> {student.medical_notes}</div>}
               </div>
+            )}
+          </div>
+        </div>
+        <div className="card mb-4">
+          <div className="card-header">
+            <span className="card-title">Student Portal Access</span>
+            {student.user_id && !showPortalForm && (
+              <button className="btn btn-ghost btn-sm" onClick={() => { setShowPortalForm(true); setPortalForm({ email: student.email || '', password: '' }) }}>
+                Reset password
+              </button>
+            )}
+          </div>
+          <div className="card-body">
+            {student.user_id ? (
+              <>
+                <div style={{ fontSize: 13, marginBottom: showPortalForm ? 12 : 0 }}>
+                  <span className="badge badge-green" style={{ marginRight: 8 }}>Active</span>
+                  <span style={{ color: 'var(--muted)' }}>{student.email}</span>
+                </div>
+                {showPortalForm && (
+                  <form onSubmit={handleSetStudentPortal} style={{ marginTop: 8 }}>
+                    <div className="form-group"><label className="form-label">Email</label>
+                      <input className="form-control" type="email" required value={portalForm.email} onChange={e => setPortalForm({ ...portalForm, email: e.target.value })} />
+                    </div>
+                    <div className="form-group"><label className="form-label">New Password</label>
+                      <input className="form-control" type="password" minLength={8} required placeholder="Min 8 characters" value={portalForm.password} onChange={e => setPortalForm({ ...portalForm, password: e.target.value })} />
+                    </div>
+                    <div className="flex gap-2">
+                      <button type="submit" className="btn btn-primary btn-sm">Save</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowPortalForm(false)}>Cancel</button>
+                    </div>
+                  </form>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-muted text-sm" style={{ marginBottom: showPortalForm ? 12 : 8 }}>No portal access set up yet</p>
+                {!showPortalForm ? (
+                  <button className="btn btn-primary btn-sm" onClick={() => { setShowPortalForm(true); setPortalForm({ email: '', password: '' }) }}>
+                    Set up portal access
+                  </button>
+                ) : (
+                  <form onSubmit={handleSetStudentPortal}>
+                    <div className="form-group"><label className="form-label">Email</label>
+                      <input className="form-control" type="email" required value={portalForm.email} onChange={e => setPortalForm({ ...portalForm, email: e.target.value })} />
+                    </div>
+                    <div className="form-group"><label className="form-label">Password</label>
+                      <input className="form-control" type="password" minLength={8} required placeholder="Min 8 characters" value={portalForm.password} onChange={e => setPortalForm({ ...portalForm, password: e.target.value })} />
+                    </div>
+                    <div className="flex gap-2">
+                      <button type="submit" className="btn btn-primary btn-sm">Create access</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowPortalForm(false)}>Cancel</button>
+                    </div>
+                  </form>
+                )}
+              </>
             )}
           </div>
         </div>

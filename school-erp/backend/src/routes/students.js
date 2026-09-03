@@ -343,6 +343,89 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
   }
 });
 
+// POST /api/students/:id/portal-access — create or update student's portal login
+router.post('/:id/portal-access', authorize('admin', 'super_admin'), async (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const studentRes = await client.query(
+      'SELECT * FROM students WHERE id = $1 AND school_id = $2',
+      [req.params.id, req.user.school_id]
+    );
+    const student = studentRes.rows[0];
+    if (!student) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Student not found' }); }
+
+    const hash = await bcrypt.hash(password, 10);
+
+    if (student.user_id) {
+      await client.query('UPDATE users SET email=$1, password_hash=$2 WHERE id=$3', [email, hash, student.user_id]);
+    } else {
+      const existing = await client.query('SELECT id FROM users WHERE school_id=$1 AND email=$2', [req.user.school_id, email]);
+      if (existing.rows[0]) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'That email is already used by another portal account' }); }
+      const userRes = await client.query(
+        'INSERT INTO users (school_id, email, password_hash, role, first_name, last_name) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [req.user.school_id, email, hash, 'student', student.first_name, student.last_name]
+      );
+      await client.query('UPDATE students SET user_id=$1 WHERE id=$2', [userRes.rows[0].id, student.id]);
+    }
+
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// POST /api/students/:studentId/link-parent/:parentId/portal-access — grant portal access to existing parent
+router.post('/:studentId/link-parent/:parentId/portal-access', authorize('admin', 'super_admin'), async (req, res) => {
+  const { password } = req.body;
+  if (!password || password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const parentRes = await client.query(
+      `SELECT p.* FROM parents p
+       JOIN parent_student_links psl ON psl.parent_id = p.id
+       WHERE p.id = $1 AND p.school_id = $2 AND psl.student_id = $3`,
+      [req.params.parentId, req.user.school_id, req.params.studentId]
+    );
+    const parent = parentRes.rows[0];
+    if (!parent) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Parent not found' }); }
+
+    const hash = await bcrypt.hash(password, 10);
+
+    if (parent.user_id) {
+      await client.query('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, parent.user_id]);
+    } else {
+      const existing = await client.query('SELECT id FROM users WHERE school_id=$1 AND email=$2', [req.user.school_id, parent.email]);
+      if (existing.rows[0]) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'That email is already used by another portal account' }); }
+      const userRes = await client.query(
+        'INSERT INTO users (school_id, email, password_hash, role, first_name, last_name) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [req.user.school_id, parent.email, hash, 'parent', parent.first_name, parent.last_name]
+      );
+      await client.query('UPDATE parents SET user_id=$1 WHERE id=$2', [userRes.rows[0].id, parent.id]);
+    }
+
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
 // DELETE /api/students/:id/link-parent/:parentId
 router.delete('/:id/link-parent/:parentId', authorize('admin', 'super_admin'), async (req, res) => {
   try {

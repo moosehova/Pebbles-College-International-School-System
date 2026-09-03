@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { setStoredToken } from '../utils/api'
 import toast from 'react-hot-toast'
 import logo from '../assets/pebbles-logo.svg'
 
@@ -26,7 +27,7 @@ export default function Login() {
       } else {
         // Staff account — redirect to staff portal
         setWrongPortal(true)
-        import('../utils/api').then(m => m.setStoredToken(null))
+        setStoredToken(null)
       }
     } catch (err) {
       toast.error(err.response?.data?.error || 'Incorrect email or password')

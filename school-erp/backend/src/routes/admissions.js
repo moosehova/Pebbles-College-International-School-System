@@ -47,18 +47,21 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
       const student_number = `STU-${new Date().getFullYear()}-${num}`;
 
       const studentRes = await client.query(`
-        INSERT INTO students (school_id, student_number, first_name, last_name, gender, date_of_birth, admission_date)
-        VALUES ($1,$2,$3,$4,$5,$6,NOW()) RETURNING *
-      `, [req.user.school_id, student_number, admission.first_name, admission.last_name, admission.gender, admission.date_of_birth]);
+        INSERT INTO students (school_id, student_number, first_name, last_name, gender, date_of_birth, admission_date, class_id)
+        VALUES ($1,$2,$3,$4,$5,$6,NOW(),$7) RETURNING *
+      `, [req.user.school_id, student_number, admission.first_name, admission.last_name, admission.gender || null, admission.date_of_birth || null, class_id || null]);
       student = studentRes.rows[0];
 
       if (class_id) {
         const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]);
-        const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true', [yearRes.rows[0]?.id]);
-        await client.query(
-          'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
-          [student.id, class_id, yearRes.rows[0]?.id, termRes.rows[0]?.id]
-        );
+        const academicYearId = yearRes.rows[0]?.id ?? null;
+        if (academicYearId) {
+          const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true', [academicYearId]);
+          await client.query(
+            'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
+            [student.id, class_id, academicYearId, termRes.rows[0]?.id ?? null]
+          );
+        }
       }
 
       // Link to an existing guardian by email, or create a new contact-only guardian record.
@@ -100,8 +103,8 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
     res.json({ ...result.rows[0], student });
   } catch (err) {
     await client.query('ROLLBACK');
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('Admissions enroll error:', err.message, err.detail || '');
+    res.status(500).json({ error: err.detail || err.message || 'Server error' });
   } finally {
     client.release();
   }

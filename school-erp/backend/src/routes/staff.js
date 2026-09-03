@@ -290,7 +290,7 @@ router.post('/:id/invite', authorize('admin','super_admin'), async (req, res) =>
       'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
       [staff.user_id, hashToken(token), expires_at]
     );
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
     let emailError = null;
     try {
       await sendMail({

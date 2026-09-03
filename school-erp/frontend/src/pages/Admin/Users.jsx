@@ -4,8 +4,6 @@ import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
 
-const ROLES = ['super_admin', 'admin', 'teacher', 'finance', 'parent', 'student', 'driver', 'librarian', 'admin_officer']
-const ROLE_LABELS = { super_admin: 'Super Admin', admin: 'Admin', teacher: 'Teacher', finance: 'Finance', parent: 'Parent', student: 'Student', driver: 'Driver', librarian: 'Librarian', admin_officer: 'Admin Officer' }
 const ROLE_BADGE = { super_admin: 'badge-red', admin: 'badge-purple', teacher: 'badge-blue', finance: 'badge-green', parent: 'badge-amber', student: 'badge-info', driver: 'badge-warning', librarian: 'badge-success', admin_officer: 'badge-blue' }
 
 function initials(u) {
@@ -26,6 +24,7 @@ const emptyForm = { first_name: '', last_name: '', email: '', phone: '', role: '
 
 export default function Users() {
   const { user: me } = useAuth()
+  const [roles, setRoles] = useState([])
   const [users, setUsers] = useState([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -57,6 +56,9 @@ export default function Users() {
   }, [search, roleFilter])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    api.get('/roles').then(r => setRoles(r.data)).catch(() => {})
+  }, [])
 
   const openCreate = () => { setEditTarget(null); setForm(emptyForm); setShowPw(false); setShowForm(true) }
   const openEdit = (u) => { setEditTarget(u); setForm({ first_name: u.first_name || '', last_name: u.last_name || '', email: u.email, phone: u.phone || '', role: u.role, password: '' }); setShowPw(false); setShowForm(true) }
@@ -110,7 +112,7 @@ export default function Users() {
     finally { setResetting(false) }
   }
 
-  const byRole = ROLES.reduce((acc, r) => { acc[r] = users.filter(u => u.role === r).length; return acc }, {})
+  const byRole = roles.reduce((acc, r) => { acc[r.slug] = users.filter(u => u.role === r.slug).length; return acc }, {})
   const isSuperAdmin = me?.role === 'super_admin'
 
   return (
@@ -125,10 +127,10 @@ export default function Users() {
 
       {/* Role stats */}
       <div className="stat-grid" style={{ marginBottom: 20 }}>
-        {['admin', 'teacher', 'parent', 'student', 'finance'].map(r => (
-          <div key={r} className="stat-card" style={{ cursor: 'pointer', outline: roleFilter === r ? '2px solid var(--blue)' : 'none' }} onClick={() => setRoleFilter(roleFilter === r ? '' : r)}>
-            <div className="stat-label">{ROLE_LABELS[r]}s</div>
-            <div className="stat-value">{byRole[r] || 0}</div>
+        {roles.map(r => (
+          <div key={r.slug} className="stat-card" style={{ cursor: 'pointer', outline: roleFilter === r.slug ? '2px solid var(--blue)' : 'none' }} onClick={() => setRoleFilter(roleFilter === r.slug ? '' : r.slug)}>
+            <div className="stat-label">{r.label}s</div>
+            <div className="stat-value">{byRole[r.slug] || 0}</div>
           </div>
         ))}
       </div>
@@ -143,7 +145,7 @@ export default function Users() {
             </div>
             <select className="form-control" style={{ width: 160 }} value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
               <option value="">All roles</option>
-              {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+              {roles.map(r => <option key={r.slug} value={r.slug}>{r.label}</option>)}
             </select>
             {(search || roleFilter) && <button className="btn btn-ghost btn-sm" onClick={() => { setSearch(''); setRoleFilter('') }}><X size={13} strokeWidth={2} /> Clear</button>}
           </div>
@@ -173,7 +175,7 @@ export default function Users() {
                     </div>
                   </td>
                   <td style={{ fontSize: 12, color: 'var(--muted)', fontFamily: 'monospace' }}>{u.email}</td>
-                  <td><span className={`badge ${ROLE_BADGE[u.role] || 'badge-info'}`}>{ROLE_LABELS[u.role] || u.role}</span></td>
+                  <td><span className={`badge ${ROLE_BADGE[u.role] || 'badge-info'}`}>{roles.find(r => r.slug === u.role)?.label || u.role}</span></td>
                   <td style={{ fontSize: 12 }}>{u.phone || '—'}</td>
                   <td>
                     {u.is_active
@@ -224,8 +226,8 @@ export default function Users() {
                   <div className="form-group">
                     <label className="form-label">Role *</label>
                     <select className="form-control" required value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
-                      {ROLES.filter(r => isSuperAdmin || !['super_admin', 'admin'].includes(r)).map(r => (
-                        <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                      {roles.filter(r => isSuperAdmin || !['super_admin', 'admin'].includes(r.slug)).map(r => (
+                        <option key={r.slug} value={r.slug}>{r.label}</option>
                       ))}
                     </select>
                   </div>

@@ -21,7 +21,7 @@ export default function ResetPassword() {
     try {
       await api.post('/auth/reset-password', { token, new_password: form.new_password })
       toast.success('Password updated — sign in with your new password')
-      navigate('/login')
+      navigate('/login', { replace: true })
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to reset password')
     } finally {

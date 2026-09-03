@@ -46,10 +46,13 @@ api.interceptors.request.use(config => {
   return config
 })
 
+const PUBLIC_PATHS = ['/login', '/reset-password', '/forgot-password']
+
 api.interceptors.response.use(
   res => res,
   err => {
-    if (err.response?.status === 401 && !window.location.pathname.startsWith('/login')) {
+    const onPublicPage = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
+    if (err.response?.status === 401 && !onPublicPage) {
       window.location.href = '/login'
     }
     return Promise.reject(err)

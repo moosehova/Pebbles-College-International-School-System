@@ -368,4 +368,35 @@ router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 
+// POST /api/staff/:id/login-link — generate a password-reset link and return it
+// directly so admin can copy/paste it when email is not configured.
+router.post('/:id/login-link', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const staffRes = await pool.query(
+      `SELECT s.first_name, u.id as user_id, u.email
+       FROM staff s LEFT JOIN users u ON s.user_id = u.id
+       WHERE s.id = $1 AND s.school_id = $2`,
+      [req.params.id, req.user.school_id]
+    );
+    const staff = staffRes.rows[0];
+    if (!staff) return res.status(404).json({ error: 'Staff not found' });
+    if (!staff.user_id) return res.status(400).json({ error: 'No portal account yet. Grant access first.' });
+
+    const crypto = require('crypto');
+    const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+    const token = crypto.randomBytes(32).toString('hex');
+    const expires_at = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    await pool.query(
+      'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1,$2,$3)',
+      [staff.user_id, hashToken(token), expires_at]
+    );
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
+    const link = `${frontendUrl}/reset-password?token=${token}`;
+    res.json({ link, email: staff.email, expires_in: '72 hours' });
+  } catch (err) {
+    console.error('[login-link]', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 module.exports = router;

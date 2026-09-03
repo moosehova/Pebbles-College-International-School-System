@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X, ShieldCheck, Link } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
@@ -27,6 +27,7 @@ export default function StaffProfile() {
   const [portalRoles, setPortalRoles] = useState([])
   const [accessForm, setAccessForm] = useState({ email: '', portal_role: '' })
   const [grantingAccess, setGrantingAccess] = useState(false)
+  const [copyingLink, setCopyingLink] = useState(false)
   const fileRef = useRef()
 
   useEffect(() => {
@@ -122,6 +123,16 @@ export default function StaffProfile() {
       setProfile(p => ({ ...p, documents: p.documents.filter(d => d.id !== docId) }))
       toast.success('Document removed')
     } catch { toast.error('Failed to remove document') }
+  }
+
+  const handleCopyLoginLink = async () => {
+    setCopyingLink(true)
+    try {
+      const res = await api.post(`/staff/${id}/login-link`)
+      await navigator.clipboard.writeText(res.data.link)
+      toast.success('Login link copied — send it to the staff member (valid 72 hrs)')
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to generate link') }
+    finally { setCopyingLink(false) }
   }
 
   const handleGrantAccess = async (e) => {
@@ -269,16 +280,21 @@ export default function StaffProfile() {
         <div className="card-body">
           {staff.email ? (
             <div>
-              <p style={{ fontSize:13, marginBottom:12 }}>
-                Logged in as <strong>{staff.email}</strong>. Use the <em>Resend Invite</em> button above to send a new password-set link.
-              </p>
+              <div className="flex items-center gap-3" style={{ marginBottom:14, flexWrap:'wrap' }}>
+                <p style={{ fontSize:13, margin:0 }}>
+                  Portal account: <strong>{staff.email}</strong>
+                </p>
+                <button className="btn btn-secondary btn-sm" onClick={handleCopyLoginLink} disabled={copyingLink}>
+                  <Link size={13} strokeWidth={2} /> {copyingLink ? 'Generating…' : 'Copy login link'}
+                </button>
+              </div>
               <form onSubmit={handleGrantAccess} className="flex gap-2" style={{ flexWrap:'wrap' }}>
                 <input className="form-control" style={{ maxWidth:260 }} type="email" required placeholder="Update email address" value={accessForm.email} onChange={e => setAccessForm(f => ({ ...f, email: e.target.value }))} />
                 <select className="form-control" style={{ maxWidth:200 }} value={accessForm.portal_role} onChange={e => setAccessForm(f => ({ ...f, portal_role: e.target.value }))}>
                   <option value="">— keep current role —</option>
                   {portalRoles.map(r => <option key={r.slug} value={r.slug}>{r.label}</option>)}
                 </select>
-                <button type="submit" className="btn btn-secondary btn-sm" disabled={grantingAccess}>{grantingAccess ? 'Saving…' : 'Update & resend invite'}</button>
+                <button type="submit" className="btn btn-ghost btn-sm" disabled={grantingAccess}>{grantingAccess ? 'Saving…' : 'Update & resend invite'}</button>
               </form>
             </div>
           ) : (

@@ -191,7 +191,7 @@ router.post('/lenco/card/initiate', async (req, res) => {
 
     const balance = parseFloat(invoice.amount_due) - parseFloat(invoice.amount_paid);
     const reference = `LENCO-CARD-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
 
     const jwk = await getLencoPublicJwk();
     const encryptedPayload = await jweEncrypt({

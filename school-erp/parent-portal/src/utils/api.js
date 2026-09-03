@@ -1,6 +1,7 @@
 import axios from 'axios'
 
-const api = axios.create({ baseURL: '/api' })
+const API_BASE = import.meta.env.VITE_API_URL || '/api'
+const api = axios.create({ baseURL: API_BASE })
 
 export function setStoredToken(token) {
   if (token) localStorage.setItem('portalToken', token)
@@ -13,10 +14,13 @@ api.interceptors.request.use(config => {
   return config
 })
 
+const PUBLIC_PATHS = ['/login', '/reset-password', '/forgot-password']
+
 api.interceptors.response.use(
   res => res,
   err => {
-    if (err.response?.status === 401 && !window.location.pathname.startsWith('/login')) {
+    const onPublicPage = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
+    if (err.response?.status === 401 && !onPublicPage) {
       window.location.href = '/login'
     }
     return Promise.reject(err)

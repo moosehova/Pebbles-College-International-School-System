@@ -30,7 +30,9 @@ export default function Login() {
         setStoredToken(null)
       }
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Incorrect email or password')
+      const raw = err.response?.data?.error
+      const msg = typeof raw === 'string' ? raw : (raw?.message ?? err.response?.data?.message ?? 'Incorrect email or password')
+      toast.error(msg)
     } finally {
       setLoading(false)
     }

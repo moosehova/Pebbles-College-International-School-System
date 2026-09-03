@@ -181,6 +181,22 @@ router.post('/forgot-password', [body('email').isEmail().normalizeEmail({ gmail_
   }
 });
 
+// GET /api/auth/check-reset-token?token=xxx — validate without consuming
+router.get('/check-reset-token', async (req, res) => {
+  const { token } = req.query;
+  if (!token) return res.status(400).json({ valid: false, error: 'Missing token' });
+  try {
+    const result = await pool.query(
+      'SELECT id FROM password_resets WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()',
+      [hashToken(token)]
+    );
+    if (!result.rows[0]) return res.status(400).json({ valid: false, error: 'Reset link is invalid or has already been used' });
+    res.json({ valid: true });
+  } catch (err) {
+    res.status(500).json({ valid: false, error: 'Server error' });
+  }
+});
+
 // POST /api/auth/reset-password
 router.post('/reset-password', [
   body('token').notEmpty(),

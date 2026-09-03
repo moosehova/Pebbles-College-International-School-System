@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../utils/api'
 import toast from 'react-hot-toast'
@@ -10,6 +10,15 @@ export default function ResetPassword() {
   const navigate = useNavigate()
   const [form, setForm] = useState({ new_password: '', confirm: '' })
   const [loading, setLoading] = useState(false)
+  const [tokenState, setTokenState] = useState('checking') // 'checking' | 'valid' | 'invalid'
+  const [tokenError, setTokenError] = useState('')
+
+  useEffect(() => {
+    if (!token) { setTokenState('invalid'); setTokenError('Reset link is missing its token.'); return }
+    api.get(`/auth/check-reset-token?token=${encodeURIComponent(token)}`)
+      .then(() => setTokenState('valid'))
+      .catch(err => { setTokenState('invalid'); setTokenError(err.response?.data?.error || 'Reset link is invalid or has already been used') })
+  }, [token])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -40,8 +49,10 @@ export default function ResetPassword() {
         <div style={{ background: '#fff', borderRadius: 16, padding: 32 }}>
           <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Choose a new password</h2>
 
-          {!token ? (
-            <div className="alert alert-warn">This reset link is missing its token. Request a new one.</div>
+          {tokenState === 'checking' ? (
+            <div className="loading">Validating link…</div>
+          ) : tokenState === 'invalid' ? (
+            <div className="alert alert-warn">{tokenError} <Link to="/forgot-password" style={{ color: 'inherit', fontWeight: 600 }}>Request a new link.</Link></div>
           ) : (
             <form onSubmit={handleSubmit}>
               <div className="form-group">

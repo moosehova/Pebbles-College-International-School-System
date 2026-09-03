@@ -1,15 +1,39 @@
 const { Resend } = require('resend');
+const nodemailer = require('nodemailer');
 
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 const FROM = process.env.MAIL_FROM || 'Pebbles College <no-reply@pebblescollege.edu.zm>';
 
+// Priority: Resend → SMTP → console log
+const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+
+function smtpTransport() {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: parseInt(process.env.SMTP_PORT || '587'),
+    secure: process.env.SMTP_SECURE === 'true',
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+  });
+}
+
 async function sendMail({ to, subject, html, text }) {
+  // 1. Try Resend
   if (resend) {
-    const { data, error } = await resend.emails.send({ from: FROM, to, subject, html: html || `<pre>${text}</pre>` });
-    if (error) throw new Error(error.message);
+    const { data, error } = await resend.emails.send({
+      from: FROM, to, subject, html: html || `<pre>${text}</pre>`,
+    });
+    if (error) throw new Error(`Resend: ${error.message}`);
     return data;
   }
-  // Dev fallback — logs to console, never actually sends
+
+  // 2. Try SMTP (nodemailer)
+  const transport = smtpTransport();
+  if (transport) {
+    await transport.sendMail({ from: FROM, to, subject, html, text });
+    return { id: 'smtp' };
+  }
+
+  // 3. Dev fallback — log the full text so the reset URL is visible in Vercel logs
   console.log(`[mailer:dev] would send "${subject}" to ${to}\n${text || html}`);
   return { id: 'dev-mode' };
 }

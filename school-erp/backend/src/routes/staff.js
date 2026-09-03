@@ -291,23 +291,32 @@ router.post('/:id/invite', authorize('admin','super_admin'), async (req, res) =>
       [staff.user_id, hashToken(token), expires_at]
     );
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-    await sendMail({
-      to: staff.email,
-      subject: 'Pebbles College ERP — Set Your Password',
-      text: `Hello ${staff.first_name},\n\nClick the link below to set your password:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
-      html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
-        <h2 style="color:#1C4ED8">Pebbles College ERP — Set Your Password</h2>
-        <p>Hello <strong>${staff.first_name}</strong>,</p>
-        <p>Click the button below to set your password and access your staff portal.</p>
-        <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
-        <p style="color:#6B7280;font-size:13px">This link expires in 72 hours.</p>
-        <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
-        <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
-      </div>`,
-    });
-    res.json({ message: 'Invite email sent.' });
+    let emailError = null;
+    try {
+      await sendMail({
+        to: staff.email,
+        subject: 'Pebbles College ERP — Set Your Password',
+        text: `Hello ${staff.first_name},\n\nClick the link below to set your password:\n${frontendUrl}/reset-password?token=${token}\n\nThis link expires in 72 hours.\n\nPebbles College International School`,
+        html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto">
+          <h2 style="color:#1C4ED8">Pebbles College ERP — Set Your Password</h2>
+          <p>Hello <strong>${staff.first_name}</strong>,</p>
+          <p>Click the button below to set your password and access your staff portal.</p>
+          <p style="margin:28px 0"><a href="${frontendUrl}/reset-password?token=${token}" style="background:#1C4ED8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;display:inline-block">Set My Password</a></p>
+          <p style="color:#6B7280;font-size:13px">This link expires in 72 hours.</p>
+          <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0"/>
+          <p style="color:#6B7280;font-size:12px">Pebbles College International School &bull; Lusaka, Zambia</p>
+        </div>`,
+      });
+    } catch (e) {
+      emailError = e.message;
+      console.error('[invite] email failed:', e.message);
+    }
+    const msg = emailError
+      ? `Reset link saved — email delivery failed (${emailError}). Use "Copy login link" on the staff profile instead.`
+      : 'Invite email sent.';
+    res.json({ message: msg, email_error: emailError || undefined });
   } catch (err) {
-    console.error(err);
+    console.error('[invite]', err.message);
     res.status(500).json({ error: 'Server error' });
   }
 });

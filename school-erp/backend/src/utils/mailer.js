@@ -19,10 +19,15 @@ function smtpTransport() {
 async function sendMail({ to, subject, html, text }) {
   // 1. Try Resend
   if (resend) {
+    console.log(`[mailer:resend] sending "${subject}" to ${to} from ${FROM}`);
     const { data, error } = await resend.emails.send({
       from: FROM, to, subject, html: html || `<pre>${text}</pre>`,
     });
-    if (error) throw new Error(`Resend: ${error.message}`);
+    if (error) {
+      console.error('[mailer:resend] error:', JSON.stringify(error));
+      throw new Error(`Resend: ${error.message}`);
+    }
+    console.log('[mailer:resend] sent, id:', data?.id);
     return data;
   }
 

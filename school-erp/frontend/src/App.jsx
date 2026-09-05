@@ -91,6 +91,7 @@ const Roles = lazyWithRetry(() => import('./pages/Admin/Roles'))
 const UserManagement = lazyWithRetry(() => import('./pages/Admin/Users'))
 const SchoolSettings = lazyWithRetry(() => import('./pages/Admin/SchoolSettings'))
 const Maintenance = lazyWithRetry(() => import('./pages/Admin/Maintenance'))
+const SystemHealth = lazyWithRetry(() => import('./pages/Admin/SystemHealth'))
 
 // Inner component — needs to live inside BrowserRouter so useLocation works.
 // Passes the current pathname as resetKey so the ErrorBoundary clears its
@@ -172,6 +173,7 @@ function AllRoutes() {
         <Route path="settings/roles" element={<Roles />} />
         <Route path="settings/school" element={<SchoolSettings />} />
         <Route path="maintenance" element={<Maintenance />} />
+        <Route path="system-health" element={<SystemHealth />} />
         <Route path="users" element={<UserManagement />} />
       </Route>
 

@@ -39,6 +39,7 @@ const usersRoutes = require('./routes/users');
 const settingsRoutes = require('./routes/settings');
 const maintenanceRoutes = require('./routes/maintenance');
 const publicRoutes = require('./routes/public');
+const healthRoutes = require('./routes/health');
 
 const app = express();
 
@@ -123,6 +124,7 @@ app.use('/api/roles', rolesRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
+app.use('/api/health', healthRoutes);
 
 // Public website endpoints — open CORS, no auth
 app.options('/api/public/*', (req, res) => res.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Content-Type').sendStatus(200));

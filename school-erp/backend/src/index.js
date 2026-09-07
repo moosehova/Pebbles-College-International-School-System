@@ -51,8 +51,11 @@ app.set('trust proxy', 1);
 app.use(helmet());
 // Support multiple allowed origins via comma-separated FRONTEND_URL
 // e.g. "https://crm.pebbleseducation.com.au,https://pebbles-college.vercel.app"
-const _allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
-  .split(',').map(s => s.trim()).filter(Boolean);
+const _allowedOrigins = [
+  ...(process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
+  'https://portal.pebbleseducation.com.au',
+  'https://crm.pebbleseducation.com.au',
+];
 
 app.use(cors({
   origin: (origin, cb) => {

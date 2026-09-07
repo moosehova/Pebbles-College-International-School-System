@@ -64,6 +64,18 @@ router.post('/login', [
 
     await pool.query('UPDATE users SET last_login = NOW() WHERE id = $1', [user.id]);
 
+    // Auto-heal: ensure the parent/student profile row's user_id matches
+    // this login. Fixes stale user_id from deleted/recreated accounts so
+    // children always appear without any manual admin step.
+    if (user.role === 'parent') {
+      await pool.query(
+        `UPDATE parents SET user_id = $1
+         WHERE school_id = $2 AND LOWER(email) = LOWER($3)
+           AND (user_id IS NULL OR user_id != $1)`,
+        [user.id, user.school_id, user.email]
+      );
+    }
+
     const token = jwt.sign(
       { id: user.id, role: user.role, school_id: user.school_id },
       process.env.JWT_SECRET,

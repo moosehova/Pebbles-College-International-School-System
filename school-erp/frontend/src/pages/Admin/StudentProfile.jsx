@@ -30,6 +30,8 @@ export default function StudentProfile() {
   const [portalForm, setPortalForm] = useState({ email: '', password: '' })
   const [grantingParentId, setGrantingParentId] = useState(null)
   const [grantPassword, setGrantPassword] = useState('')
+  const [resetingParentId, setResetingParentId] = useState(null)
+  const [resetParentPw, setResetParentPw] = useState('')
   const [editingInfo, setEditingInfo] = useState(false)
   const [infoForm, setInfoForm] = useState({})
   const [classes, setClasses] = useState([])
@@ -185,6 +187,16 @@ export default function StudentProfile() {
       setGrantPassword('')
       load()
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to grant access') }
+  }
+
+  const handleResetParentPassword = async (userId) => {
+    if (!resetParentPw || resetParentPw.length < 8) { toast.error('Password must be at least 8 characters'); return }
+    try {
+      await api.post(`/users/${userId}/reset-password`, { password: resetParentPw })
+      toast.success('Password updated — parent can now log in')
+      setResetingParentId(null)
+      setResetParentPw('')
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to reset password') }
   }
 
   const handleReportCard = () => {
@@ -393,9 +405,13 @@ export default function StudentProfile() {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    {!p.user_id && (
+                    {!p.user_id ? (
                       <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => { setGrantingParentId(p.id); setGrantPassword('') }}>
                         Grant access
+                      </button>
+                    ) : (
+                      <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => { setResetingParentId(p.id); setResetParentPw('') }}>
+                        Reset password
                       </button>
                     )}
                     <button className="btn btn-ghost btn-sm" onClick={() => handleUnlink(p.id)}><Trash2 size={13} strokeWidth={2} /></button>
@@ -405,16 +421,19 @@ export default function StudentProfile() {
                   <div style={{ marginTop: 8, padding: '10px 12px', background: '#F8FAFC', borderRadius: 8, border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>Set a portal password for {p.first_name} — they'll log in with <strong>{p.email}</strong></div>
                     <div className="flex gap-2" style={{ alignItems: 'center' }}>
-                      <input
-                        className="form-control"
-                        type="password"
-                        placeholder="Min 8 characters"
-                        value={grantPassword}
-                        onChange={e => setGrantPassword(e.target.value)}
-                        style={{ flex: 1, fontSize: 13 }}
-                      />
+                      <input className="form-control" type="password" placeholder="Min 8 characters" value={grantPassword} onChange={e => setGrantPassword(e.target.value)} style={{ flex: 1, fontSize: 13 }} />
                       <button className="btn btn-primary btn-sm" onClick={() => handleGrantParentAccess(p.id)}>Save</button>
                       <button className="btn btn-ghost btn-sm" onClick={() => setGrantingParentId(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+                {resetingParentId === p.id && (
+                  <div style={{ marginTop: 8, padding: '10px 12px', background: '#FFF7ED', borderRadius: 8, border: '1px solid #FED7AA' }}>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>Set a new portal password for <strong>{p.first_name}</strong> — they log in with <strong>{p.email}</strong></div>
+                    <div className="flex gap-2" style={{ alignItems: 'center' }}>
+                      <input className="form-control" type="password" placeholder="New password (min 8 chars)" value={resetParentPw} onChange={e => setResetParentPw(e.target.value)} style={{ flex: 1, fontSize: 13 }} autoFocus />
+                      <button className="btn btn-primary btn-sm" onClick={() => handleResetParentPassword(p.user_id)}>Save</button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setResetingParentId(null)}>Cancel</button>
                     </div>
                   </div>
                 )}

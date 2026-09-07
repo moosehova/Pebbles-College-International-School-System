@@ -139,8 +139,8 @@ router.get('/family', authorize('parent'), async (req, res) => {
 
     res.json({ children, family_balance });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[fees/family]', err);
+    res.status(500).json({ error: 'Server error', detail: err.message });
   }
 });
 

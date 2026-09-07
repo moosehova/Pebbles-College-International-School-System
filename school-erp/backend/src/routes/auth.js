@@ -287,7 +287,7 @@ router.post('/register-user', authenticate, authorize('admin', 'super_admin'), [
 router.get('/me', authenticate, async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT u.id, u.email, u.role, u.school_id, u.first_name, u.last_name, s.name as school_name,
+      `SELECT u.*, s.name as school_name,
          COALESCE(r.base_portal, u.role) AS base_portal,
          r.label AS role_label,
          st.id AS student_id, st.student_number,
@@ -302,17 +302,20 @@ router.get('/me', authenticate, async (req, res) => {
          FROM enrollments e JOIN classes c ON c.id = e.class_id
          WHERE e.student_id = st.id AND e.status = 'active'
          ORDER BY e.created_at DESC LIMIT 1
-       ) lc ON true
+       ) lc ON st.id IS NOT NULL
        LEFT JOIN parents p ON p.user_id = u.id
        WHERE u.id = $1`, [req.user.id]
     );
+    // Strip sensitive fields; u.* includes password_hash which must not be returned.
+    const { password_hash, ...safeUser } = result.rows[0] || {};
     // The frontend can't read the csrfToken cookie via document.cookie once
     // frontend and backend are on different domains (cookies are scoped to
     // the origin that set them, not readable cross-origin by JS) — so it's
     // handed back here in the body instead, on every app-boot /me call, and
     // kept in memory client-side to attach as the X-CSRF-Token header.
-    res.json({ ...result.rows[0], csrfToken: req.cookies?.csrfToken });
+    res.json({ ...safeUser, csrfToken: req.cookies?.csrfToken });
   } catch (err) {
+    console.error('[auth/me]', err);
     res.status(500).json({ error: 'Server error' });
   }
 });

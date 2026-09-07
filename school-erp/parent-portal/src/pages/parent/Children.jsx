@@ -35,7 +35,7 @@ function AttendanceTab({ studentId }) {
 
   return (
     <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8, marginBottom: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(80px, 1fr))', gap: 8, marginBottom: 14 }}>
         {[
           { label: 'Rate', value: rate !== null ? `${rate}%` : '—', color: rate >= 80 ? 'var(--teal)' : rate >= 60 ? 'var(--amber)' : 'var(--red)' },
           { label: 'Present', value: present, color: 'var(--teal)' },

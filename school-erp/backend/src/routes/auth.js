@@ -292,7 +292,9 @@ router.get('/me', authenticate, async (req, res) => {
          r.label AS role_label,
          st.id AS student_id, st.student_number,
          lc.class_id, lc.class_name,
-         p.id AS parent_id
+         p.id AS parent_id,
+         p.first_name AS p_first_name,
+         p.last_name AS p_last_name
        FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
        LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
@@ -306,8 +308,9 @@ router.get('/me', authenticate, async (req, res) => {
        LEFT JOIN parents p ON p.user_id = u.id
        WHERE u.id = $1`, [req.user.id]
     );
-    // Strip sensitive fields; u.* includes password_hash which must not be returned.
-    const { password_hash, ...safeUser } = result.rows[0] || {};
+    const { password_hash, p_first_name, p_last_name, ...safeUser } = result.rows[0] || {};
+    if (!safeUser.first_name && p_first_name) safeUser.first_name = p_first_name;
+    if (!safeUser.last_name && p_last_name) safeUser.last_name = p_last_name;
     // The frontend can't read the csrfToken cookie via document.cookie once
     // frontend and backend are on different domains (cookies are scoped to
     // the origin that set them, not readable cross-origin by JS) — so it's

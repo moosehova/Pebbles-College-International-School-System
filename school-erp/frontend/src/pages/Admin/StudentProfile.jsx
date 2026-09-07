@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { ArrowLeft, Download, Plus, Trash2, User, Bus, HeartPulse, Archive, RotateCcw, Pencil } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
@@ -19,6 +19,8 @@ export default function StudentProfile() {
   const [loading, setLoading] = useState(true)
   const [showLinkForm, setShowLinkForm] = useState(false)
   const [linkForm, setLinkForm] = useState({ email: '', first_name: '', last_name: '', phone: '', relationship: 'guardian', password: '' })
+  const [parentLookup, setParentLookup] = useState(null) // { found, first_name, last_name, phone, has_portal }
+  const lookupTimer = useRef(null)
   const [editingMedical, setEditingMedical] = useState(false)
   const [medicalForm, setMedicalForm] = useState(EMPTY_MEDICAL)
   const [terms, setTerms] = useState([])
@@ -130,6 +132,23 @@ export default function StudentProfile() {
     catch (err) { toast.error(err.response?.data?.error || 'Failed to restore') }
   }
 
+  const handleLinkEmailChange = (email) => {
+    setLinkForm(f => ({ ...f, email }))
+    setParentLookup(null)
+    clearTimeout(lookupTimer.current)
+    if (!email || !email.includes('@')) return
+    lookupTimer.current = setTimeout(async () => {
+      try {
+        const res = await api.get(`/students/parent-lookup?email=${encodeURIComponent(email)}`)
+        const data = res.data
+        setParentLookup(data)
+        if (data.found) {
+          setLinkForm(f => ({ ...f, first_name: data.first_name, last_name: data.last_name, phone: data.phone || '' }))
+        }
+      } catch { /* silent */ }
+    }, 500)
+  }
+
   const handleLinkParent = async (e) => {
     e.preventDefault()
     try {
@@ -137,6 +156,7 @@ export default function StudentProfile() {
       toast.success('Guardian linked')
       setShowLinkForm(false)
       setLinkForm({ email: '', first_name: '', last_name: '', phone: '', relationship: 'guardian', password: '' })
+      setParentLookup(null)
       load()
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to link guardian') }
   }
@@ -304,25 +324,54 @@ export default function StudentProfile() {
             {showLinkForm && (
               <form onSubmit={handleLinkParent} className="mb-4" style={{ paddingBottom: 16, borderBottom: '1px solid var(--border)' }}>
                 <div style={{ background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13, color: '#1E40AF', lineHeight: 1.5 }}>
-                  <strong>Parent already registered?</strong> Just enter their email address and leave the password blank — the system will find them automatically and link them to this student. No duplicate account will be created.
+                  <strong>Parent already registered?</strong> Just enter their email — the name and phone will fill in automatically.
                 </div>
-                <div className="form-row">
-                  <div className="form-group"><label className="form-label">First Name *</label><input className="form-control" required value={linkForm.first_name} onChange={e => setLinkForm({ ...linkForm, first_name: e.target.value })} /></div>
-                  <div className="form-group"><label className="form-label">Last Name *</label><input className="form-control" required value={linkForm.last_name} onChange={e => setLinkForm({ ...linkForm, last_name: e.target.value })} /></div>
+
+                {/* Email first so lookup fires before other fields */}
+                <div className="form-group">
+                  <label className="form-label">Email *</label>
+                  <input className="form-control" type="email" required value={linkForm.email} onChange={e => handleLinkEmailChange(e.target.value)} placeholder="parent@example.com" />
+                  {parentLookup?.found && (
+                    <p style={{ marginTop: 5, fontSize: 12, color: 'var(--teal)', fontWeight: 600 }}>
+                      ✓ Found: {parentLookup.first_name} {parentLookup.last_name}{parentLookup.has_portal ? ' · has portal access' : ''} — details auto-filled, leave password blank to link.
+                    </p>
+                  )}
                 </div>
+
                 <div className="form-row">
-                  <div className="form-group"><label className="form-label">Email *</label><input className="form-control" type="email" required value={linkForm.email} onChange={e => setLinkForm({ ...linkForm, email: e.target.value })} /></div>
-                  <div className="form-group"><label className="form-label">Phone</label><input className="form-control" value={linkForm.phone} onChange={e => setLinkForm({ ...linkForm, phone: e.target.value })} /></div>
+                  <div className="form-group">
+                    <label className="form-label">First Name *</label>
+                    <input className="form-control" required value={linkForm.first_name}
+                      onChange={e => setLinkForm(f => ({ ...f, first_name: e.target.value }))}
+                      style={parentLookup?.found ? { background: '#F0FDF4', borderColor: 'var(--teal)' } : {}} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Last Name *</label>
+                    <input className="form-control" required value={linkForm.last_name}
+                      onChange={e => setLinkForm(f => ({ ...f, last_name: e.target.value }))}
+                      style={parentLookup?.found ? { background: '#F0FDF4', borderColor: 'var(--teal)' } : {}} />
+                  </div>
                 </div>
                 <div className="form-row">
                   <div className="form-group">
+                    <label className="form-label">Phone</label>
+                    <input className="form-control" value={linkForm.phone}
+                      onChange={e => setLinkForm(f => ({ ...f, phone: e.target.value }))}
+                      style={parentLookup?.found ? { background: '#F0FDF4', borderColor: 'var(--teal)' } : {}} />
+                  </div>
+                  <div className="form-group">
                     <label className="form-label">Relationship</label>
-                    <select className="form-control" value={linkForm.relationship} onChange={e => setLinkForm({ ...linkForm, relationship: e.target.value })}>
+                    <select className="form-control" value={linkForm.relationship} onChange={e => setLinkForm(f => ({ ...f, relationship: e.target.value }))}>
                       <option value="mother">Mother</option><option value="father">Father</option><option value="guardian">Guardian</option>
                     </select>
                   </div>
-                  <div className="form-group"><label className="form-label">Portal Password <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(optional — leave blank if parent already has an account)</span></label><input className="form-control" type="password" placeholder="Leave blank if parent already registered" value={linkForm.password} onChange={e => setLinkForm({ ...linkForm, password: e.target.value })} /></div>
                 </div>
+                {!parentLookup?.found && (
+                  <div className="form-group">
+                    <label className="form-label">Portal Password <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(optional)</span></label>
+                    <input className="form-control" type="password" placeholder="Leave blank for no portal access" value={linkForm.password} onChange={e => setLinkForm(f => ({ ...f, password: e.target.value }))} />
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <button type="submit" className="btn btn-primary btn-sm">Link guardian</button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowLinkForm(false)}>Cancel</button>

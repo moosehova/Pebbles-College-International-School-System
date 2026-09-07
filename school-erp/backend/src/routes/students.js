@@ -340,6 +340,25 @@ router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
   }
 });
 
+// GET /api/students/parent-lookup?email=xxx — check if a parent already exists (for form auto-fill)
+router.get('/parent-lookup', authorize('admin', 'super_admin'), async (req, res) => {
+  const { email } = req.query;
+  if (!email) return res.json({ found: false });
+  try {
+    const result = await pool.query(
+      'SELECT first_name, last_name, phone, user_id FROM parents WHERE school_id = $1 AND LOWER(email) = LOWER($2)',
+      [req.user.school_id, email.trim()]
+    );
+    if (result.rows[0]) {
+      const p = result.rows[0];
+      return res.json({ found: true, first_name: p.first_name, last_name: p.last_name, phone: p.phone || '', has_portal: !!p.user_id });
+    }
+    res.json({ found: false });
+  } catch (err) {
+    res.status(500).json({ found: false });
+  }
+});
+
 // POST /api/students/:id/link-parent — find-or-create a guardian and link them
 router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, res) => {
   const client = await pool.connect();

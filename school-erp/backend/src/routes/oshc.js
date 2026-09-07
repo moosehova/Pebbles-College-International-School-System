@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { findParentId } = require('../utils/parentLookup');
 
 router.use(authenticate);
 
@@ -47,8 +48,7 @@ router.get('/bookings', authorize('parent', 'admin', 'super_admin'), async (req,
   try {
     let query, params;
     if (req.user.role === 'parent') {
-      const pRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
-      const parent_id = pRes.rows[0]?.id;
+      const parent_id = await findParentId(req.user.id, req.user.school_id);
       if (!parent_id) return res.json([]);
       query = `
         SELECT ob.*, s.first_name, s.last_name, s.student_number
@@ -84,8 +84,7 @@ router.post('/book', authorize('parent'), async (req, res) => {
       return res.status(400).json({ error: 'student_id, week_start and at least one day are required' });
     }
 
-    const pRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
-    const parent_id = pRes.rows[0]?.id;
+    const parent_id = await findParentId(req.user.id, req.user.school_id);
     if (!parent_id) return res.status(403).json({ error: 'Parent record not found' });
 
     // Verify the student is linked to this parent
@@ -116,8 +115,7 @@ router.post('/book', authorize('parent'), async (req, res) => {
 // ── DELETE /api/oshc/bookings/:id — parent cancels a booking ─────
 router.delete('/bookings/:id', authorize('parent'), async (req, res) => {
   try {
-    const pRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
-    const parent_id = pRes.rows[0]?.id;
+    const parent_id = await findParentId(req.user.id, req.user.school_id);
     if (!parent_id) return res.status(403).json({ error: 'Parent record not found' });
 
     const r = await pool.query(

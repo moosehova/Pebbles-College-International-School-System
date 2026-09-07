@@ -8,6 +8,7 @@ const zra = require('../services/zraService');
 const { logAudit } = require('../utils/auditLog');
 const { sendMail } = require('../utils/mailer');
 const { sendWhatsApp } = require('../utils/whatsapp');
+const { findParentId } = require('../utils/parentLookup');
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
@@ -71,8 +72,7 @@ router.get('/summary', authorize('admin','super_admin','finance'), async (req, r
 // GET /api/fees/family — consolidated balances for all children linked to the logged-in parent
 router.get('/family', authorize('parent'), async (req, res) => {
   try {
-    const parentRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
-    const parent_id = parentRes.rows[0]?.id;
+    const parent_id = await findParentId(req.user.id, req.user.school_id);
     if (!parent_id) return res.status(404).json({ error: 'Parent record not found' });
 
     const result = await pool.query(`

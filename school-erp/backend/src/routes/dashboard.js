@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { findParentId } = require('../utils/parentLookup');
 
 router.use(authenticate);
 
@@ -105,8 +106,7 @@ router.get('/teacher', authorize('teacher','admin'), async (req, res) => {
 // GET /api/dashboard/parent
 router.get('/parent', authorize('parent','admin'), async (req, res) => {
   try {
-    const parentRes = await pool.query('SELECT id FROM parents WHERE user_id=$1', [req.user.id]);
-    const parent_id = parentRes.rows[0]?.id;
+    const parent_id = await findParentId(req.user.id, req.user.school_id);
     if (!parent_id) return res.status(404).json({ error: 'Parent record not found' });
 
     const childrenRes = await pool.query(`

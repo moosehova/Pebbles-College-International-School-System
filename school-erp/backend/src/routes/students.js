@@ -137,14 +137,13 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
     if (class_id) {
       const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id = $1 AND is_current = true', [req.user.school_id]);
       const academicYearId = yearRes.rows[0]?.id || null;
-      const termRes = academicYearId
-        ? await client.query('SELECT id FROM terms WHERE academic_year_id = $1 AND is_current = true', [academicYearId])
-        : { rows: [] };
-      const termId = termRes.rows[0]?.id || null;
-      await client.query(
-        'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
-        [studentRes.rows[0].id, class_id, academicYearId, termId]
-      );
+      if (academicYearId) {
+        const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id = $1 AND is_current = true', [academicYearId]);
+        await client.query(
+          'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
+          [studentRes.rows[0].id, class_id, academicYearId, termRes.rows[0]?.id || null]
+        );
+      }
     }
 
     await client.query('COMMIT');
@@ -152,7 +151,7 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ error: err.detail || err.message || 'Server error' });
   } finally {
     client.release();
   }
@@ -208,6 +207,50 @@ router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/students/:id/enroll — change the student's current class
+router.post('/:id/enroll', authorize('admin', 'super_admin'), async (req, res) => {
+  const { class_id } = req.body;
+  if (!class_id) return res.status(400).json({ error: 'class_id is required' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const studentRes = await client.query('SELECT * FROM students WHERE id=$1 AND school_id=$2', [req.params.id, req.user.school_id]);
+    const student = studentRes.rows[0];
+    if (!student) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Student not found' }); }
+
+    // Update class_id on student record directly
+    await client.query('UPDATE students SET class_id=$1 WHERE id=$2', [class_id, student.id]);
+
+    // Update existing active enrollment or create one if a current year exists
+    const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]);
+    const academicYearId = yearRes.rows[0]?.id || null;
+    if (academicYearId) {
+      const existing = await client.query(
+        'SELECT id FROM enrollments WHERE student_id=$1 AND academic_year_id=$2',
+        [student.id, academicYearId]
+      );
+      if (existing.rows[0]) {
+        await client.query('UPDATE enrollments SET class_id=$1 WHERE id=$2', [class_id, existing.rows[0].id]);
+      } else {
+        const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true', [academicYearId]);
+        await client.query(
+          'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
+          [student.id, class_id, academicYearId, termRes.rows[0]?.id || null]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: err.detail || err.message || 'Server error' });
+  } finally {
+    client.release();
   }
 });
 

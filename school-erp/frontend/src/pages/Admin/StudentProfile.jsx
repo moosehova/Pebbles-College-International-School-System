@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, Download, Plus, Trash2, User, Bus, HeartPulse, Archive, RotateCcw } from 'lucide-react'
+import { ArrowLeft, Download, Plus, Trash2, User, Bus, HeartPulse, Archive, RotateCcw, Pencil } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
@@ -28,6 +28,9 @@ export default function StudentProfile() {
   const [portalForm, setPortalForm] = useState({ email: '', password: '' })
   const [grantingParentId, setGrantingParentId] = useState(null)
   const [grantPassword, setGrantPassword] = useState('')
+  const [editingInfo, setEditingInfo] = useState(false)
+  const [infoForm, setInfoForm] = useState({})
+  const [classes, setClasses] = useState([])
 
   const load = () => {
     api.get(`/students/${id}/profile`).then(r => setProfile(r.data)).catch(() => setProfile(null)).finally(() => setLoading(false))
@@ -36,7 +39,50 @@ export default function StudentProfile() {
 
   useEffect(() => {
     api.get('/reports/meta').then(r => setTerms(r.data.terms || [])).catch(() => {})
+    api.get('/classes').then(r => setClasses(r.data || [])).catch(() => {})
   }, [])
+
+  const startEditInfo = (s) => {
+    setInfoForm({
+      first_name: s.first_name || '',
+      last_name: s.last_name || '',
+      gender: s.gender || '',
+      date_of_birth: s.date_of_birth ? s.date_of_birth.slice(0, 10) : '',
+      address: s.address || '',
+      house: s.house || '',
+      class_id: s.class_id || '',
+    })
+    setEditingInfo(true)
+  }
+
+  const handleSaveInfo = async (e) => {
+    e.preventDefault()
+    const s = profile.student
+    try {
+      await api.put(`/students/${id}`, {
+        first_name: infoForm.first_name,
+        last_name: infoForm.last_name,
+        gender: infoForm.gender || null,
+        date_of_birth: infoForm.date_of_birth || null,
+        address: infoForm.address || null,
+        house: infoForm.house || null,
+        is_active: s.is_active,
+        blood_type: s.blood_type,
+        allergies: s.allergies,
+        medical_conditions: s.medical_conditions,
+        medications: s.medications,
+        emergency_contact_name: s.emergency_contact_name,
+        emergency_contact_phone: s.emergency_contact_phone,
+        medical_notes: s.medical_notes,
+      })
+      if (infoForm.class_id && infoForm.class_id !== s.class_id) {
+        await api.post(`/students/${id}/enroll`, { class_id: infoForm.class_id }).catch(() => {})
+      }
+      toast.success('Student information updated')
+      setEditingInfo(false)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save') }
+  }
 
   useEffect(() => {
     if (!id || !profile) return
@@ -172,6 +218,80 @@ export default function StudentProfile() {
         <div className="stat-card"><div className="stat-label">Overall Average</div><div className="stat-value">{overallAvg !== null ? `${overallAvg}%` : '—'}</div></div>
         <div className="stat-card"><div className="stat-label">Fee Balance</div><div className="stat-value" style={{ color: fees.balance > 0 ? 'var(--red)' : 'var(--green)' }}>K {fees.balance.toLocaleString()}</div></div>
         <div className="stat-card"><div className="stat-label">Subjects Graded</div><div className="stat-value">{displayGrades.length}</div></div>
+      </div>
+
+      {/* ── Student Information ──────────────────────────────────────────── */}
+      <div className="card mb-4">
+        <div className="card-header">
+          <span className="card-title">Student Information</span>
+          {!editingInfo ? (
+            <button className="btn btn-ghost btn-sm" onClick={() => startEditInfo(student)}>
+              <Pencil size={13} strokeWidth={2} /> Edit
+            </button>
+          ) : (
+            <button className="btn btn-ghost btn-sm" onClick={() => setEditingInfo(false)}>Cancel</button>
+          )}
+        </div>
+        <div className="card-body">
+          {editingInfo ? (
+            <form onSubmit={handleSaveInfo}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">First Name *</label>
+                  <input className="form-control" required value={infoForm.first_name} onChange={e => setInfoForm({ ...infoForm, first_name: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Last Name *</label>
+                  <input className="form-control" required value={infoForm.last_name} onChange={e => setInfoForm({ ...infoForm, last_name: e.target.value })} />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Gender</label>
+                  <select className="form-control" value={infoForm.gender} onChange={e => setInfoForm({ ...infoForm, gender: e.target.value })}>
+                    <option value="">— Select —</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Date of Birth</label>
+                  <input className="form-control" type="date" value={infoForm.date_of_birth} onChange={e => setInfoForm({ ...infoForm, date_of_birth: e.target.value })} />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Class</label>
+                  <select className="form-control" value={infoForm.class_id} onChange={e => setInfoForm({ ...infoForm, class_id: e.target.value })}>
+                    <option value="">— No class —</option>
+                    {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">House</label>
+                  <input className="form-control" value={infoForm.house} onChange={e => setInfoForm({ ...infoForm, house: e.target.value })} placeholder="e.g. Red, Blue" />
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Address</label>
+                <input className="form-control" value={infoForm.address} onChange={e => setInfoForm({ ...infoForm, address: e.target.value })} />
+              </div>
+              <div className="flex gap-2 mt-2">
+                <button type="submit" className="btn btn-primary btn-sm">Save changes</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingInfo(false)}>Cancel</button>
+              </div>
+            </form>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '8px 24px', fontSize: 13 }}>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>FULL NAME</span>{student.first_name} {student.last_name}</div>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>GENDER</span>{student.gender ? student.gender.charAt(0).toUpperCase() + student.gender.slice(1) : '—'}</div>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>DATE OF BIRTH</span>{student.date_of_birth ? new Date(student.date_of_birth).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</div>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>CLASS</span>{student.class_name || '—'}</div>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>HOUSE</span>{student.house || '—'}</div>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>ADDRESS</span>{student.address || '—'}</div>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid-2">

@@ -87,6 +87,7 @@ export default function Layout({ role }) {
             </div>
           </div>
           <button onClick={() => setSidebarOpen(false)}
+            className="sidebar-close"
             style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.5)', cursor: 'pointer', padding: 4 }}>
             <X size={18} strokeWidth={2} />
           </button>
@@ -183,6 +184,9 @@ export default function Layout({ role }) {
           }
           .topbar-hamburger,
           .topbar-brand {
+            display: none !important;
+          }
+          .sidebar-close {
             display: none !important;
           }
         }

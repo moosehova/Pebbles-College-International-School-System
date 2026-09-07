@@ -181,8 +181,8 @@ export default function Layout() {
   const hasMoreTab = flatNavItems.length > 5
   const tabItems = hasMoreTab ? flatNavItems.slice(0, 4) : flatNavItems
   const roleColor = roleColors[user?.role] || roleColors[user?.base_portal] || '#1C4ED8'
-  // Show the role's display label if known, else show the raw role slug
-  const roleLabel = roleLabels[user?.role] || roleLabels[user?.base_portal] || user?.role || 'Staff'
+  // role_label is the display name from the roles table (present for custom roles too)
+  const roleLabel = user?.role_label || roleLabels[user?.role] || roleLabels[user?.base_portal] || user?.role || 'Staff'
 
   return (
     <div className="app-shell" style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>

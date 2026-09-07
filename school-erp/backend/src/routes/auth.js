@@ -48,7 +48,8 @@ router.post('/login', [
   try {
     const result = await pool.query(
       `SELECT u.*, s.name as school_name,
-         COALESCE(r.base_portal, u.role) AS base_portal
+         COALESCE(r.base_portal, u.role) AS base_portal,
+         r.label AS role_label
        FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
        LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
@@ -71,7 +72,7 @@ router.post('/login', [
 
     const csrfToken = setAuthCookies(res, token);
     res.json({
-      user: { id: user.id, email: user.email, role: user.role, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name, first_name: user.first_name, last_name: user.last_name },
+      user: { id: user.id, email: user.email, role: user.role, role_label: user.role_label, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name, first_name: user.first_name, last_name: user.last_name },
       csrfToken,
       // Vercel's edge proxy strips Set-Cookie from external backend responses,
       // so cookies never reach the browser. The JWT is returned in the body so
@@ -113,7 +114,8 @@ router.post('/demo-login', async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT u.*, s.name as school_name,
-         COALESCE(r.base_portal, u.role) AS base_portal
+         COALESCE(r.base_portal, u.role) AS base_portal,
+         r.label AS role_label
        FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
        LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
@@ -132,7 +134,7 @@ router.post('/demo-login', async (req, res) => {
 
     const csrfToken = setAuthCookies(res, token);
     res.json({
-      user: { id: user.id, email: user.email, role: user.role, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name, first_name: user.first_name, last_name: user.last_name },
+      user: { id: user.id, email: user.email, role: user.role, role_label: user.role_label, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name, first_name: user.first_name, last_name: user.last_name },
       csrfToken,
       token,
     });
@@ -275,6 +277,7 @@ router.get('/me', authenticate, async (req, res) => {
     const result = await pool.query(
       `SELECT u.id, u.email, u.role, u.school_id, u.first_name, u.last_name, s.name as school_name,
          COALESCE(r.base_portal, u.role) AS base_portal,
+         r.label AS role_label,
          st.id AS student_id, st.student_number,
          lc.class_id, lc.class_name,
          p.id AS parent_id

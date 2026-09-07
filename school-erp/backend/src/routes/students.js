@@ -353,15 +353,29 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
     if (!parent) {
       let user_id = null;
       if (password) {
-        const existingUser = await client.query('SELECT id FROM users WHERE email = $1', [email]);
+        // Scope user lookup to this school so the same email can have accounts
+        // at different schools without blocking each other.
+        const existingUser = await client.query(
+          'SELECT id, role FROM users WHERE email = $1 AND school_id = $2',
+          [email, req.user.school_id]
+        );
         if (existingUser.rows[0]) {
-          await client.query('ROLLBACK');
-          return res.status(400).json({ error: 'A portal account with that email already exists' });
+          // User account exists (e.g. was previously staff) — reuse it as the
+          // parent account rather than refusing to create the parent record.
+          user_id = existingUser.rows[0].id;
+          // Upgrade role to parent if their current role isn't already parent
+          if (existingUser.rows[0].role !== 'parent') {
+            await client.query('UPDATE users SET role=$1 WHERE id=$2', ['parent', user_id]);
+          }
+        } else {
+          const bcrypt = require('bcryptjs');
+          const hash = await bcrypt.hash(password, 10);
+          const userRes = await client.query(
+            'INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id',
+            [req.user.school_id, email, hash, 'parent']
+          );
+          user_id = userRes.rows[0].id;
         }
-        const bcrypt = require('bcryptjs');
-        const hash = await bcrypt.hash(password, 10);
-        const userRes = await client.query('INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id', [req.user.school_id, email, hash, 'parent']);
-        user_id = userRes.rows[0].id;
       }
       const parentRes = await client.query(
         'INSERT INTO parents (user_id, school_id, first_name, last_name, phone, email) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',

@@ -60,7 +60,15 @@ export default function Users() {
     api.get('/roles').then(r => setRoles(r.data)).catch(() => {})
   }, [])
 
-  const openCreate = () => { setEditTarget(null); setForm(emptyForm); setShowPw(false); setShowForm(true) }
+  const openCreate = () => {
+    const isSuperAdmin = me?.role === 'super_admin'
+    const available = roles.filter(r => isSuperAdmin || !['super_admin', 'admin'].includes(r.slug))
+    const defaultRole = available[0]?.slug || 'teacher'
+    setEditTarget(null)
+    setForm({ ...emptyForm, role: defaultRole })
+    setShowPw(false)
+    setShowForm(true)
+  }
   const openEdit = (u) => { setEditTarget(u); setForm({ first_name: u.first_name || '', last_name: u.last_name || '', email: u.email, phone: u.phone || '', role: u.role, password: '' }); setShowPw(false); setShowForm(true) }
 
   const handleSave = async (e) => {

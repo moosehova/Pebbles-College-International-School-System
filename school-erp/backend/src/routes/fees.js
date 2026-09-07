@@ -114,7 +114,7 @@ router.get('/family', authorize('parent'), async (req, res) => {
         JOIN classes c ON c.id = e.class_id
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         WHERE e.student_id = s.id
-        ORDER BY e.created_at DESC LIMIT 1
+        ORDER BY e.enrollment_date DESC LIMIT 1
       ) lc ON true
       GROUP BY s.id, s.first_name, s.last_name, s.student_number, lc.grade, lc.class_id, lc.class_name
       ORDER BY s.first_name

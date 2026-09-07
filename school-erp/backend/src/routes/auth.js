@@ -301,7 +301,7 @@ router.get('/me', authenticate, async (req, res) => {
          SELECT e.class_id, c.name AS class_name
          FROM enrollments e JOIN classes c ON c.id = e.class_id
          WHERE e.student_id = st.id AND e.status = 'active'
-         ORDER BY e.created_at DESC LIMIT 1
+         ORDER BY e.enrollment_date DESC LIMIT 1
        ) lc ON st.id IS NOT NULL
        LEFT JOIN parents p ON p.user_id = u.id
        WHERE u.id = $1`, [req.user.id]

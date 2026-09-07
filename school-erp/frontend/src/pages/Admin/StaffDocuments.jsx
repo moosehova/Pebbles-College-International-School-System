@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react'
-import { Upload, FileText, Trash2 } from 'lucide-react'
+import { Upload, FileText, Trash2, Pencil, Check, X } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
+import { useConfirm } from '../../context/ConfirmContext'
 
 const docTypeBadge = { contract: 'badge-blue', certificate: 'badge-green', id: 'badge-purple', other: 'badge-gray' }
 
 export default function StaffDocuments() {
+  const confirm = useConfirm()
   const [staff, setStaff] = useState([])
   const [staffId, setStaffId] = useState('')
   const [documents, setDocuments] = useState([])
@@ -13,6 +15,8 @@ export default function StaffDocuments() {
   const [docType, setDocType] = useState('contract')
   const [file, setFile] = useState(null)
   const [uploading, setUploading] = useState(false)
+  const [editingId, setEditingId] = useState(null)
+  const [editForm, setEditForm] = useState({ title: '', doc_type: 'contract' })
 
   useEffect(() => { api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])) }, [])
 
@@ -42,8 +46,29 @@ export default function StaffDocuments() {
     }
   }
 
-  const handleDelete = async (id) => {
-    try { await api.delete(`/hr/documents/${id}`); toast.success('Document removed'); load() }
+  const startEdit = (d) => {
+    setEditingId(d.id)
+    setEditForm({ title: d.title, doc_type: d.doc_type })
+  }
+
+  const handleSaveEdit = async (id) => {
+    try {
+      await api.patch(`/hr/documents/${id}`, editForm)
+      toast.success('Document updated')
+      setEditingId(null)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to update') }
+  }
+
+  const handleDelete = async (d) => {
+    const ok = await confirm({
+      title: 'Remove document?',
+      message: `Remove "${d.title}"? The file will be deleted permanently.`,
+      confirmLabel: 'Remove',
+      danger: true,
+    })
+    if (!ok) return
+    try { await api.delete(`/hr/documents/${d.id}`); toast.success('Document removed'); load() }
     catch { toast.error('Failed to remove document') }
   }
 
@@ -96,13 +121,43 @@ export default function StaffDocuments() {
                   ) : documents.map(d => (
                     <tr key={d.id}>
                       <td style={{ fontWeight: 600, color: 'var(--ink)' }}>
-                        <a href={d.file_url} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <FileText size={14} strokeWidth={2} /> {d.title}
-                        </a>
+                        {editingId === d.id ? (
+                          <input
+                            className="form-control"
+                            style={{ padding: '2px 8px', fontSize: 13, height: 30 }}
+                            value={editForm.title}
+                            onChange={e => setEditForm(f => ({ ...f, title: e.target.value }))}
+                            autoFocus
+                          />
+                        ) : (
+                          <a href={d.file_url} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <FileText size={14} strokeWidth={2} /> {d.title}
+                          </a>
+                        )}
                       </td>
-                      <td><span className={`badge ${docTypeBadge[d.doc_type]}`} style={{ textTransform: 'capitalize' }}>{d.doc_type}</span></td>
+                      <td>
+                        {editingId === d.id ? (
+                          <select className="form-control" style={{ padding: '2px 6px', fontSize: 12, height: 30 }} value={editForm.doc_type} onChange={e => setEditForm(f => ({ ...f, doc_type: e.target.value }))}>
+                            <option value="contract">Contract</option><option value="certificate">Certificate</option><option value="id">ID Document</option><option value="other">Other</option>
+                          </select>
+                        ) : (
+                          <span className={`badge ${docTypeBadge[d.doc_type]}`} style={{ textTransform: 'capitalize' }}>{d.doc_type}</span>
+                        )}
+                      </td>
                       <td style={{ fontSize: 12 }}>{new Date(d.created_at).toLocaleDateString()}</td>
-                      <td><button className="btn btn-ghost btn-sm" onClick={() => handleDelete(d.id)}><Trash2 size={13} strokeWidth={2} /></button></td>
+                      <td>
+                        {editingId === d.id ? (
+                          <div className="flex gap-1">
+                            <button className="btn btn-primary btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => handleSaveEdit(d.id)}><Check size={11} strokeWidth={2.5} /> Save</button>
+                            <button className="btn btn-ghost btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setEditingId(null)}><X size={12} strokeWidth={2} /></button>
+                          </div>
+                        ) : (
+                          <div className="flex gap-1">
+                            <button className="btn btn-ghost btn-sm" title="Edit" onClick={() => startEdit(d)}><Pencil size={13} strokeWidth={2} /></button>
+                            <button className="btn btn-ghost btn-sm" title="Remove" onClick={() => handleDelete(d)} style={{ color: 'var(--red)' }}><Trash2 size={13} strokeWidth={2} /></button>
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

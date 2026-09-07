@@ -955,4 +955,111 @@ router.post('/structures', authorize('admin','super_admin','finance'), async (re
   }
 });
 
+// PUT /api/fees/structures/:id — edit a fee structure
+router.put('/structures/:id', authorize('admin','super_admin','finance'), async (req, res) => {
+  const { fee_type, amount } = req.body;
+  if (!fee_type && !amount) return res.status(400).json({ error: 'Provide fee_type or amount to update' });
+  try {
+    const result = await pool.query(`
+      UPDATE fee_structures SET
+        fee_type   = COALESCE($1, fee_type),
+        amount     = COALESCE($2::numeric, amount)
+      WHERE id = $3 AND school_id = $4 RETURNING *
+    `, [fee_type || null, amount || null, req.params.id, req.user.school_id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Fee structure not found' });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// DELETE /api/fees/structures/:id — remove a fee structure entry
+router.delete('/structures/:id', authorize('admin','super_admin','finance'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      'DELETE FROM fee_structures WHERE id = $1 AND school_id = $2 RETURNING id',
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Fee structure not found' });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// DELETE /api/fees/invoice/:id — delete an unpaid invoice (no payments may exist)
+router.delete('/invoice/:id', authorize('admin','super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Verify ownership and check for recorded payments
+    const invRes = await client.query(`
+      SELECT fi.id, fi.status, fi.fee_type, COUNT(fp.id) as payment_count
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      LEFT JOIN fee_payments fp ON fp.invoice_id = fi.id
+      WHERE fi.id = $1 AND s.school_id = $2
+      GROUP BY fi.id, fi.status, fi.fee_type
+    `, [req.params.id, req.user.school_id]);
+    const inv = invRes.rows[0];
+    if (!inv) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Invoice not found' }); }
+    if (parseInt(inv.payment_count) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Cannot delete an invoice that has payments recorded. Delete the payments first.' });
+    }
+    await client.query('DELETE FROM fee_invoice_items WHERE invoice_id = $1', [req.params.id]);
+    await client.query('DELETE FROM fee_invoices WHERE id = $1', [req.params.id]);
+    await client.query('COMMIT');
+    logAudit(req, { action: 'delete', entityType: 'fee_invoice', entityId: req.params.id, entityLabel: inv.fee_type });
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// DELETE /api/fees/payments/:id — reverse/delete a payment and correct the invoice balance
+router.delete('/payments/:id', authorize('admin','super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Fetch payment with school guard
+    const pmtRes = await client.query(`
+      SELECT fp.*, s.school_id FROM fee_payments fp
+      JOIN students s ON s.id = fp.student_id
+      WHERE fp.id = $1 AND s.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+    const pmt = pmtRes.rows[0];
+    if (!pmt) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Payment not found' }); }
+
+    // Reverse the payment amount on the invoice
+    await client.query(`
+      UPDATE fee_invoices SET
+        amount_paid = GREATEST(0, amount_paid - $1),
+        status = CASE
+          WHEN GREATEST(0, amount_paid - $1) = 0 THEN 'unpaid'
+          WHEN GREATEST(0, amount_paid - $1) < amount_due THEN 'partial'
+          ELSE 'paid'
+        END
+      WHERE id = $2
+    `, [pmt.amount, pmt.invoice_id]);
+
+    await client.query('DELETE FROM fee_payments WHERE id = $1', [req.params.id]);
+    await client.query('COMMIT');
+    logAudit(req, { action: 'delete', entityType: 'fee_payment', entityId: req.params.id, entityLabel: `K ${pmt.amount} reversal` });
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
 module.exports = router;

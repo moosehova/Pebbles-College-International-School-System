@@ -176,6 +176,23 @@ router.post('/staff/:staffId/documents', authorize('admin', 'super_admin'), (req
   });
 });
 
+// PATCH /hr/documents/:id — rename or retype a document
+router.patch('/documents/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  const { title, doc_type } = req.body;
+  if (!title && !doc_type) return res.status(400).json({ error: 'Provide title or doc_type' });
+  try {
+    const result = await pool.query(
+      `UPDATE staff_documents SET
+        title    = COALESCE($1, title),
+        doc_type = COALESCE($2, doc_type)
+       WHERE id = $3 AND school_id = $4 RETURNING *`,
+      [title || null, doc_type || null, req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Document not found' });
+    res.json(result.rows[0]);
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+});
+
 router.delete('/documents/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const result = await pool.query('DELETE FROM staff_documents WHERE id = $1 AND school_id = $2', [req.params.id, req.user.school_id]);

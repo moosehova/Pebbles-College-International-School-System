@@ -3,9 +3,11 @@ import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check, Plus
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
+import { useConfirm } from '../../context/ConfirmContext'
 
 export default function Fees() {
   const { previewPdf } = usePdfPreview()
+  const confirm = useConfirm()
   const [summary, setSummary] = useState(null)
   const [payments, setPayments] = useState([])
   const [structures, setStructures] = useState([])
@@ -24,6 +26,9 @@ export default function Fees() {
   const [terms, setTerms] = useState([])
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [invoiceMode, setInvoiceMode] = useState('single') // 'single' | 'bulk'
+  // Fee structure editing
+  const [editStructure, setEditStructure] = useState(null)
+  const [editStructureForm, setEditStructureForm] = useState({ fee_type: '', amount: '' })
   const EMPTY_ITEMS = [{ description: 'Tuition Fee', amount: '' }]
   const [invoiceForm, setInvoiceForm] = useState({ student_id: '', grade_level_id: '', term_id: '', due_date: '', items: EMPTY_ITEMS })
   const [invoiceStudentSearch, setInvoiceStudentSearch] = useState('')
@@ -255,6 +260,66 @@ export default function Fees() {
     } catch (err) { toast.error(err.response?.data?.error || 'ZRA resync failed') }
   }
 
+  const handleDeleteInvoice = async (inv) => {
+    const ok = await confirm({
+      title: 'Delete invoice?',
+      message: `Delete the ${inv.fee_type} invoice for ${inv.first_name} ${inv.last_name}? This cannot be undone. Only invoices with no payments can be deleted.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api.delete(`/fees/invoice/${inv.id}`)
+      toast.success('Invoice deleted')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to delete invoice') }
+  }
+
+  const handleDeletePayment = async (p) => {
+    const ok = await confirm({
+      title: 'Reverse payment?',
+      message: `Reverse the K ${parseFloat(p.amount).toLocaleString()} payment by ${p.student_name} (${p.reference_number || 'no ref'})? This will reduce the invoice balance by that amount.`,
+      confirmLabel: 'Reverse',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api.delete(`/fees/payments/${p.id}`)
+      toast.success('Payment reversed')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to reverse payment') }
+  }
+
+  const openEditStructure = (s) => {
+    setEditStructure(s)
+    setEditStructureForm({ fee_type: s.fee_type, amount: String(parseFloat(s.amount)) })
+  }
+
+  const handleSaveStructure = async () => {
+    if (!editStructureForm.fee_type || !editStructureForm.amount) { toast.error('Fee type and amount are required'); return }
+    try {
+      await api.put(`/fees/structures/${editStructure.id}`, editStructureForm)
+      toast.success('Fee structure updated')
+      setEditStructure(null)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to update') }
+  }
+
+  const handleDeleteStructure = async (s) => {
+    const ok = await confirm({
+      title: 'Delete fee structure?',
+      message: `Remove ${s.fee_type} from ${s.grade_name || 'All grades'}? This does not affect existing invoices.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api.delete(`/fees/structures/${s.id}`)
+      toast.success('Fee structure removed')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to delete') }
+  }
+
   return (
     <div>
       <div className="page-header">
@@ -446,6 +511,9 @@ export default function Fees() {
                       {inv.status !== 'paid' && (
                         <button className="btn btn-ghost btn-sm" onClick={() => selectInvoiceForPayment(inv)}>Pay</button>
                       )}
+                      {inv.status === 'unpaid' && (
+                        <button className="btn btn-ghost btn-sm" title="Delete invoice" onClick={() => handleDeleteInvoice(inv)} style={{ color: 'var(--red)' }}><Trash2 size={12} strokeWidth={2} /></button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -584,12 +652,37 @@ export default function Fees() {
           <div className="card-body" style={{ padding: 0 }}>
             <div className="table-wrap">
             <table>
-              <thead><tr><th>Grade Level</th><th>Fee Type</th><th>Amount</th></tr></thead>
+              <thead><tr><th>Grade Level</th><th>Fee Type</th><th>Amount</th><th></th></tr></thead>
               <tbody>
                 {structures.length === 0 ? (
-                  <tr><td colSpan={3} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No fee structure set up yet</td></tr>
+                  <tr><td colSpan={4} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No fee structure set up yet</td></tr>
                 ) : structures.map(s => (
-                  <tr key={s.id}><td>{s.grade_name || 'All grades'}</td><td>{s.fee_type}</td><td style={{ fontWeight: 700, color: 'var(--ink)' }}>K {parseFloat(s.amount).toLocaleString()}</td></tr>
+                  <tr key={s.id}>
+                    <td>{s.grade_name || 'All grades'}</td>
+                    <td>
+                      {editStructure?.id === s.id ? (
+                        <input className="form-control" style={{ padding: '2px 6px', fontSize: 12, height: 28 }} value={editStructureForm.fee_type} onChange={e => setEditStructureForm(f => ({ ...f, fee_type: e.target.value }))} />
+                      ) : s.fee_type}
+                    </td>
+                    <td style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                      {editStructure?.id === s.id ? (
+                        <input className="form-control" type="number" style={{ padding: '2px 6px', fontSize: 12, height: 28, width: 100 }} value={editStructureForm.amount} onChange={e => setEditStructureForm(f => ({ ...f, amount: e.target.value }))} />
+                      ) : `K ${parseFloat(s.amount).toLocaleString()}`}
+                    </td>
+                    <td>
+                      {editStructure?.id === s.id ? (
+                        <div className="flex gap-1">
+                          <button className="btn btn-primary btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} onClick={handleSaveStructure}><Check size={11} strokeWidth={2.5} /> Save</button>
+                          <button className="btn btn-ghost btn-sm" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setEditStructure(null)}>Cancel</button>
+                        </div>
+                      ) : (
+                        <div className="flex gap-1">
+                          <button className="btn btn-ghost btn-sm" title="Edit" onClick={() => openEditStructure(s)}><Pencil size={12} strokeWidth={2} /></button>
+                          <button className="btn btn-ghost btn-sm" title="Delete" onClick={() => handleDeleteStructure(s)} style={{ color: 'var(--red)' }}><Trash2 size={12} strokeWidth={2} /></button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
                 ))}
               </tbody>
             </table>
@@ -625,7 +718,12 @@ export default function Fees() {
                       )}
                     </td>
                   )}
-                  <td><button className="btn btn-ghost btn-sm" onClick={() => handleReceipt(p)}><Eye size={13} strokeWidth={2} /> Preview</button></td>
+                  <td>
+                    <div className="flex gap-1">
+                      <button className="btn btn-ghost btn-sm" onClick={() => handleReceipt(p)}><Eye size={13} strokeWidth={2} /> Preview</button>
+                      <button className="btn btn-ghost btn-sm" title="Reverse payment" onClick={() => handleDeletePayment(p)} style={{ color: 'var(--red)' }}><Trash2 size={13} strokeWidth={2} /></button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>

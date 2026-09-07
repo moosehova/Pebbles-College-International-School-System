@@ -19,17 +19,17 @@ router.get('/detailed', authenticate, authorize('admin', 'super_admin', 'admin_o
 
   // ── 2. Key table record counts ────────────────────────────────────────────
   const tables = [
-    { key: 'students',       label: 'Students' },
-    { key: 'staff',          label: 'Staff' },
-    { key: 'users',          label: 'Users' },
-    { key: 'classes',        label: 'Classes' },
-    { key: 'academic_years', label: 'Academic Years' },
-    { key: 'schools',        label: 'Schools' },
+    { key: 'students',       label: 'Students',       col: 'school_id' },
+    { key: 'staff',          label: 'Staff',           col: 'school_id' },
+    { key: 'users',          label: 'Users',           col: 'school_id' },
+    { key: 'classes',        label: 'Classes',         col: 'school_id' },
+    { key: 'academic_years', label: 'Academic Years',  col: 'school_id' },
+    { key: 'schools',        label: 'School Record',   col: 'id' },
   ];
 
-  for (const { key, label } of tables) {
+  for (const { key, label, col } of tables) {
     try {
-      const r = await pool.query(`SELECT COUNT(*) FROM ${key} WHERE school_id = $1`, [req.user.school_id]);
+      const r = await pool.query(`SELECT COUNT(*) FROM ${key} WHERE ${col} = $1`, [req.user.school_id]);
       checks.push({ name: label, status: 'ok', detail: `${r.rows[0].count} record(s)` });
     } catch (err) {
       checks.push({ name: label, status: 'error', detail: err.message });

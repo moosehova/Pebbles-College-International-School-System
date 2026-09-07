@@ -10,7 +10,7 @@ const STATUS_META = {
 
 const GROUPS = [
   { heading: 'Infrastructure',   keys: ['Database', 'Database URL', 'JWT Secret'] },
-  { heading: 'School Data',      keys: ['Students', 'Staff', 'Users', 'Classes', 'Academic Years', 'Schools', 'Academic Year', 'Fee Structures'] },
+  { heading: 'School Data',      keys: ['Students', 'Staff', 'Users', 'Classes', 'Academic Years', 'School Record', 'Academic Year', 'Fee Structures'] },
   { heading: 'Email & Comms',    keys: ['Email (Resend)', 'Email (SMTP)', 'Email', 'Frontend URL', 'Parent Portal URL'] },
   { heading: 'Optional Services', keys: ['Resend API Key', 'Storage Bucket', 'ZRA Client ID'] },
   { heading: 'Activity',         keys: ['Audit Logs', 'Urgent Maintenance'] },

@@ -1,7 +1,6 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
-const { findParentId } = require('../utils/parentLookup');
 
 router.use(authenticate);
 
@@ -48,7 +47,15 @@ router.get('/bookings', authorize('parent', 'admin', 'super_admin'), async (req,
   try {
     let query, params;
     if (req.user.role === 'parent') {
-      const parent_id = await findParentId(req.user.id, req.user.school_id);
+      const _pr = await pool.query('SELECT id FROM parents WHERE user_id=$1 AND school_id=$2', [req.user.id, req.user.school_id]);
+      let parent_id = _pr.rows[0]?.id;
+      if (!parent_id) {
+        const _ur = (await pool.query('SELECT email FROM users WHERE id=$1', [req.user.id])).rows[0];
+        if (_ur) {
+          const _er = (await pool.query('SELECT id FROM parents WHERE school_id=$1 AND LOWER(email)=LOWER($2)', [req.user.school_id, _ur.email])).rows[0];
+          if (_er) { parent_id = _er.id; pool.query('UPDATE parents SET user_id=$1 WHERE id=$2 AND (user_id IS NULL OR user_id!=$1)', [req.user.id, parent_id]).catch(()=>{}); }
+        }
+      }
       if (!parent_id) return res.json([]);
       query = `
         SELECT ob.*, s.first_name, s.last_name, s.student_number
@@ -84,7 +91,7 @@ router.post('/book', authorize('parent'), async (req, res) => {
       return res.status(400).json({ error: 'student_id, week_start and at least one day are required' });
     }
 
-    const parent_id = await findParentId(req.user.id, req.user.school_id);
+    let parent_id = (await pool.query('SELECT id FROM parents WHERE user_id=$1 AND school_id=$2', [req.user.id, req.user.school_id])).rows[0]?.id;
     if (!parent_id) return res.status(403).json({ error: 'Parent record not found' });
 
     // Verify the student is linked to this parent
@@ -115,7 +122,7 @@ router.post('/book', authorize('parent'), async (req, res) => {
 // ── DELETE /api/oshc/bookings/:id — parent cancels a booking ─────
 router.delete('/bookings/:id', authorize('parent'), async (req, res) => {
   try {
-    const parent_id = await findParentId(req.user.id, req.user.school_id);
+    const parent_id = (await pool.query('SELECT id FROM parents WHERE user_id=$1 AND school_id=$2', [req.user.id, req.user.school_id])).rows[0]?.id;
     if (!parent_id) return res.status(403).json({ error: 'Parent record not found' });
 
     const r = await pool.query(

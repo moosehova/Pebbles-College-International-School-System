@@ -1,7 +1,6 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
-const { findParentId } = require('../utils/parentLookup');
 
 router.use(authenticate);
 
@@ -106,7 +105,24 @@ router.get('/teacher', authorize('teacher','admin'), async (req, res) => {
 // GET /api/dashboard/parent
 router.get('/parent', authorize('parent','admin'), async (req, res) => {
   try {
-    const parent_id = await findParentId(req.user.id, req.user.school_id);
+    let parent_id = (await pool.query(
+      'SELECT id FROM parents WHERE user_id=$1 AND school_id=$2',
+      [req.user.id, req.user.school_id]
+    )).rows[0]?.id;
+    if (!parent_id) {
+      const uRow = (await pool.query('SELECT email FROM users WHERE id=$1', [req.user.id])).rows[0];
+      if (uRow) {
+        const pRow = (await pool.query(
+          'SELECT id FROM parents WHERE school_id=$1 AND LOWER(email)=LOWER($2)',
+          [req.user.school_id, uRow.email]
+        )).rows[0];
+        if (pRow) {
+          parent_id = pRow.id;
+          pool.query('UPDATE parents SET user_id=$1 WHERE id=$2 AND (user_id IS NULL OR user_id!=$1)',
+            [req.user.id, parent_id]).catch(() => {});
+        }
+      }
+    }
     if (!parent_id) return res.status(404).json({ error: 'Parent record not found' });
 
     const childrenRes = await pool.query(`

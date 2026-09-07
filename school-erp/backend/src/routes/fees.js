@@ -8,7 +8,6 @@ const zra = require('../services/zraService');
 const { logAudit } = require('../utils/auditLog');
 const { sendMail } = require('../utils/mailer');
 const { sendWhatsApp } = require('../utils/whatsapp');
-const { findParentId } = require('../utils/parentLookup');
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
@@ -72,7 +71,25 @@ router.get('/summary', authorize('admin','super_admin','finance'), async (req, r
 // GET /api/fees/family — consolidated balances for all children linked to the logged-in parent
 router.get('/family', authorize('parent'), async (req, res) => {
   try {
-    const parent_id = await findParentId(req.user.id, req.user.school_id);
+    // Primary lookup by user_id; email fallback heals stale/mismatched user_id
+    let parent_id = (await pool.query(
+      'SELECT id FROM parents WHERE user_id=$1 AND school_id=$2',
+      [req.user.id, req.user.school_id]
+    )).rows[0]?.id;
+    if (!parent_id) {
+      const uRow = (await pool.query('SELECT email FROM users WHERE id=$1', [req.user.id])).rows[0];
+      if (uRow) {
+        const pRow = (await pool.query(
+          'SELECT id FROM parents WHERE school_id=$1 AND LOWER(email)=LOWER($2)',
+          [req.user.school_id, uRow.email]
+        )).rows[0];
+        if (pRow) {
+          parent_id = pRow.id;
+          pool.query('UPDATE parents SET user_id=$1 WHERE id=$2 AND (user_id IS NULL OR user_id!=$1)',
+            [req.user.id, parent_id]).catch(() => {});
+        }
+      }
+    }
     if (!parent_id) return res.status(404).json({ error: 'Parent record not found' });
 
     const result = await pool.query(`

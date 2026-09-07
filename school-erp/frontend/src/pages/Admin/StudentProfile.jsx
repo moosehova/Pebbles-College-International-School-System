@@ -264,7 +264,7 @@ export default function StudentProfile() {
                   <label className="form-label">Class</label>
                   <select className="form-control" value={infoForm.class_id} onChange={e => setInfoForm({ ...infoForm, class_id: e.target.value })}>
                     <option value="">— No class —</option>
-                    {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {classes.map(c => <option key={c.id} value={c.id}>{c.grade_name ? `${c.grade_name} — ${c.name}` : c.name}</option>)}
                   </select>
                 </div>
                 <div className="form-group">
@@ -286,7 +286,7 @@ export default function StudentProfile() {
               <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>FULL NAME</span>{student.first_name} {student.last_name}</div>
               <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>GENDER</span>{student.gender ? student.gender.charAt(0).toUpperCase() + student.gender.slice(1) : '—'}</div>
               <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>DATE OF BIRTH</span>{student.date_of_birth ? new Date(student.date_of_birth).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</div>
-              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>CLASS</span>{student.class_name || '—'}</div>
+              <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>CLASS</span>{student.class_name ? `${student.grade_name ? student.grade_name + ' — ' : ''}${student.class_name}` : '—'}</div>
               <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>HOUSE</span>{student.house || '—'}</div>
               <div><span style={{ color: 'var(--muted)', fontSize: 11, display: 'block', marginBottom: 2 }}>ADDRESS</span>{student.address || '—'}</div>
             </div>

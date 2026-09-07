@@ -34,18 +34,6 @@ export default function ParentFees() {
         <p className="page-subtitle">K {parseFloat(family?.family_balance || 0).toLocaleString()} total balance due</p>
       </div>
 
-      {/* Child selector (if multiple children) */}
-      {children.length > 1 && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-          {children.map(c => (
-            <button key={c.student_id} onClick={() => fetchDetail(c.student_id)}
-              className={`btn btn-sm ${selected === c.student_id ? 'btn-primary' : 'btn-ghost'}`}>
-              {c.first_name}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* Summary cards */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
         {children.map(c => (

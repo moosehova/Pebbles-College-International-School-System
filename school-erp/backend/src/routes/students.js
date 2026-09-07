@@ -364,7 +364,8 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { email, first_name, last_name, phone, relationship, password } = req.body;
+    const { first_name, last_name, phone, relationship, password } = req.body;
+    const email = (req.body.email || '').toLowerCase().trim();
     if (!email || !first_name || !last_name) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'email, first_name and last_name are required' });

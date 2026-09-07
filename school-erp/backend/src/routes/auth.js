@@ -53,7 +53,7 @@ router.post('/login', [
        FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
        LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
-       WHERE u.email = $1`, [email]
+       WHERE LOWER(u.email) = LOWER($1)`, [email]
     );
     const user = result.rows[0];
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });

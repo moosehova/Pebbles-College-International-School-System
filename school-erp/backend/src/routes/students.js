@@ -369,10 +369,12 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
           [email, req.user.school_id]
         );
         if (existingUser.rows[0]) {
-          // User account exists (e.g. was previously staff) — reuse it as the
-          // parent account rather than refusing to create the parent record.
+          if (existingUser.rows[0].role === 'student') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: 'That email is already registered as a student portal account. Please use a different email address for this parent.' });
+          }
+          // Reuse existing user (e.g. was staff) as the parent account.
           user_id = existingUser.rows[0].id;
-          // Upgrade role to parent if their current role isn't already parent
           if (existingUser.rows[0].role !== 'parent') {
             await client.query('UPDATE users SET role=$1 WHERE id=$2', ['parent', user_id]);
           }

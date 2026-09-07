@@ -151,14 +151,25 @@ router.post('/:id/reset-password', async (req, res) => {
 // DELETE /api/users/:id — permanently delete (super_admin only)
 router.delete('/:id', authorize('super_admin'), async (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot delete your own account' });
+  const client = await pool.connect();
   try {
-    const result = await pool.query('DELETE FROM users WHERE id=$1 AND school_id=$2 RETURNING email', [req.params.id, req.user.school_id]);
-    if (!result.rows[0]) return res.status(404).json({ error: 'User not found' });
+    await client.query('BEGIN');
+    // Remove FK references so the delete doesn't hit constraint violations.
+    // The student/parent/staff record stays intact — only portal access is revoked.
+    await client.query('UPDATE students SET user_id = NULL WHERE user_id = $1', [req.params.id]);
+    await client.query('UPDATE parents  SET user_id = NULL WHERE user_id = $1', [req.params.id]);
+    await client.query('UPDATE staff    SET user_id = NULL WHERE user_id = $1', [req.params.id]);
+    const result = await client.query('DELETE FROM users WHERE id=$1 AND school_id=$2 RETURNING email', [req.params.id, req.user.school_id]);
+    if (!result.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'User not found' }); }
     logAudit(req, { action: 'delete', entityType: 'user', entityId: req.params.id, entityLabel: result.rows[0].email });
+    await client.query('COMMIT');
     res.json({ ok: true });
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
   }
 });
 

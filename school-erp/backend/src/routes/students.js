@@ -116,6 +116,14 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
     if (email && password) {
       const bcrypt = require('bcryptjs');
       const hash = await bcrypt.hash(password, 10);
+      const existingUser = await client.query(
+        'SELECT id FROM users WHERE email = $1 AND school_id = $2',
+        [email, req.user.school_id]
+      );
+      if (existingUser.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'That email is already registered to another account (e.g. a parent portal). Use a different email for this student, or leave the portal fields blank.' });
+      }
       const userRes = await client.query(
         'INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id',
         [req.user.school_id, email, hash, 'student']
@@ -151,7 +159,8 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
-    res.status(500).json({ error: err.detail || err.message || 'Server error' });
+    if (err.code === '23505') return res.status(409).json({ error: 'That email is already registered. Use a different email or leave the portal fields blank.' });
+    res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();
   }

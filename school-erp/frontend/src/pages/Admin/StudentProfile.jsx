@@ -303,6 +303,9 @@ export default function StudentProfile() {
           <div className="card-body">
             {showLinkForm && (
               <form onSubmit={handleLinkParent} className="mb-4" style={{ paddingBottom: 16, borderBottom: '1px solid var(--border)' }}>
+                <div style={{ background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13, color: '#1E40AF', lineHeight: 1.5 }}>
+                  <strong>Parent already registered?</strong> Just enter their email address and leave the password blank — the system will find them automatically and link them to this student. No duplicate account will be created.
+                </div>
                 <div className="form-row">
                   <div className="form-group"><label className="form-label">First Name *</label><input className="form-control" required value={linkForm.first_name} onChange={e => setLinkForm({ ...linkForm, first_name: e.target.value })} /></div>
                   <div className="form-group"><label className="form-label">Last Name *</label><input className="form-control" required value={linkForm.last_name} onChange={e => setLinkForm({ ...linkForm, last_name: e.target.value })} /></div>
@@ -318,9 +321,8 @@ export default function StudentProfile() {
                       <option value="mother">Mother</option><option value="father">Father</option><option value="guardian">Guardian</option>
                     </select>
                   </div>
-                  <div className="form-group"><label className="form-label">Portal Password (optional)</label><input className="form-control" type="password" placeholder="Leave blank for no portal access" value={linkForm.password} onChange={e => setLinkForm({ ...linkForm, password: e.target.value })} /></div>
+                  <div className="form-group"><label className="form-label">Portal Password <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(optional — leave blank if parent already has an account)</span></label><input className="form-control" type="password" placeholder="Leave blank if parent already registered" value={linkForm.password} onChange={e => setLinkForm({ ...linkForm, password: e.target.value })} /></div>
                 </div>
-                <p className="text-muted text-sm mb-4">If an email matches an existing guardian, they'll be linked to this student instead of creating a duplicate.</p>
                 <div className="flex gap-2">
                   <button type="submit" className="btn btn-primary btn-sm">Link guardian</button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowLinkForm(false)}>Cancel</button>

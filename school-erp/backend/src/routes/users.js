@@ -44,7 +44,7 @@ router.get('/', async (req, res) => {
               COALESCE(u.first_name, p.first_name, s.first_name, st.first_name) AS first_name,
               COALESCE(u.last_name,  p.last_name,  s.last_name,  st.last_name)  AS last_name,
               u.email,
-              COALESCE(u.phone, p.phone, s.phone, st.phone) AS phone,
+              COALESCE(u.phone, p.phone, st.phone) AS phone,
               u.role, u.is_active, u.last_login, u.created_at
        FROM users u
        LEFT JOIN parents  p  ON p.user_id  = u.id

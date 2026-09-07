@@ -377,42 +377,56 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
       return res.status(404).json({ error: 'Student not found' });
     }
 
-    let parent = (await client.query('SELECT * FROM parents WHERE school_id = $1 AND email = $2', [req.user.school_id, email])).rows[0];
+    let parent = (await client.query('SELECT * FROM parents WHERE school_id = $1 AND LOWER(email) = $2', [req.user.school_id, email])).rows[0];
+
+    // Helper: find-or-create the user account for this parent email
+    const ensureParentUser = async () => {
+      const existingUser = await client.query(
+        'SELECT id, role FROM users WHERE LOWER(email) = $1 AND school_id = $2',
+        [email, req.user.school_id]
+      );
+      if (existingUser.rows[0]) {
+        if (existingUser.rows[0].role === 'student') {
+          await client.query('ROLLBACK');
+          return { error: 'That email is already registered as a student portal account. Please use a different email address for this parent.' };
+        }
+        if (existingUser.rows[0].role !== 'parent') {
+          await client.query('UPDATE users SET role=$1 WHERE id=$2', ['parent', existingUser.rows[0].id]);
+        }
+        return { id: existingUser.rows[0].id };
+      }
+      const bcrypt = require('bcryptjs');
+      const hash = await bcrypt.hash(password, 10);
+      const userRes = await client.query(
+        'INSERT INTO users (school_id, email, password_hash, role, first_name, last_name, phone) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+        [req.user.school_id, email, hash, 'parent', first_name, last_name, phone || null]
+      );
+      return { id: userRes.rows[0].id };
+    };
 
     if (!parent) {
       let user_id = null;
       if (password) {
-        // Scope user lookup to this school so the same email can have accounts
-        // at different schools without blocking each other.
-        const existingUser = await client.query(
-          'SELECT id, role FROM users WHERE email = $1 AND school_id = $2',
-          [email, req.user.school_id]
-        );
-        if (existingUser.rows[0]) {
-          if (existingUser.rows[0].role === 'student') {
-            await client.query('ROLLBACK');
-            return res.status(409).json({ error: 'That email is already registered as a student portal account. Please use a different email address for this parent.' });
-          }
-          // Reuse existing user (e.g. was staff) as the parent account.
-          user_id = existingUser.rows[0].id;
-          if (existingUser.rows[0].role !== 'parent') {
-            await client.query('UPDATE users SET role=$1 WHERE id=$2', ['parent', user_id]);
-          }
-        } else {
-          const bcrypt = require('bcryptjs');
-          const hash = await bcrypt.hash(password, 10);
-          const userRes = await client.query(
-            'INSERT INTO users (school_id, email, password_hash, role, first_name, last_name, phone) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-            [req.user.school_id, email, hash, 'parent', first_name, last_name, phone || null]
-          );
-          user_id = userRes.rows[0].id;
-        }
+        const result = await ensureParentUser();
+        if (result.error) return res.status(409).json({ error: result.error });
+        user_id = result.id;
       }
       const parentRes = await client.query(
         'INSERT INTO parents (user_id, school_id, first_name, last_name, phone, email) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
         [user_id, req.user.school_id, first_name, last_name, phone || null, email]
       );
       parent = parentRes.rows[0];
+    } else if (password && !parent.user_id) {
+      // Parent record exists but has no portal account yet — create one and link it
+      const result = await ensureParentUser();
+      if (result.error) return res.status(409).json({ error: result.error });
+      await client.query('UPDATE parents SET user_id=$1 WHERE id=$2', [result.id, parent.id]);
+      parent = { ...parent, user_id: result.id };
+    } else if (password && parent.user_id) {
+      // Parent already has portal access — just update the password
+      const bcrypt = require('bcryptjs');
+      const hash = await bcrypt.hash(password, 10);
+      await client.query('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, parent.user_id]);
     }
 
     await client.query(

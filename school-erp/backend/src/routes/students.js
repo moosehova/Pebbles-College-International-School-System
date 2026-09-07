@@ -13,13 +13,13 @@ router.get('/', async (req, res) => {
     let query = `
       SELECT s.*, gl.name as grade_name, c.name as class_name,
              u.email, u.is_active as portal_active,
-             fi.amount_due - fi.amount_paid as balance
+             (SELECT SUM(fi.amount_due - fi.amount_paid)
+              FROM fee_invoices fi WHERE fi.student_id = s.id) AS balance
       FROM students s
       LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
       LEFT JOIN users u ON u.id = s.user_id
-      LEFT JOIN fee_invoices fi ON fi.student_id = s.id AND fi.status != 'paid'
       WHERE s.school_id = $1
     `;
     const params = [req.user.school_id];

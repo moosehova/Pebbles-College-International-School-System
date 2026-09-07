@@ -104,7 +104,12 @@ export default function Students() {
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to restore student') }
   }
 
-  const fmtBalance = (b) => b > 0 ? `K ${parseFloat(b).toLocaleString()}` : null
+  const balanceCell = (b) => {
+    if (b === null || b === undefined) return <span style={{ color: 'var(--muted)' }}>—</span>
+    const n = parseFloat(b)
+    if (n > 0) return <span style={{ color: 'var(--red)', fontWeight: 600, fontSize: 12 }}>K {n.toLocaleString()}</span>
+    return <span className="badge badge-green">Paid</span>
+  }
 
   const handleReportCard = (s) => previewPdf(`/grades/student/${s.id}/report-card.pdf`, `report-card-${s.student_number}.pdf`)
 
@@ -237,7 +242,7 @@ export default function Students() {
                   <td>{s.class_name || '—'}</td>
                   <td>{s.grade_name || '—'}</td>
                   <td style={{ fontSize: 12 }}>{s.email || <span style={{ color: 'var(--muted)' }}>No portal</span>}</td>
-                  <td>{fmtBalance(s.balance) ? <span style={{ color: 'var(--red)', fontWeight: 600, fontSize: 12 }}>{fmtBalance(s.balance)}</span> : <span className="badge badge-green">Paid</span>}</td>
+                  <td>{balanceCell(s.balance)}</td>
                   <td><span className={`badge ${s.is_active ? 'badge-green' : 'badge-gray'}`}>{s.is_active ? 'Active' : 'Archived'}</span></td>
                   <td className="flex gap-2">
                     <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleReportCard(s) }}><Download size={13} strokeWidth={2} /> Report card</button>

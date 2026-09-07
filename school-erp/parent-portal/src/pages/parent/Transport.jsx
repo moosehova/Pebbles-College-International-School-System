@@ -37,7 +37,7 @@ function TransportCard({ studentId, studentName }) {
     <div className="card mb-4 fade-up">
       <div className="card-header">
         <span className="card-title">{studentName}</span>
-        <span className="badge badge-teal" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <span className="badge badge-blue" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <Bus size={11} /> On Bus
         </span>
       </div>
@@ -45,8 +45,8 @@ function TransportCard({ studentId, studentName }) {
 
         {/* Route */}
         <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-          <div style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--teal-l)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Bus size={16} color="var(--teal)" />
+          <div style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--blue-l)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Bus size={16} color="var(--blue)" />
           </div>
           <div>
             <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.04em' }}>Route</div>
@@ -83,7 +83,7 @@ function TransportCard({ studentId, studentName }) {
               <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.04em' }}>Driver</div>
               <div style={{ fontWeight: 600, marginTop: 2 }}>{assignment.driver_name || '—'}</div>
               {assignment.driver_phone && (
-                <a href={`tel:${assignment.driver_phone}`} style={{ fontSize: 12, color: 'var(--teal)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, textDecoration: 'none' }}>
+                <a href={`tel:${assignment.driver_phone}`} style={{ fontSize: 12, color: 'var(--blue)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, textDecoration: 'none' }}>
                   <Phone size={11} /> {assignment.driver_phone}
                 </a>
               )}
@@ -112,13 +112,13 @@ function TransportCard({ studentId, studentName }) {
           </div>
           <div style={{
             flex: 1, textAlign: 'center', padding: '10px 8px', borderRadius: 8,
-            background: manifest?.dropped_at ? 'var(--teal-l)' : 'var(--bg)',
-            border: `1px solid ${manifest?.dropped_at ? '#99F6E4' : 'var(--border)'}`,
+            background: manifest?.dropped_at ? 'var(--blue-l)' : 'var(--bg)',
+            border: `1px solid ${manifest?.dropped_at ? '#BFDBFE' : 'var(--border)'}`,
           }}>
             {manifest?.dropped_at
-              ? <CheckCircle size={16} color="var(--teal)" style={{ margin: '0 auto 4px' }} />
+              ? <CheckCircle size={16} color="var(--blue)" style={{ margin: '0 auto 4px' }} />
               : <XCircle size={16} color="var(--muted)" style={{ margin: '0 auto 4px' }} />}
-            <div style={{ fontSize: 11, fontWeight: 600, color: manifest?.dropped_at ? 'var(--teal)' : 'var(--muted)' }}>
+            <div style={{ fontSize: 11, fontWeight: 600, color: manifest?.dropped_at ? 'var(--blue)' : 'var(--muted)' }}>
               {manifest?.dropped_at ? 'Dropped off' : 'Not dropped'}
             </div>
             {manifest?.dropped_at && (

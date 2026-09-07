@@ -5,6 +5,7 @@
   --teal-l: #F0FDFA;
   --teal-d: #0F766E;
   --blue: #1C4ED8;
+  --blue-l: #EFF6FF;
   --green: #059669;
   --green-l: #ECFDF5;
   --amber: #D97706;
@@ -42,8 +43,8 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   border: 1px solid transparent; transition: all .15s;
   text-decoration: none; white-space: nowrap;
 }
-.btn-primary { background: var(--teal); color: #fff; border-color: var(--teal); }
-.btn-primary:hover { background: var(--teal-d); }
+.btn-primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+.btn-primary:hover { background: #1741B5; }
 .btn-ghost { background: transparent; color: var(--muted); border-color: var(--border); }
 .btn-ghost:hover { background: var(--bg); color: var(--ink); }
 .btn-sm { padding: 5px 12px; font-size: 12px; }
@@ -61,6 +62,7 @@ body { padding-bottom: env(safe-area-inset-bottom); }
 .badge-red { background: var(--red-l); color: #991b1b; }
 .badge-amber { background: var(--amber-l); color: #92400e; }
 .badge-teal { background: var(--teal-l); color: #0f766e; }
+.badge-blue { background: var(--blue-l); color: #1e40af; }
 .badge-gray { background: #F1F5F9; color: #475569; }
 
 /* ── Forms ───────────────────────────────────────────── */
@@ -71,7 +73,7 @@ body { padding-bottom: env(safe-area-inset-bottom); }
   border-radius: var(--radius); font-size: 14px; color: var(--ink);
   background: #fff; outline: none; transition: border-color .15s;
 }
-.form-control:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(13,148,136,.12); }
+.form-control:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(28,78,216,.12); }
 
 /* ── Layout helpers ──────────────────────────────────── */
 .flex { display: flex; }
@@ -108,7 +110,7 @@ tr:last-child td { border-bottom: none; }
 /* ── Notice priority colors ──────────────────────────── */
 .priority-urgent { border-left: 3px solid var(--red); }
 .priority-high { border-left: 3px solid var(--amber); }
-.priority-normal { border-left: 3px solid var(--teal); }
+.priority-normal { border-left: 3px solid var(--blue); }
 
 /* ── Page header ─────────────────────────────────────── */
 .page-header { margin-bottom: 16px; }
@@ -118,7 +120,7 @@ tr:last-child td { border-bottom: none; }
 /* ── Tabs ────────────────────────────────────────────── */
 .tabs { display: flex; gap: 2px; background: var(--border); padding: 3px; border-radius: 10px; margin-bottom: 16px; }
 .tab-btn { flex: 1; padding: 7px; border: none; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; background: transparent; color: var(--muted); transition: all .15s; }
-.tab-btn.active { background: #fff; color: var(--teal); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.tab-btn.active { background: #fff; color: var(--blue); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 .spin { animation: spin 1s linear infinite; }

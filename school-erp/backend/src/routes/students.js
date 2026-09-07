@@ -402,8 +402,8 @@ router.post('/:id/link-parent', authorize('admin', 'super_admin'), async (req, r
           const bcrypt = require('bcryptjs');
           const hash = await bcrypt.hash(password, 10);
           const userRes = await client.query(
-            'INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id',
-            [req.user.school_id, email, hash, 'parent']
+            'INSERT INTO users (school_id, email, password_hash, role, first_name, last_name, phone) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+            [req.user.school_id, email, hash, 'parent', first_name, last_name, phone || null]
           );
           user_id = userRes.rows[0].id;
         }

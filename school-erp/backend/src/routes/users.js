@@ -16,24 +16,42 @@ router.get('/', async (req, res) => {
     const { role, search, page = 1, limit = 50 } = req.query;
     const offset = (page - 1) * limit;
     const params = [req.user.school_id];
-    let where = 'WHERE school_id = $1';
+    let where = 'WHERE u.school_id = $1';
 
     if (role) {
       params.push(role);
-      where += ` AND role = $${params.length}`;
+      where += ` AND u.role = $${params.length}`;
     }
     if (search) {
       params.push(`%${search}%`);
       const n = params.length;
-      where += ` AND (first_name ILIKE $${n} OR last_name ILIKE $${n} OR email ILIKE $${n})`;
+      where += ` AND (u.email ILIKE $${n}
+        OR COALESCE(u.first_name, p.first_name, s.first_name, st.first_name) ILIKE $${n}
+        OR COALESCE(u.last_name,  p.last_name,  s.last_name,  st.last_name)  ILIKE $${n})`;
     }
 
-    const total = await pool.query(`SELECT COUNT(*) FROM users ${where}`, params);
+    const total = await pool.query(
+      `SELECT COUNT(*) FROM users u
+       LEFT JOIN parents  p  ON p.user_id  = u.id
+       LEFT JOIN students s  ON s.user_id  = u.id
+       LEFT JOIN staff    st ON st.user_id = u.id
+       ${where}`,
+      params
+    );
     params.push(limit, offset);
     const result = await pool.query(
-      `SELECT id, first_name, last_name, email, phone, role, is_active, last_login, created_at
-       FROM users ${where}
-       ORDER BY created_at DESC
+      `SELECT u.id,
+              COALESCE(u.first_name, p.first_name, s.first_name, st.first_name) AS first_name,
+              COALESCE(u.last_name,  p.last_name,  s.last_name,  st.last_name)  AS last_name,
+              u.email,
+              COALESCE(u.phone, p.phone, s.phone, st.phone) AS phone,
+              u.role, u.is_active, u.last_login, u.created_at
+       FROM users u
+       LEFT JOIN parents  p  ON p.user_id  = u.id
+       LEFT JOIN students s  ON s.user_id  = u.id
+       LEFT JOIN staff    st ON st.user_id = u.id
+       ${where}
+       ORDER BY u.created_at DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );

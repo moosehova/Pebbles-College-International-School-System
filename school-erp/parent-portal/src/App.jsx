@@ -8,6 +8,7 @@ import Layout from './components/Layout'
 // Parent pages
 import ParentDashboard from './pages/parent/Dashboard'
 import ParentFees from './pages/parent/Fees'
+import ParentChildren from './pages/parent/Children'
 import Notices from './pages/Notices'
 
 // Student pages
@@ -47,6 +48,7 @@ export default function App() {
         </ProtectedRoute>
       }>
         <Route index element={<ParentDashboard />} />
+        <Route path="children" element={<ParentChildren />} />
         <Route path="fees" element={<ParentFees />} />
         <Route path="notices" element={<Notices />} />
       </Route>

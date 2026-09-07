@@ -1,10 +1,11 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { Home, CreditCard, Bell, BookOpen, Clock, LogOut } from 'lucide-react'
+import { Home, CreditCard, Bell, BookOpen, Clock, LogOut, Users } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
 
 const PARENT_NAV = [
   { to: '/parent', label: 'Home', icon: Home, end: true },
+  { to: '/parent/children', label: 'Children', icon: Users },
   { to: '/parent/fees', label: 'Fees', icon: CreditCard },
   { to: '/parent/notices', label: 'Notices', icon: Bell },
 ]

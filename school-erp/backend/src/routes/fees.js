@@ -80,7 +80,10 @@ router.get('/family', authorize('parent'), async (req, res) => {
         s.id as student_id,
         s.first_name,
         s.last_name,
+        s.student_number,
         lc.grade,
+        lc.class_id,
+        lc.class_name,
         COALESCE(SUM(fi.amount_due), 0) as total_billed,
         COALESCE(SUM(fi.amount_paid), 0) as total_paid,
         COALESCE(SUM(fi.amount_due - fi.amount_paid), 0) as balance,
@@ -89,21 +92,26 @@ router.get('/family', authorize('parent'), async (req, res) => {
       JOIN parent_student_links psl ON psl.student_id = s.id AND psl.parent_id = $1
       LEFT JOIN fee_invoices fi ON fi.student_id = s.id
       LEFT JOIN LATERAL (
-        SELECT gl.name as grade
+        SELECT c.id as class_id, c.name as class_name, gl.name as grade
         FROM enrollments e
         JOIN classes c ON c.id = e.class_id
         JOIN grade_levels gl ON gl.id = c.grade_level_id
         WHERE e.student_id = s.id
         ORDER BY e.created_at DESC LIMIT 1
       ) lc ON true
-      GROUP BY s.id, s.first_name, s.last_name, lc.grade
+      GROUP BY s.id, s.first_name, s.last_name, s.student_number, lc.grade, lc.class_id, lc.class_name
       ORDER BY s.first_name
     `, [parent_id]);
 
     const children = result.rows.map(r => ({
       student_id: r.student_id,
+      first_name: r.first_name,
+      last_name: r.last_name,
       name: `${r.first_name} ${r.last_name}`,
+      student_number: r.student_number,
       grade: r.grade,
+      class_id: r.class_id,
+      class_name: r.class_name,
       total_billed: parseFloat(r.total_billed),
       total_paid: parseFloat(r.total_paid),
       balance: parseFloat(r.balance),

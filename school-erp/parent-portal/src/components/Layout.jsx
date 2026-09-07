@@ -150,16 +150,17 @@ export default function Layout({ role }) {
           padding: '0 16px', gap: 12, flexShrink: 0, position: 'sticky', top: 0, zIndex: 30,
         }}>
           <button onClick={() => setSidebarOpen(true)}
+            className="topbar-hamburger"
             style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.7)', cursor: 'pointer', padding: 4, display: 'flex' }}>
             <Menu size={20} strokeWidth={2} />
           </button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
+          <div className="topbar-brand" style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
             <div style={{ width: 26, height: 26, borderRadius: 6, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 3 }}>
               <img src={logo} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
             </div>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#fff' }}>Pebbles College</div>
           </div>
-          <div style={{ textAlign: 'right' }}>
+          <div style={{ textAlign: 'right', marginLeft: 'auto' }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{user?.first_name || user?.email}</div>
             <div style={{ fontSize: 10, color: 'rgba(255,255,255,.4)', textTransform: 'capitalize' }}>{role}</div>
           </div>
@@ -179,6 +180,10 @@ export default function Layout({ role }) {
           }
           .portal-main {
             margin-left: 0 !important;
+          }
+          .topbar-hamburger,
+          .topbar-brand {
+            display: none !important;
           }
         }
       `}</style>

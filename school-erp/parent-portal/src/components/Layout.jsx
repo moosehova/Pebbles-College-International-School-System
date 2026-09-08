@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { Home, CreditCard, Bell, Clock, LogOut, Users, Bus, BookOpen, MessageSquare, Settings } from 'lucide-react'
+import { Home, CreditCard, Bell, Clock, LogOut, Users, Bus, BookOpen, MessageSquare, Settings, CalendarDays } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
 import logo from '../assets/pebbles-logo.svg'
@@ -15,7 +15,11 @@ const PARENT_NAV = [
   { label: 'Finance', items: [
     { to: '/parent/fees', label: 'Fees & Payments', icon: CreditCard },
   ]},
+  { label: 'Finance', items: [
+    { to: '/parent/fees', label: 'Fees & Payments', icon: CreditCard },
+  ]},
   { label: 'School', items: [
+    { to: '/parent/calendar', label: 'Calendar', icon: CalendarDays },
     { to: '/parent/messages', label: 'Messages', icon: MessageSquare },
     { to: '/parent/notices', label: 'Notices', icon: Bell },
   ]},
@@ -27,8 +31,8 @@ const PARENT_NAV = [
 const PARENT_BOTTOM_NAV = [
   { to: '/parent', label: 'Home', icon: Home, end: true },
   { to: '/parent/children', label: 'Children', icon: Users },
+  { to: '/parent/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/parent/messages', label: 'Messages', icon: MessageSquare },
-  { to: '/parent/fees', label: 'Fees', icon: CreditCard },
   { to: '/parent/settings', label: 'Settings', icon: Settings },
 ]
 

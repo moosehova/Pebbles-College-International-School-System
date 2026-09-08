@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import api from '../../utils/api'
-import { Users, CreditCard, Bell, Bus, BookOpen, Clock, ChevronRight } from 'lucide-react'
+import { Users, CreditCard, Bell, Bus, BookOpen, Clock, ChevronRight, CalendarDays } from 'lucide-react'
 
 function greeting() {
   const h = new Date().getHours()
@@ -16,15 +16,18 @@ export default function ParentDashboard() {
   const navigate = useNavigate()
   const [family, setFamily] = useState(null)
   const [notices, setNotices] = useState([])
+  const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     Promise.all([
       api.get('/fees/family').catch(() => ({ data: { children: [], family_balance: 0 } })),
       api.get('/notices').catch(() => ({ data: [] })),
-    ]).then(([feeRes, noticeRes]) => {
+      api.get('/calendar/upcoming?limit=3').catch(() => ({ data: [] })),
+    ]).then(([feeRes, noticeRes, calRes]) => {
       setFamily(feeRes.data)
       setNotices(noticeRes.data.slice(0, 3))
+      setEvents(calRes.data)
     }).finally(() => setLoading(false))
   }, [])
 
@@ -37,8 +40,8 @@ export default function ParentDashboard() {
   const quickActions = [
     { label: 'Children', icon: Users, to: '/parent/children', color: '#6366F1', bg: '#EEF2FF' },
     { label: 'Fees', icon: CreditCard, to: '/parent/fees', color: '#0D9488', bg: '#F0FDFA' },
+    { label: 'Calendar', icon: CalendarDays, to: '/parent/calendar', color: '#7C3AED', bg: '#EDE9FE' },
     { label: 'Transport', icon: Bus, to: '/parent/transport', color: '#2563EB', bg: '#EFF6FF' },
-    { label: 'Notices', icon: Bell, to: '/parent/notices', color: '#D97706', bg: '#FFFBEB' },
   ]
 
   return (
@@ -157,6 +160,38 @@ export default function ParentDashboard() {
           </div>
         )}
       </div>
+
+      {/* Upcoming events */}
+      {events.length > 0 && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-header">
+            <span className="card-title">Upcoming Events</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => navigate('/parent/calendar')} style={{ gap: 4 }}>
+              Calendar <ChevronRight size={13} />
+            </button>
+          </div>
+          {events.map((ev, i) => (
+            <div key={ev.id} style={{
+              padding: '11px 16px',
+              borderBottom: i < events.length - 1 ? '1px solid var(--border)' : 'none',
+              display: 'flex', alignItems: 'center', gap: 12,
+            }}>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: '#EDE9FE', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#7C3AED', lineHeight: 1 }}>
+                  {new Date(ev.event_date + 'T00:00:00').getDate()}
+                </div>
+                <div style={{ fontSize: 9, color: '#7C3AED', textTransform: 'uppercase', letterSpacing: '.05em' }}>
+                  {new Date(ev.event_date + 'T00:00:00').toLocaleString('default', { month: 'short' })}
+                </div>
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{ev.title}</div>
+                {ev.description && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 1 }}>{ev.description.substring(0, 60)}{ev.description.length > 60 ? '…' : ''}</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Recent notices */}
       <div className="card">

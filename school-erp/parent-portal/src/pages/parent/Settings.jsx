@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
-import { User, Lock, Bus, Bell, LogOut, ChevronRight, Check } from 'lucide-react'
+import { User, Lock, Bus, Bell, LogOut, ChevronRight, Check, CalendarDays, CreditCard } from 'lucide-react'
 
 function Section({ title, children }) {
   return (
@@ -175,6 +175,8 @@ export default function Settings() {
 
       {/* Quick links */}
       <Section title="More">
+        <Row icon={CalendarDays} label="School Calendar" sublabel="Events, holidays and dates" onClick={() => navigate('/parent/calendar')} />
+        <Row icon={CreditCard} label="Fees & Payments" sublabel="Invoices and payment history" onClick={() => navigate('/parent/fees')} />
         <Row icon={Bus} label="Transport" sublabel="Bus routes and live tracking" onClick={() => navigate('/parent/transport')} />
         <Row icon={Bell} label="Notices" sublabel="School announcements" onClick={() => navigate('/parent/notices')} last />
       </Section>

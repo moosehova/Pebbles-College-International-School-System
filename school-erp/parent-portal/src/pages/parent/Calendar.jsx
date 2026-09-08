@@ -2,6 +2,49 @@ import { useState, useEffect } from 'react'
 import api from '../../utils/api'
 import { ChevronLeft, ChevronRight, Calendar as CalIcon } from 'lucide-react'
 
+function easterDate(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25)
+  const g = Math.floor((b - f + 1) / 3)
+  const h = (19 * a + b - d - g + 15) % 30
+  const i = Math.floor(c / 4), k = c % 4
+  const l = (32 + 2 * e + 2 * i - h - k) % 7
+  const m = Math.floor((a + 11 * h + 22 * l) / 451)
+  const mo = Math.floor((h + l - 7 * m + 114) / 31)
+  const dy = ((h + l - 7 * m + 114) % 31) + 1
+  return new Date(year, mo - 1, dy)
+}
+
+function firstMondayOfMonth(year, month) {
+  const d = new Date(year, month - 1, 1)
+  const diff = (1 - d.getDay() + 7) % 7
+  return new Date(year, month - 1, 1 + diff)
+}
+
+function zambianHolidays(year) {
+  const easter = easterDate(year)
+  const add = (date, n) => { const d = new Date(date); d.setDate(d.getDate() + n); return d }
+  const fmt = (d) => d.toISOString().slice(0, 10)
+  const heroesDay = firstMondayOfMonth(year, 7)
+  const farmersDay = firstMondayOfMonth(year, 8)
+  return [
+    { event_date: `${year}-01-01`, title: "New Year's Day" },
+    { event_date: `${year}-03-12`, title: 'Youth Day' },
+    { event_date: fmt(add(easter, -2)), title: 'Good Friday' },
+    { event_date: fmt(add(easter, -1)), title: 'Holy Saturday' },
+    { event_date: fmt(add(easter, 1)), title: 'Easter Monday' },
+    { event_date: `${year}-05-01`, title: "Workers' Day" },
+    { event_date: `${year}-05-25`, title: 'African Freedom Day' },
+    { event_date: fmt(heroesDay), title: "Heroes' Day" },
+    { event_date: fmt(add(heroesDay, 1)), title: 'Unity Day' },
+    { event_date: fmt(farmersDay), title: "Farmers' Day" },
+    { event_date: `${year}-10-18`, title: 'National Day of Prayer' },
+    { event_date: `${year}-10-24`, title: 'Independence Day' },
+    { event_date: `${year}-12-25`, title: 'Christmas Day' },
+    { event_date: `${year}-12-26`, title: 'Boxing Day' },
+  ].map((h, i) => ({ ...h, id: `ph-${h.event_date}`, type: 'holiday', audience: 'all', isPublicHoliday: true }))
+}
+
 const EVENT_COLORS = {
   holiday: { bg: '#FEF3C7', text: '#92400E', dot: '#D97706' },
   exam: { bg: '#FEE2E2', text: '#991B1B', dot: '#DC2626' },
@@ -56,16 +99,20 @@ export default function ParentCalendar() {
   const today = now.toISOString().slice(0, 10)
   const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`
 
+  // Merge school events with Zambian public holidays
+  const holidays = zambianHolidays(year)
+  const allEvents = [...events, ...holidays].sort((a, b) => a.event_date.localeCompare(b.event_date))
+
   // Map date string → events[]
   const byDate = {}
-  events.forEach(e => {
+  allEvents.forEach(e => {
     const d = e.event_date.slice(0, 10)
     if (!byDate[d]) byDate[d] = []
     byDate[d].push(e)
   })
 
   const selectedEvents = selected ? (byDate[selected] || []) : []
-  const upcomingEvents = events.filter(e => e.event_date.slice(0, 10) >= today).slice(0, 10)
+  const upcomingEvents = allEvents.filter(e => e.event_date.slice(0, 10) >= today).slice(0, 10)
 
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']

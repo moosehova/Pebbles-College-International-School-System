@@ -69,6 +69,7 @@ export default function Calendar() {
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({ title: '', description: '', event_date: '', end_date: '', type: 'event', audience: 'all' })
+  const [seeding, setSeeding] = useState(false)
 
   const load = () => {
     setLoading(true)
@@ -96,6 +97,16 @@ export default function Calendar() {
       toast.success('Event removed')
       load()
     } catch { toast.error('Failed to remove event') }
+  }
+
+  const seedHolidays = async (yr) => {
+    setSeeding(true)
+    try {
+      const r = await api.post(`/calendar/seed-holidays?year=${yr}`)
+      toast.success(r.data.message)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Seed failed') }
+    finally { setSeeding(false) }
   }
 
   // Build the month grid: leading blanks for the first week + one cell per day.
@@ -126,7 +137,12 @@ export default function Calendar() {
     <div>
       <div className="page-header flex justify-between items-center">
         <div><h1 className="page-title">School Calendar</h1><p className="page-subtitle">Holidays, exams, meetings and events</p></div>
-        <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={15} strokeWidth={2} /> Add event</button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" onClick={() => seedHolidays(year)} disabled={seeding} title={`Seed ${year} Zambian public holidays into DB`}>
+            {seeding ? 'Adding…' : `🇿🇲 Add ${year} Holidays`}
+          </button>
+          <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={15} strokeWidth={2} /> Add event</button>
+        </div>
       </div>
 
       {showForm && (

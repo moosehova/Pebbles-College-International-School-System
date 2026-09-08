@@ -108,12 +108,12 @@ export default function Layout({ role }) {
                   onClick={() => setSidebarOpen(false)}
                   style={({ isActive }) => ({
                     display: 'flex', alignItems: 'center', gap: 10,
-                    padding: '8px 14px',
-                    color: isActive ? '#fff' : 'rgba(148,163,184,1)',
-                    background: isActive ? 'rgba(255,255,255,.1)' : 'transparent',
-                    borderLeft: isActive ? '3px solid #1C4ED8' : '3px solid transparent',
+                    padding: '9px 14px',
+                    color: isActive ? '#fff' : 'rgba(148,163,184,.9)',
+                    background: isActive ? 'rgba(255,255,255,.08)' : 'transparent',
+                    borderLeft: isActive ? '3px solid #6366F1' : '3px solid transparent',
                     textDecoration: 'none', fontSize: 13, fontWeight: isActive ? 600 : 400,
-                    transition: 'all .1s',
+                    transition: 'all .15s', borderRadius: '0 8px 8px 0', marginRight: 8,
                   })}
                 >
                   <item.icon size={16} strokeWidth={2} style={{ flexShrink: 0 }} />

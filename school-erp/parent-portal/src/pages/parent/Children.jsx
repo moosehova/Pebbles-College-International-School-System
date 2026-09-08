@@ -282,10 +282,16 @@ export default function ParentChildren() {
         <>
           {/* Child selector */}
           {children.length > 1 && (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
               {children.map(c => (
                 <button key={c.student_id} onClick={() => setSelectedId(c.student_id)}
-                  className={`btn btn-sm ${selectedId === c.student_id ? 'btn-primary' : 'btn-ghost'}`}>
+                  style={{
+                    flex: 1, padding: '10px 8px', border: 'none', borderRadius: 10, cursor: 'pointer',
+                    fontWeight: 600, fontSize: 13, transition: 'all .15s',
+                    background: selectedId === c.student_id ? 'var(--ink)' : 'var(--bg)',
+                    color: selectedId === c.student_id ? '#fff' : 'var(--muted)',
+                    boxShadow: selectedId === c.student_id ? '0 2px 8px rgba(0,0,0,.15)' : 'none',
+                  }}>
                   {c.first_name}
                 </button>
               ))}

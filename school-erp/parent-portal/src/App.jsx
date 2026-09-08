@@ -10,6 +10,8 @@ import ParentDashboard from './pages/parent/Dashboard'
 import ParentFees from './pages/parent/Fees'
 import ParentChildren from './pages/parent/Children'
 import ParentTransport from './pages/parent/Transport'
+import ParentMessages from './pages/parent/Messages'
+import ParentSettings from './pages/parent/Settings'
 import Notices from './pages/Notices'
 
 // Student pages
@@ -53,6 +55,8 @@ export default function App() {
         <Route path="transport" element={<ParentTransport />} />
         <Route path="fees" element={<ParentFees />} />
         <Route path="notices" element={<Notices />} />
+        <Route path="messages" element={<ParentMessages />} />
+        <Route path="settings" element={<ParentSettings />} />
       </Route>
 
       {/* Student routes */}

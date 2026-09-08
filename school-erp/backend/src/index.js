@@ -42,6 +42,8 @@ const publicRoutes = require('./routes/public');
 const healthRoutes = require('./routes/health');
 const portalRoutes = require('./routes/portal');
 
+const seedHolidays = require('./utils/seedHolidays');
+
 const app = express();
 
 // Render (and most PaaS hosts) sit behind a reverse proxy — trust its
@@ -146,7 +148,13 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {
-  app.listen(PORT, () => console.log(`School ERP API running on port ${PORT}`));
+  app.listen(PORT, () => {
+    console.log(`School ERP API running on port ${PORT}`);
+    seedHolidays();
+  });
+} else {
+  // Serverless (Vercel) — seed on cold start
+  seedHolidays();
 }
 
 module.exports = app;

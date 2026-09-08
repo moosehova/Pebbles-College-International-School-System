@@ -24,7 +24,7 @@ function firstMondayOfMonth(year, month) {
 function zambianHolidays(year) {
   const easter = easterDate(year)
   const add = (date, n) => { const d = new Date(date); d.setDate(d.getDate() + n); return d }
-  const fmt = (d) => d.toISOString().slice(0, 10)
+  const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   const heroesDay = firstMondayOfMonth(year, 7)
   const farmersDay = firstMondayOfMonth(year, 8)
   return [
@@ -96,7 +96,7 @@ export default function ParentCalendar() {
 
   const totalDays = daysInMonth(year, month)
   const startDay = firstDayOfMonth(year, month)
-  const today = now.toISOString().slice(0, 10)
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`
 
   // Merge school events with Zambian public holidays

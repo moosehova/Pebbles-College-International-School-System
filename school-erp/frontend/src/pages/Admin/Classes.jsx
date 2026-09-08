@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { X, CheckCircle, Circle, Plus } from 'lucide-react'
+import { X, CheckCircle, Circle, Plus, Pencil, Check } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 
@@ -19,6 +19,8 @@ export default function Classes() {
   const [gradeForm, setGradeForm] = useState({ name: '', sort_order: '' })
   const [subjectForm, setSubjectForm] = useState({ name: '', code: '', department: '' })
   const [classForm, setClassForm] = useState({ name: '', grade_level_id: '', capacity: 40 })
+  const [editingClass, setEditingClass] = useState(null)
+  const [editForm, setEditForm] = useState({ name: '', grade_level_id: '', capacity: 40 })
 
   const currentYear = academicYears.find(y => y.is_current)
   const currentTerm = terms.find(t => t.is_current)
@@ -118,6 +120,20 @@ export default function Classes() {
       toast.success('Class removed')
       load()
     } catch { toast.error('Failed to remove class') }
+  }
+
+  const startEdit = (c) => {
+    setEditingClass(c.id)
+    setEditForm({ name: c.name, grade_level_id: c.grade_level_id, capacity: c.capacity })
+  }
+
+  const handleEditClass = async (id) => {
+    try {
+      await api.put(`/classes/${id}`, editForm)
+      toast.success('Class updated')
+      setEditingClass(null)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to update class') }
   }
 
   return (
@@ -333,21 +349,56 @@ export default function Classes() {
                 <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</td></tr>
               ) : classes.length === 0 ? (
                 <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No classes created yet</td></tr>
-              ) : classes.map(c => (
-                <tr key={c.id}>
-                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{c.name}</td>
-                  <td>{c.grade_name}</td>
-                  <td>{c.enrolled}</td>
-                  <td>{c.capacity}</td>
-                  <td>
-                    <select className="form-control" style={{ minWidth: 160, fontSize: 12 }} value={c.form_teacher_id || ''} onChange={e => handleAssignFormTeacher(c.id, e.target.value)}>
-                      <option value="">— Unassigned —</option>
-                      {staff.map(s => <option key={s.id} value={s.id}>{s.first_name} {s.last_name}</option>)}
-                    </select>
-                  </td>
-                  <td><button className="btn btn-ghost btn-sm" onClick={() => handleDeleteClass(c.id)}>Delete</button></td>
-                </tr>
-              ))}
+              ) : classes.map(c => {
+                const isEditing = editingClass === c.id
+                return (
+                  <tr key={c.id} style={{ background: isEditing ? 'var(--blue-l)' : undefined }}>
+                    <td style={{ fontWeight: 600, color: 'var(--ink)' }}>
+                      {isEditing
+                        ? <input className="form-control" style={{ fontSize: 13 }} value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} />
+                        : c.name}
+                    </td>
+                    <td>
+                      {isEditing
+                        ? <select className="form-control" style={{ fontSize: 13 }} value={editForm.grade_level_id} onChange={e => setEditForm({ ...editForm, grade_level_id: e.target.value })}>
+                            {gradeLevels.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                          </select>
+                        : c.grade_name}
+                    </td>
+                    <td>{c.enrolled}</td>
+                    <td>
+                      {isEditing
+                        ? <input className="form-control" type="number" min={1} style={{ maxWidth: 90, fontSize: 13 }} value={editForm.capacity} onChange={e => setEditForm({ ...editForm, capacity: e.target.value })} />
+                        : c.capacity}
+                    </td>
+                    <td>
+                      <select className="form-control" style={{ minWidth: 160, fontSize: 12 }} value={c.form_teacher_id || ''} onChange={e => handleAssignFormTeacher(c.id, e.target.value)}>
+                        <option value="">— Unassigned —</option>
+                        {staff.map(s => <option key={s.id} value={s.id}>{s.first_name} {s.last_name}</option>)}
+                      </select>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        {isEditing ? (
+                          <>
+                            <button className="btn btn-primary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={() => handleEditClass(c.id)}>
+                              <Check size={13} strokeWidth={2.5} /> Save
+                            </button>
+                            <button className="btn btn-ghost btn-sm" onClick={() => setEditingClass(null)}>Cancel</button>
+                          </>
+                        ) : (
+                          <>
+                            <button className="btn btn-ghost btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={() => startEdit(c)}>
+                              <Pencil size={12} strokeWidth={2} /> Edit
+                            </button>
+                            <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => handleDeleteClass(c.id)}>Delete</button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

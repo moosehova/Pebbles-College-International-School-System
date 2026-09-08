@@ -15,9 +15,6 @@ const PARENT_NAV = [
   { label: 'Finance', items: [
     { to: '/parent/fees', label: 'Fees & Payments', icon: CreditCard },
   ]},
-  { label: 'Finance', items: [
-    { to: '/parent/fees', label: 'Fees & Payments', icon: CreditCard },
-  ]},
   { label: 'School', items: [
     { to: '/parent/calendar', label: 'Calendar', icon: CalendarDays },
     { to: '/parent/messages', label: 'Messages', icon: MessageSquare },

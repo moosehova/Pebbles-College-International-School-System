@@ -257,23 +257,6 @@ export default function Layout() {
           ))}
         </nav>
 
-        {/* Portal preview links */}
-        <div style={{ padding: '8px 10px', borderTop: '1px solid rgba(255,255,255,.08)' }}>
-          <div style={{ fontSize: 10, fontWeight: 700, color: 'rgba(255,255,255,.3)', textTransform: 'uppercase', letterSpacing: '.1em', padding: '0 4px 6px' }}>Portals</div>
-          <a href={import.meta.env.VITE_PARENT_PORTAL_URL || 'https://portal.pebbleseducation.com.au'} target="_blank" rel="noopener noreferrer"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 4px', color: 'var(--sidebar-text)', textDecoration: 'none', fontSize: 12, borderRadius: 6, transition: 'background .1s' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,.06)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-            <Users size={14} strokeWidth={2} /> Parent Portal ↗
-          </a>
-          <a href={import.meta.env.VITE_PARENT_PORTAL_URL || 'https://portal.pebbleseducation.com.au'} target="_blank" rel="noopener noreferrer"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 4px', color: 'var(--sidebar-text)', textDecoration: 'none', fontSize: 12, borderRadius: 6, transition: 'background .1s' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,.06)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-            <BookOpen size={14} strokeWidth={2} /> Student Portal ↗
-          </a>
-        </div>
-
         {/* User */}
         <div style={{ padding: '12px 14px', borderTop: '1px solid rgba(255,255,255,.08)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

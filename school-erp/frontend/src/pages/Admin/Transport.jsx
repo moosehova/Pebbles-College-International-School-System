@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 
 const EMPTY_VEHICLE = {
   plate_number: '', capacity: 30, driver_name: '', driver_phone: '', driver_email: '', driver_password: '',
+  driver_user_id: '',
   insurance_expiry: '', road_tax_expiry: '', last_service_date: '', next_service_date: '',
 }
 const EMPTY_ROUTE = { name: '', description: '', vehicle_id: '', monthly_fee: '' }
@@ -46,6 +47,7 @@ export default function Transport() {
   const [expandedRoute, setExpandedRoute] = useState(null)
   const [expandedManifestRoute, setExpandedManifestRoute] = useState(null)
 
+  const [driverUsers, setDriverUsers] = useState([])
   const [showVehicleForm, setShowVehicleForm] = useState(false)
   const [editingVehicleId, setEditingVehicleId] = useState(null)
   const [vehicleForm, setVehicleForm] = useState(EMPTY_VEHICLE)
@@ -63,6 +65,7 @@ export default function Transport() {
     api.get('/transport/routes').then(r => setRoutes(r.data)).catch(() => setRoutes([]))
     api.get('/transport/assignments').then(r => setAssignments(r.data)).catch(() => setAssignments([]))
     api.get('/transport/alerts').then(r => setAlerts(r.data)).catch(() => setAlerts([]))
+    api.get('/users', { params: { role: 'driver', limit: 200 } }).then(r => setDriverUsers(r.data.users || r.data || [])).catch(() => setDriverUsers([]))
   }
 
   const loadManifest = () => {
@@ -101,6 +104,7 @@ export default function Transport() {
       plate_number: v.plate_number, capacity: v.capacity,
       driver_name: v.driver_name || '', driver_phone: v.driver_phone || '',
       driver_email: '', driver_password: '',
+      driver_user_id: v.driver_user_id || '',
       insurance_expiry: v.insurance_expiry ? v.insurance_expiry.slice(0, 10) : '',
       road_tax_expiry: v.road_tax_expiry ? v.road_tax_expiry.slice(0, 10) : '',
       last_service_date: v.last_service_date ? v.last_service_date.slice(0, 10) : '',
@@ -267,10 +271,21 @@ export default function Transport() {
                 <div className="form-group"><label className="form-label">Driver Name</label><input className="form-control" value={vehicleForm.driver_name} onChange={e => setVehicleForm({ ...vehicleForm, driver_name: e.target.value })} /></div>
                 <div className="form-group"><label className="form-label">Driver Phone</label><input className="form-control" value={vehicleForm.driver_phone} onChange={e => setVehicleForm({ ...vehicleForm, driver_phone: e.target.value })} /></div>
               </div>
-              {!editingVehicleId && (
+              {!editingVehicleId ? (
                 <div className="form-row">
                   <div className="form-group"><label className="form-label">Driver Portal Email</label><input className="form-control" type="email" placeholder="driver@school.edu.zm" value={vehicleForm.driver_email} onChange={e => setVehicleForm({ ...vehicleForm, driver_email: e.target.value })} /></div>
                   <div className="form-group"><label className="form-label">Driver Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={vehicleForm.driver_password} onChange={e => setVehicleForm({ ...vehicleForm, driver_password: e.target.value })} /></div>
+                </div>
+              ) : (
+                <div className="form-group">
+                  <label className="form-label">Link Driver Account</label>
+                  <select className="form-control" value={vehicleForm.driver_user_id} onChange={e => setVehicleForm({ ...vehicleForm, driver_user_id: e.target.value })}>
+                    <option value="">— Select driver account —</option>
+                    {driverUsers.map(u => (
+                      <option key={u.id} value={u.id}>{u.first_name} {u.last_name} ({u.email})</option>
+                    ))}
+                  </select>
+                  <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>Link an existing driver user account so they can access the Driver Dashboard.</p>
                 </div>
               )}
               <div className="form-row">

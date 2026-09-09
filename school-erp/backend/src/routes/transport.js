@@ -57,7 +57,7 @@ router.post('/vehicles', authorize('admin', 'super_admin'), async (req, res) => 
 router.put('/vehicles/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const {
-      plate_number, capacity, driver_name, driver_phone, is_active,
+      plate_number, capacity, driver_name, driver_phone, driver_user_id, is_active,
       insurance_expiry, road_tax_expiry, last_service_date, next_service_date,
     } = req.body;
     const result = await pool.query(`
@@ -66,14 +66,16 @@ router.put('/vehicles/:id', authorize('admin', 'super_admin'), async (req, res) 
         capacity = COALESCE($2, capacity),
         driver_name = $3,
         driver_phone = $4,
-        is_active = COALESCE($5, is_active),
-        insurance_expiry = $8,
-        road_tax_expiry = $9,
-        last_service_date = $10,
-        next_service_date = $11
-      WHERE id = $6 AND school_id = $7 RETURNING *
+        driver_user_id = COALESCE($5, driver_user_id),
+        is_active = COALESCE($6, is_active),
+        insurance_expiry = $9,
+        road_tax_expiry = $10,
+        last_service_date = $11,
+        next_service_date = $12
+      WHERE id = $7 AND school_id = $8 RETURNING *
     `, [
-      plate_number, capacity ? parseInt(capacity) : null, driver_name, driver_phone, is_active, req.params.id, req.user.school_id,
+      plate_number, capacity ? parseInt(capacity) : null, driver_name, driver_phone,
+      driver_user_id || null, is_active, req.params.id, req.user.school_id,
       insurance_expiry || null, road_tax_expiry || null, last_service_date || null, next_service_date || null,
     ])
     if (!result.rows[0]) return res.status(404).json({ error: 'Vehicle not found' });

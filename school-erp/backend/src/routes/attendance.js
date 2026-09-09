@@ -104,7 +104,7 @@ router.get('/daily-report', authorize('admin'), async (req, res) => {
       FROM classes c
       JOIN grade_levels gl ON gl.id = c.grade_level_id
       LEFT JOIN enrollments e ON e.class_id = c.id
-      LEFT JOIN attendance_records ar ON ar.class_id = c.id AND ar.date = $2
+      LEFT JOIN attendance_records ar ON ar.class_id = c.id AND ar.student_id = e.student_id AND ar.date = $2
       WHERE c.school_id = $1
       GROUP BY c.id, c.name, gl.name
       ORDER BY gl.name, c.name

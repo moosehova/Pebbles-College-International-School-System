@@ -1,6 +1,17 @@
 import { useEffect, useState, useRef } from 'react'
 import api from '../../services/api'
-import { formatDistanceToNow } from 'date-fns'
+
+function timeAgo(dateStr) {
+  const secs = Math.floor((Date.now() - new Date(dateStr)) / 1000)
+  if (secs < 60) return 'just now'
+  const mins = Math.floor(secs / 60)
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  const days = Math.floor(hrs / 24)
+  if (days < 30) return `${days}d ago`
+  return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
 
 export default function AdminMessages() {
   const [messages, setMessages] = useState([])
@@ -96,7 +107,7 @@ export default function AdminMessages() {
                       {msg.from_first} {msg.from_last}
                     </span>
                     <span style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                      {formatDistanceToNow(new Date(msg.created_at), { addSuffix: true })}
+                      {timeAgo(msg.created_at)}
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: msg.is_read ? 'var(--muted)' : 'var(--ink)', fontWeight: msg.is_read ? 400 : 600, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -176,7 +187,7 @@ function MessageBubble({ body, name, time, isSchool }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: isSchool ? 'flex-end' : 'flex-start' }}>
       <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
-        {name} · {formatDistanceToNow(new Date(time), { addSuffix: true })}
+        {name} · {timeAgo(time)}
       </div>
       <div style={{
         maxWidth: '75%', padding: '10px 14px', borderRadius: 12,

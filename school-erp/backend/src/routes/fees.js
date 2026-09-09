@@ -819,11 +819,14 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fp.*, s.first_name, s.last_name, s.student_number, s.user_id as student_user_id,
-             fi.fee_type, fi.amount_due, fi.id as invoice_id,
+             fi.fee_type, fi.amount_due, fi.amount_paid as invoice_amount_paid,
+             fi.status as invoice_status, fi.id as invoice_id, fi.due_date as invoice_due_date,
+             t.name as term_name,
              sc.name as school_name, sc.address as school_address
       FROM fee_payments fp
       JOIN students s ON s.id = fp.student_id
       JOIN fee_invoices fi ON fi.id = fp.invoice_id
+      LEFT JOIN terms t ON t.id = fi.term_id
       JOIN schools sc ON sc.id = s.school_id
       WHERE fp.id = $1 AND s.school_id = $2
     `, [req.params.id, req.user.school_id]);
@@ -853,9 +856,17 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
       }
     }
 
-    // Auto-generate a unique receipt number from year + first 8 hex chars of UUID
+    // Auto-generate system numbers from UUIDs (no DB migration needed)
     const receiptYear = new Date(p.payment_date).getFullYear();
     const receiptNo = `RCP-${receiptYear}-${p.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    const invoiceNo = `INV-${receiptYear}-${p.invoice_id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
+    // Balance figures (all from the live invoice row, not just this payment)
+    const invoiceTotal   = parseFloat(p.amount_due);
+    const totalPaid      = parseFloat(p.invoice_amount_paid);  // includes this payment
+    const thisPayment    = parseFloat(p.amount);
+    const previouslyPaid = totalPaid - thisPayment;
+    const outstanding    = invoiceTotal - totalPaid;
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="receipt-${receiptNo}.pdf"`);
@@ -899,7 +910,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
 
     // ── 4-column info card (Receipt No, Date, Student, Payment Method) ───
     const infoY = doc.y;
-    const infoH = p.reference_number ? 90 : 70;
+    const infoH = 90; // always 2 rows
     doc.roundedRect(marginX, infoY, contentW, infoH, 7).fillAndStroke(BRAND.blueLight, BRAND.border);
 
     const colW4 = contentW / 4;
@@ -916,11 +927,11 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     field4('Student', `${p.first_name} ${p.last_name}`, 2, 0);
     field4('Payment Method', p.payment_method, 3, 0);
 
-    // Second row: student number + bank ref if present
+    // Second row: invoice no, term, student number, bank ref
+    field4('Invoice No', invoiceNo, 0, 1);
+    field4('Term', p.term_name || '—', 1, 1);
     field4('Student No.', p.student_number, 2, 1);
-    if (p.reference_number) {
-      field4('Bank / Trans. Ref', p.reference_number, 0, 1);
-    }
+    if (p.reference_number) field4('Bank / Trans. Ref', p.reference_number, 3, 1);
 
     doc.y = infoY + infoH + 18;
 
@@ -959,25 +970,51 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     doc.rect(marginX, liCursor, contentW, 1).fill(BRAND.border);
     doc.y = liCursor + 18;
 
+    // ── Invoice summary table ─────────────────────────────
+    const summaryY = doc.y;
+    const summaryRows = [
+      { label: 'Invoice Total',     value: invoiceTotal,    bold: false },
+      ...(previouslyPaid > 0 ? [{ label: 'Previously Paid', value: previouslyPaid, bold: false, muted: true }] : []),
+      { label: 'This Payment',      value: thisPayment,     bold: true  },
+      { label: outstanding > 0 ? 'Outstanding Balance' : 'Balance', value: outstanding, bold: true, accent: outstanding > 0 ? '#DC2626' : '#059669' },
+    ];
+    const sumRowH = 26;
+    const sumLabelX = marginX + contentW * 0.55;
+    const sumValW = contentW * 0.45 - 16;
+
+    summaryRows.forEach((row, idx) => {
+      const sy = summaryY + idx * sumRowH;
+      if (idx > 0) {
+        doc.strokeColor(BRAND.border).opacity(0.5)
+          .moveTo(sumLabelX - 8, sy).lineTo(marginX + contentW, sy).stroke();
+        doc.opacity(1);
+      }
+      doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(row.bold ? 11 : 10)
+        .fillColor(row.accent || (row.muted ? BRAND.muted : BRAND.navy))
+        .text(row.label, sumLabelX, sy + 7, { width: contentW * 0.27 });
+      doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(row.bold ? 11 : 10)
+        .fillColor(row.accent || (row.muted ? BRAND.muted : BRAND.navy))
+        .text(`K ${Math.abs(row.value).toLocaleString()}`, sumLabelX + contentW * 0.27, sy + 7, { width: sumValW, align: 'right' });
+    });
+
+    doc.y = summaryY + summaryRows.length * sumRowH + 14;
+
     // ── Amount paid banner ────────────────────────────────
     const amtY = doc.y;
     const amtH = 56;
     doc.roundedRect(marginX, amtY, contentW, amtH, 7).fill(BRAND.navy);
 
-    // Left: label + amount
     doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF').opacity(0.6)
-      .text('AMOUNT PAID', marginX + 20, amtY + 11);
+      .text('AMOUNT PAID THIS RECEIPT', marginX + 20, amtY + 11);
     doc.opacity(1).font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF')
-      .text(`K ${parseFloat(p.amount).toLocaleString()}`, marginX + 20, amtY + 24);
+      .text(`K ${thisPayment.toLocaleString()}`, marginX + 20, amtY + 24);
 
-    // Right: balance info
-    const balance = parseFloat(p.amount_due) - parseFloat(p.amount);
-    const balanceLabel = balance > 0 ? 'Remaining Balance' : 'Fully Paid';
-    const balanceStr = balance > 0 ? `K ${balance.toLocaleString()}` : '✓ Cleared';
-    doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF').opacity(0.6)
-      .text(balanceLabel, pageW - marginX - 130, amtY + 14, { width: 120, align: 'right' });
-    doc.opacity(1).font('Helvetica-Bold').fontSize(13).fillColor(balance > 0 ? '#FCA5A5' : '#6EE7B7')
-      .text(balanceStr, pageW - marginX - 130, amtY + 28, { width: 120, align: 'right' });
+    const statusLabel = outstanding <= 0 ? '✓ FULLY PAID' : `K ${outstanding.toLocaleString()} OUTSTANDING`;
+    const statusColor = outstanding <= 0 ? '#6EE7B7' : '#FCA5A5';
+    doc.font('Helvetica-Bold').fontSize(11).fillColor(statusColor)
+      .text(statusLabel, pageW - marginX - 160, amtY + 20, { width: 150, align: 'right' });
 
     doc.y = amtY + amtH + 20;
 

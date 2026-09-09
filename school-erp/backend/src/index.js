@@ -41,6 +41,7 @@ const maintenanceRoutes = require('./routes/maintenance');
 const publicRoutes = require('./routes/public');
 const healthRoutes = require('./routes/health');
 const portalRoutes = require('./routes/portal');
+const chatRoutes = require('./routes/chat');
 
 const seedHolidays = require('./utils/seedHolidays');
 
@@ -132,6 +133,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/health', healthRoutes);
 app.use('/api/portal', portalRoutes);
+app.use('/api/chat', chatRoutes);
 
 // Public website endpoints — open CORS, no auth
 app.options('/api/public/*', (req, res) => res.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Content-Type').sendStatus(200));

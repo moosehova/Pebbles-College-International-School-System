@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
 import logo from '../../assets/pebbles-logo.svg'
 import HelpGuide from './HelpGuide'
+import ChatWidget from './ChatWidget'
 
 const adminNav = [
   { label: 'Overview', items: [
@@ -278,6 +279,7 @@ export default function Layout() {
       </main>
 
       <HelpGuide />
+      <ChatWidget />
 
       {/* Mobile bottom tab bar */}
       {tabItems.length > 0 && (

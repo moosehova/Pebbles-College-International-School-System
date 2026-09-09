@@ -463,6 +463,21 @@ async function runPatches(client) {
     );
   `);
 
+  // Staff internal chat
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS staff_chat_messages (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      from_user_id UUID NOT NULL REFERENCES users(id),
+      to_user_id UUID NOT NULL REFERENCES users(id),
+      body TEXT NOT NULL,
+      is_read BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_staff_chat_school ON staff_chat_messages(school_id);
+    CREATE INDEX IF NOT EXISTS idx_staff_chat_thread ON staff_chat_messages(school_id, from_user_id, to_user_id);
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

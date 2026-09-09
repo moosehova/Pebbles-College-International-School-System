@@ -125,7 +125,7 @@ body {
 
 /* ── Help FAB positioning ───────────────────────────────────────────────── */
 .help-fab { position: fixed; right: 16px; bottom: 80px; z-index: 35; }
-@media (min-width: 769px) { .help-fab { bottom: 24px; right: 24px; } }
+@media (min-width: 769px) { .help-fab { bottom: 24px; right: 86px; } }
 
 /* Tables */
 .table-wrap { overflow-x: auto; }

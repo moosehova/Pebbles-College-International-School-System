@@ -42,6 +42,7 @@ const Attendance = lazyWithRetry(() => import('./pages/Admin/Attendance'))
 const Grades = lazyWithRetry(() => import('./pages/Admin/Grades'))
 const Timetable = lazyWithRetry(() => import('./pages/Admin/Timetable'))
 const Notices = lazyWithRetry(() => import('./pages/Admin/Notices'))
+const AdminMessages = lazyWithRetry(() => import('./pages/Admin/Messages'))
 const Library = lazyWithRetry(() => import('./pages/Admin/Library'))
 const Classes = lazyWithRetry(() => import('./pages/Admin/Classes'))
 const Promotions = lazyWithRetry(() => import('./pages/Admin/Promotions'))
@@ -150,6 +151,7 @@ function AllRoutes() {
         <Route path="grades" element={<Grades />} />
         <Route path="timetable" element={<Timetable />} />
         <Route path="notices" element={<Notices />} />
+        <Route path="messages" element={<AdminMessages />} />
         <Route path="library" element={<Library />} />
         <Route path="classes" element={<Classes />} />
         <Route path="promotions" element={<Promotions />} />

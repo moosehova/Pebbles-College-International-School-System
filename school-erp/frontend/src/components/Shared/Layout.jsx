@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse,
+  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse, MessageSquare,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
@@ -47,8 +47,9 @@ const adminNav = [
     { to: '/admin/oshc',               label: 'OSHC',                 icon: CalendarDays, module: 'oshc' },
   ]},
   { label: 'Admin', items: [
-    { to: '/admin/admissions',           label: 'Admissions',     icon: ClipboardList, module: 'admissions' },
-    { to: '/admin/notices',              label: 'Notices',         icon: Megaphone,     module: 'notices' },
+    { to: '/admin/admissions',           label: 'Admissions',     icon: ClipboardList,    module: 'admissions' },
+    { to: '/admin/notices',              label: 'Notices',         icon: Megaphone,        module: 'notices' },
+    { to: '/admin/messages',             label: 'Messages',        icon: MessageSquare },
     { to: '/admin/calendar',             label: 'Calendar',        icon: CalendarDays,  module: 'calendar' },
     { to: '/admin/reports',              label: 'Reports',         icon: BarChart3,     module: 'reports' },
     { to: '/admin/audit-log',            label: 'Audit Log',       icon: ShieldAlert,   module: 'audit' },

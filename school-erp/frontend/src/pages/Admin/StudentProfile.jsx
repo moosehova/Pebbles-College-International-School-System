@@ -211,6 +211,7 @@ export default function StudentProfile() {
   const displayGrades = termGrades ?? grades
   const overall = displayGrades.filter(g => g.average !== null)
   const overallAvg = overall.length ? Math.round(overall.reduce((a, b) => a + parseFloat(b.average), 0) / overall.length * 10) / 10 : null
+  const canSeeFees = ['admin', 'super_admin', 'finance'].includes(user?.role)
 
   return (
     <div>
@@ -248,7 +249,7 @@ export default function StudentProfile() {
       <div className="stat-grid">
         <div className="stat-card"><div className="stat-label">Attendance Rate</div><div className="stat-value" style={{ color: 'var(--green)' }}>{attendance.rate ?? '—'}%</div></div>
         <div className="stat-card"><div className="stat-label">Overall Average</div><div className="stat-value">{overallAvg !== null ? `${overallAvg}%` : '—'}</div></div>
-        <div className="stat-card"><div className="stat-label">Fee Balance</div><div className="stat-value" style={{ color: fees.balance > 0 ? 'var(--red)' : 'var(--green)' }}>K {fees.balance.toLocaleString()}</div></div>
+        {canSeeFees && <div className="stat-card"><div className="stat-label">Fee Balance</div><div className="stat-value" style={{ color: fees.balance > 0 ? 'var(--red)' : 'var(--green)' }}>K {fees.balance.toLocaleString()}</div></div>}
         <div className="stat-card"><div className="stat-label">Subjects Graded</div><div className="stat-value">{displayGrades.length}</div></div>
       </div>
 
@@ -593,26 +594,28 @@ export default function StudentProfile() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header"><span className="card-title">Fee Invoices</span></div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Fee Type</th><th>Due</th><th>Paid</th><th>Status</th></tr></thead>
-            <tbody>
-              {fees.invoices.length === 0 ? (
-                <tr><td colSpan={4} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No invoices yet</td></tr>
-              ) : fees.invoices.map(inv => (
-                <tr key={inv.id}>
-                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{inv.fee_type}</td>
-                  <td>K {parseFloat(inv.amount_due).toLocaleString()}</td>
-                  <td>K {parseFloat(inv.amount_paid).toLocaleString()}</td>
-                  <td><span className={`badge ${inv.status === 'paid' ? 'badge-green' : inv.status === 'partial' ? 'badge-amber' : 'badge-red'}`}>{inv.status}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {canSeeFees && (
+        <div className="card">
+          <div className="card-header"><span className="card-title">Fee Invoices</span></div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Fee Type</th><th>Due</th><th>Paid</th><th>Status</th></tr></thead>
+              <tbody>
+                {fees.invoices.length === 0 ? (
+                  <tr><td colSpan={4} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No invoices yet</td></tr>
+                ) : fees.invoices.map(inv => (
+                  <tr key={inv.id}>
+                    <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{inv.fee_type}</td>
+                    <td>K {parseFloat(inv.amount_due).toLocaleString()}</td>
+                    <td>K {parseFloat(inv.amount_paid).toLocaleString()}</td>
+                    <td><span className={`badge ${inv.status === 'paid' ? 'badge-green' : inv.status === 'partial' ? 'badge-amber' : 'badge-red'}`}>{inv.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

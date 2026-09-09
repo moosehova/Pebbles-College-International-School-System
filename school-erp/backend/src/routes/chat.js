@@ -3,16 +3,116 @@ const pool = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 
 const STAFF_ROLES = ['admin', 'super_admin', 'finance', 'teacher', 'admin_officer', 'librarian'];
+const CHAT_ROLES  = [...STAFF_ROLES, 'parent'];
 
 router.use(authenticate);
 
-// Middleware: only staff roles may use chat
+// Middleware: staff + parents may use chat
 router.use((req, res, next) => {
-  if (!STAFF_ROLES.includes(req.user.role)) {
-    return res.status(403).json({ error: 'Chat is for staff only' });
+  if (!CHAT_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: 'Chat is not available for your role' });
   }
   next();
 });
+
+// ── GROUP CHAT ────────────────────────────────────────────────────────────
+
+// GET /api/chat/groups — groups this user can access
+router.get('/groups', async (req, res) => {
+  try {
+    const isStaff = STAFF_ROLES.includes(req.user.role);
+    const access = isStaff ? ['staff', 'staff_parents'] : ['staff_parents'];
+    const result = await pool.query(
+      `SELECT g.id, g.name, g.description, g.access,
+              (SELECT body FROM chat_group_messages gm WHERE gm.group_id = g.id ORDER BY gm.created_at DESC LIMIT 1) AS last_body,
+              (SELECT created_at FROM chat_group_messages gm WHERE gm.group_id = g.id ORDER BY gm.created_at DESC LIMIT 1) AS last_at,
+              (SELECT COUNT(*) FROM chat_group_messages gm
+               WHERE gm.group_id = g.id
+                 AND gm.created_at > COALESCE(
+                   (SELECT last_read_at FROM chat_group_reads gr WHERE gr.group_id = g.id AND gr.user_id = $1),
+                   '1970-01-01'
+                 )) AS unread
+       FROM chat_groups g
+       WHERE g.school_id = $2 AND g.access = ANY($3)
+       ORDER BY g.name`,
+      [req.user.id, req.user.school_id, access]
+    );
+    res.json(result.rows.map(r => ({ ...r, unread: parseInt(r.unread) })));
+  } catch (err) {
+    console.error('[chat/groups GET]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/chat/groups/:id/messages
+router.get('/groups/:id/messages', async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT gm.id, gm.from_user_id, gm.body, gm.created_at,
+              COALESCE(u.first_name, st.first_name) AS first_name,
+              COALESCE(u.last_name,  st.last_name)  AS last_name,
+              u.role
+       FROM chat_group_messages gm
+       JOIN users u ON u.id = gm.from_user_id
+       LEFT JOIN staff st ON st.user_id = u.id
+       JOIN chat_groups g ON g.id = gm.group_id
+       WHERE gm.group_id = $1 AND g.school_id = $2
+       ORDER BY gm.created_at ASC LIMIT 200`,
+      [req.params.id, req.user.school_id]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('[chat/groups messages GET]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/chat/groups/:id/messages
+router.post('/groups/:id/messages', async (req, res) => {
+  const { body } = req.body;
+  if (!body?.trim()) return res.status(400).json({ error: 'body required' });
+  try {
+    // Verify group is accessible to this user
+    const isStaff = STAFF_ROLES.includes(req.user.role);
+    const access = isStaff ? ['staff', 'staff_parents'] : ['staff_parents'];
+    const gRes = await pool.query(
+      'SELECT id FROM chat_groups WHERE id = $1 AND school_id = $2 AND access = ANY($3)',
+      [req.params.id, req.user.school_id, access]
+    );
+    if (!gRes.rows[0]) return res.status(403).json({ error: 'Group not found or access denied' });
+
+    const result = await pool.query(
+      `INSERT INTO chat_group_messages (group_id, from_user_id, body) VALUES ($1,$2,$3) RETURNING *`,
+      [req.params.id, req.user.id, body.trim()]
+    );
+    // Mark as read immediately for sender
+    await pool.query(
+      `INSERT INTO chat_group_reads (group_id, user_id, last_read_at) VALUES ($1,$2,NOW())
+       ON CONFLICT (group_id, user_id) DO UPDATE SET last_read_at = NOW()`,
+      [req.params.id, req.user.id]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error('[chat/groups messages POST]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// PATCH /api/chat/groups/:id/read — mark group as read
+router.patch('/groups/:id/read', async (req, res) => {
+  try {
+    await pool.query(
+      `INSERT INTO chat_group_reads (group_id, user_id, last_read_at) VALUES ($1,$2,NOW())
+       ON CONFLICT (group_id, user_id) DO UPDATE SET last_read_at = NOW()`,
+      [req.params.id, req.user.id]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── DIRECT MESSAGES ───────────────────────────────────────────────────────
 
 // GET /api/chat/contacts — all staff members except self
 router.get('/contacts', async (req, res) => {
@@ -145,15 +245,34 @@ router.patch('/read', async (req, res) => {
   }
 });
 
-// GET /api/chat/unread — total unread count for the badge
+// GET /api/chat/unread — total unread (DMs + groups) for the badge
 router.get('/unread', async (req, res) => {
   try {
-    const result = await pool.query(
-      `SELECT COUNT(*) AS count FROM staff_chat_messages
-       WHERE school_id = $1 AND to_user_id = $2 AND is_read = false`,
-      [req.user.school_id, req.user.id]
-    );
-    res.json({ count: parseInt(result.rows[0].count) });
+    const isStaff = STAFF_ROLES.includes(req.user.role);
+    const access = isStaff ? ['staff', 'staff_parents'] : ['staff_parents'];
+
+    const [dmRes, groupRes] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*) AS count FROM staff_chat_messages
+         WHERE school_id = $1 AND to_user_id = $2 AND is_read = false`,
+        [req.user.school_id, req.user.id]
+      ),
+      pool.query(
+        `SELECT COALESCE(SUM(sub.unread),0) AS count FROM (
+           SELECT (SELECT COUNT(*) FROM chat_group_messages gm
+                   WHERE gm.group_id = g.id
+                     AND gm.created_at > COALESCE(
+                       (SELECT last_read_at FROM chat_group_reads gr WHERE gr.group_id = g.id AND gr.user_id = $1),
+                       '1970-01-01'
+                     )) AS unread
+           FROM chat_groups g
+           WHERE g.school_id = $2 AND g.access = ANY($3)
+         ) sub`,
+        [req.user.id, req.user.school_id, access]
+      ),
+    ]);
+    const count = parseInt(dmRes.rows[0].count) + parseInt(groupRes.rows[0].count);
+    res.json({ count });
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }

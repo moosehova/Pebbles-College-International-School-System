@@ -463,7 +463,7 @@ async function runPatches(client) {
     );
   `);
 
-  // Staff internal chat
+  // Staff internal chat (direct messages)
   await client.query(`
     CREATE TABLE IF NOT EXISTS staff_chat_messages (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -477,6 +477,47 @@ async function runPatches(client) {
     CREATE INDEX IF NOT EXISTS idx_staff_chat_school ON staff_chat_messages(school_id);
     CREATE INDEX IF NOT EXISTS idx_staff_chat_thread ON staff_chat_messages(school_id, from_user_id, to_user_id);
   `);
+
+  // Group chat channels
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS chat_groups (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      name VARCHAR(100) NOT NULL,
+      description TEXT,
+      access TEXT NOT NULL DEFAULT 'staff',
+      created_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(school_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_group_messages (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      group_id UUID NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+      from_user_id UUID NOT NULL REFERENCES users(id),
+      body TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_group_msg_group ON chat_group_messages(group_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS chat_group_reads (
+      group_id UUID NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id),
+      last_read_at TIMESTAMP DEFAULT NOW(),
+      PRIMARY KEY (group_id, user_id)
+    );
+  `);
+
+  // Seed the two default groups for every school that doesn't have them yet
+  const schoolRows = await client.query('SELECT id FROM schools');
+  for (const { id: schoolId } of schoolRows.rows) {
+    await client.query(`
+      INSERT INTO chat_groups (school_id, name, description, access)
+      VALUES
+        ($1, 'All Staff',       'Internal channel for all staff members', 'staff'),
+        ($1, 'Parents & Staff', 'Channel for parents and staff to communicate', 'staff_parents')
+      ON CONFLICT (school_id, name) DO NOTHING
+    `, [schoolId]);
+  }
 
   console.log('[migrate] Patches applied.');
 }

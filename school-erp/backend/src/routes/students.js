@@ -216,6 +216,39 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   }
 });
 
+// DELETE /api/students/:id/permanent — hard delete (only allowed on archived students)
+router.delete('/:id/permanent', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const student = (await client.query('SELECT * FROM students WHERE id=$1 AND school_id=$2', [req.params.id, req.user.school_id])).rows[0];
+    if (!student) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Student not found' }); }
+    if (student.is_active) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Archive the student before permanently deleting them.' }); }
+
+    // Delete all associated records
+    await client.query('DELETE FROM grades g USING assessments a WHERE g.assessment_id = a.id AND g.student_id = $1', [req.params.id]);
+    await client.query('DELETE FROM homework_submissions WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM attendance_records WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM fee_payments WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM fee_invoices WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM enrollments WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM parent_student_links WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM student_transport WHERE student_id=$1', [req.params.id]);
+    if (student.user_id) await client.query('DELETE FROM users WHERE id=$1', [student.user_id]);
+    await client.query('DELETE FROM students WHERE id=$1', [req.params.id]);
+
+    logAudit(req, { action: 'permanent_delete', entityType: 'student', entityId: req.params.id, entityLabel: `${student.first_name} ${student.last_name}` });
+    await client.query('COMMIT');
+    res.json({ message: 'Student permanently deleted' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[permanent-delete-student]', err);
+    res.status(500).json({ error: err.message || 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
 // DELETE /api/students/:id — soft delete (archive). Keeps all fee/grade/attendance
 // history intact; the student just drops out of active lists until restored.
 router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {

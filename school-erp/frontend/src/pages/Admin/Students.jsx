@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, User, Download, Archive, RotateCcw } from 'lucide-react'
+import { Plus, User, Download, Archive, RotateCcw, Trash2 } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
@@ -106,6 +106,21 @@ export default function Students() {
       toast.success('Student restored')
       load()
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to restore student') }
+  }
+
+  const handlePermanentDelete = async (s) => {
+    const ok = await confirm({
+      title: 'Permanently delete student?',
+      message: `This will permanently delete ${s.first_name} ${s.last_name} and ALL their records (fees, grades, attendance). This cannot be undone.`,
+      confirmLabel: 'Delete permanently',
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      await api.delete(`/students/${s.id}/permanent`)
+      toast.success('Student permanently deleted')
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to delete student') }
   }
 
   const balanceCell = (b) => {
@@ -257,7 +272,10 @@ export default function Students() {
                     {s.is_active ? (
                       <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleArchive(s) }}><Archive size={13} strokeWidth={2} /> Archive</button>
                     ) : (
-                      <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleRestore(s) }}><RotateCcw size={13} strokeWidth={2} /> Restore</button>
+                      <>
+                        <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); handleRestore(s) }}><RotateCcw size={13} strokeWidth={2} /> Restore</button>
+                        <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={(e) => { e.stopPropagation(); handlePermanentDelete(s) }}><Trash2 size={13} strokeWidth={2} /> Delete</button>
+                      </>
                     )}
                   </td>
                 </tr>

@@ -8,7 +8,7 @@ router.use(authenticate);
 // GET /api/students — list all students for school
 router.get('/', async (req, res) => {
   try {
-    const { search, grade, status, page = 1, limit = 20 } = req.query;
+    const { search, grade, status, class_id, page = 1, limit = 20 } = req.query;
     const offset = (page - 1) * limit;
     let query = `
       SELECT s.*, gl.name as grade_name, c.name as class_name,
@@ -32,6 +32,10 @@ router.get('/', async (req, res) => {
       params.push(grade);
       query += ` AND gl.name = $${params.length}`;
     }
+    if (class_id) {
+      params.push(class_id);
+      query += ` AND c.id = $${params.length}`;
+    }
     if (status) {
       params.push(status === 'active');
       query += ` AND s.is_active = $${params.length}`;
@@ -51,6 +55,7 @@ router.get('/', async (req, res) => {
     const countParams = [req.user.school_id];
     if (search) { countParams.push(`%${search}%`); countQuery += ` AND (s.first_name ILIKE $${countParams.length} OR s.last_name ILIKE $${countParams.length} OR s.student_number ILIKE $${countParams.length})`; }
     if (grade) { countParams.push(grade); countQuery += ` AND gl.name = $${countParams.length}`; }
+    if (class_id) { countParams.push(class_id); countQuery += ` AND c.id = $${countParams.length}`; }
     if (status) { countParams.push(status === 'active'); countQuery += ` AND s.is_active = $${countParams.length}`; }
 
     const countResult = await pool.query(countQuery, countParams);

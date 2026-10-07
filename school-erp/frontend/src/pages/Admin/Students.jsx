@@ -31,15 +31,18 @@ export default function Students() {
   const [form, setForm] = useState(EMPTY_FORM)
   const [hasDraft, setHasDraft] = useState(() => !!localStorage.getItem(DRAFT_KEY))
   const [classes, setClasses] = useState([])
+  const [classFilter, setClassFilter] = useState('')
 
   const load = () => {
-    api.get('/students', { params: { search, status: showArchived ? 'inactive' : 'active', limit: 500 } })
+    const params = { search, status: showArchived ? 'inactive' : 'active', limit: 500 }
+    if (classFilter) params.class_id = classFilter
+    api.get('/students', { params })
       .then(r => { setStudents(r.data.students); setStudentTotal(r.data.total_filtered ?? r.data.students.length) })
       .catch(() => { setStudents([]); setStudentTotal(0) })
       .finally(() => setLoading(false))
   }
 
-  useEffect(() => { load() }, [search, showArchived])
+  useEffect(() => { load() }, [search, showArchived, classFilter])
 
   useEffect(() => {
     api.get('/classes').then(r => setClasses(r.data)).catch(() => setClasses([]))
@@ -211,6 +214,10 @@ export default function Students() {
       {/* Search */}
       <div className="flex gap-2 mb-4 items-center" style={{ flexWrap: 'wrap' }}>
         <input className="form-control" placeholder="Search by name or ID..." style={{ maxWidth: 280 }} value={search} onChange={e => setSearch(e.target.value)} />
+        <select className="form-control" style={{ maxWidth: 220 }} value={classFilter} onChange={e => setClassFilter(e.target.value)}>
+          <option value="">All classes</option>
+          {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
         <label className="flex items-center gap-2" style={{ fontSize: 13, color: 'var(--muted)', cursor: 'pointer' }}>
           <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived
         </label>

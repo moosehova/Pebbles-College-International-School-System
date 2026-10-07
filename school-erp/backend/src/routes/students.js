@@ -225,15 +225,19 @@ router.delete('/:id/permanent', authorize('admin', 'super_admin'), async (req, r
     if (!student) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Student not found' }); }
     if (student.is_active) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Archive the student before permanently deleting them.' }); }
 
-    // Delete all associated records
-    await client.query('DELETE FROM grades g USING assessments a WHERE g.assessment_id = a.id AND g.student_id = $1', [req.params.id]);
+    // Delete all associated records (order matters — children before parents)
+    await client.query('DELETE FROM grades WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM homework_submissions WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM attendance_records WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM book_loans WHERE student_id=$1', [req.params.id]);
+    await client.query('DELETE FROM payment_transactions WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM fee_payments WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM fee_invoices WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM enrollments WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM parent_student_links WHERE student_id=$1', [req.params.id]);
     await client.query('DELETE FROM student_transport WHERE student_id=$1', [req.params.id]);
+    // Null out the admissions link (keep the application record itself)
+    await client.query('UPDATE admissions SET student_id=NULL WHERE student_id=$1', [req.params.id]);
     if (student.user_id) await client.query('DELETE FROM users WHERE id=$1', [student.user_id]);
     await client.query('DELETE FROM students WHERE id=$1', [req.params.id]);
 

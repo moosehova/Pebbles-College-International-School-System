@@ -23,6 +23,7 @@ export default function Fees() {
   const [notifying, setNotifying] = useState(false)
   const [invoices, setInvoices] = useState([])
   const [invoiceFilter, setInvoiceFilter] = useState('unpaid,partial')
+  const [invoiceSearch, setInvoiceSearch] = useState('')
   const [terms, setTerms] = useState([])
   const [showInvoiceForm, setShowInvoiceForm] = useState(false)
   const [invoiceMode, setInvoiceMode] = useState('single') // 'single' | 'bulk'
@@ -563,6 +564,13 @@ export default function Fees() {
       <div className="card mb-4">
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 8 }}>
           <span className="card-title">Invoices</span>
+          <input
+            className="form-control"
+            placeholder="Search student…"
+            value={invoiceSearch}
+            onChange={e => setInvoiceSearch(e.target.value)}
+            style={{ width: 200, marginLeft: 8 }}
+          />
           <div className="flex gap-2" style={{ marginLeft: 'auto', flexWrap: 'wrap' }}>
             {[['unpaid,partial', 'Outstanding'], ['paid', 'Paid'], ['unpaid,partial,paid', 'All']].map(([val, label]) => (
               <button key={val} className={`btn btn-sm ${invoiceFilter === val ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setInvoiceFilter(val)}>{label}</button>
@@ -573,14 +581,15 @@ export default function Fees() {
           </div>
         </div>
 
-
         <div className="table-wrap">
           <table style={{ minWidth: 700 }}>
             <thead><tr><th>Student</th><th>ID</th><th>Class</th><th>Fee Type</th><th>Due</th><th>Paid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              {invoices.length === 0 ? (
-                <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No invoices</td></tr>
-              ) : invoices.map(inv => (
+              {(() => {
+                const q = invoiceSearch.toLowerCase()
+                const filtered = q ? invoices.filter(inv => `${inv.first_name} ${inv.last_name} ${inv.student_number}`.toLowerCase().includes(q)) : invoices
+                if (filtered.length === 0) return <tr><td colSpan={9} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>No invoices{invoiceSearch ? ' matching your search' : ''}</td></tr>
+                return filtered.map(inv => (
                 <tr key={inv.id}>
                   <td style={{ fontWeight: 600, color: 'var(--ink)' }}>{inv.first_name} {inv.last_name}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{inv.student_number}</td>
@@ -604,7 +613,8 @@ export default function Fees() {
                     </div>
                   </td>
                 </tr>
-              ))}
+              ))
+              })()}
             </tbody>
           </table>
         </div>

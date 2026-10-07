@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react'
 import { X, CheckCircle, Circle, Plus, Pencil, Check } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
+import { useConfirm } from '../../context/ConfirmContext'
 
 export default function Classes() {
+  const confirm = useConfirm()
   const [academicYears, setAcademicYears] = useState([])
   const [terms, setTerms] = useState([])
   const [gradeLevels, setGradeLevels] = useState([])
@@ -115,17 +117,27 @@ export default function Classes() {
   }
 
   const handleDeleteClass = async (id, force = false) => {
-    if (!force && !window.confirm('Delete this class? This cannot be undone.')) return
+    if (!force) {
+      const ok = await confirm({ title: 'Delete class?', message: 'This will permanently remove the class. This cannot be undone.', confirmLabel: 'Delete', danger: true })
+      if (!ok) return
+    }
     try {
       await api.delete(`/classes/${id}${force ? '?force=true' : ''}`)
       toast.success('Class removed')
       load()
     } catch (err) {
       const data = err.response?.data
-      if (data?.canForce && window.confirm('This class has no students but still has orphaned records (timetable slots, assessments, etc.).\n\nForce delete and remove all those records?')) {
-        return handleDeleteClass(id, true)
+      if (data?.canForce) {
+        const ok = await confirm({
+          title: 'Force delete?',
+          message: 'This class has no students but still has orphaned records (timetable slots, assessments, etc.). Force delete will remove all those records permanently.',
+          confirmLabel: 'Force delete',
+          danger: true,
+        })
+        if (ok) return handleDeleteClass(id, true)
+      } else {
+        toast.error(data?.error || 'Failed to remove class')
       }
-      toast.error(data?.error || 'Failed to remove class')
     }
   }
 

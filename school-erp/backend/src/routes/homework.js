@@ -173,15 +173,16 @@ router.put('/:id/submissions/:studentId', authorize('admin', 'super_admin', 'tea
   try {
     const { status, teacher_comment } = req.body;
     if (!status) return res.status(400).json({ error: 'status is required' });
+    const reviewed_at = status === 'reviewed' ? new Date() : null;
     const result = await pool.query(`
       INSERT INTO homework_submissions (homework_id, student_id, status, teacher_comment, reviewed_at)
-      VALUES ($1,$2,$3,$4, CASE WHEN $3 = 'reviewed' THEN NOW() ELSE NULL END)
+      VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT (homework_id, student_id) DO UPDATE SET
         status = $3,
         teacher_comment = $4,
-        reviewed_at = CASE WHEN $3 = 'reviewed' THEN NOW() ELSE homework_submissions.reviewed_at END
+        reviewed_at = COALESCE($5, homework_submissions.reviewed_at)
       RETURNING *
-    `, [req.params.id, req.params.studentId, status, teacher_comment || null]);
+    `, [req.params.id, req.params.studentId, status, teacher_comment || null, reviewed_at]);
     res.json(result.rows[0]);
   } catch (err) {
     console.error('[homework submission]', err);

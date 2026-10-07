@@ -216,7 +216,7 @@ export default function Students() {
         <input className="form-control" placeholder="Search by name or ID..." style={{ maxWidth: 280 }} value={search} onChange={e => setSearch(e.target.value)} />
         <select className="form-control" style={{ maxWidth: 220 }} value={classFilter} onChange={e => setClassFilter(e.target.value)}>
           <option value="">All classes</option>
-          {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.grade_name ? ` — ${c.grade_name}` : ''}</option>)}
         </select>
         <label className="flex items-center gap-2" style={{ fontSize: 13, color: 'var(--muted)', cursor: 'pointer' }}>
           <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} /> Show archived

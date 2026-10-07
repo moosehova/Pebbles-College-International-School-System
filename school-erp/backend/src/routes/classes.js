@@ -143,8 +143,8 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
 });
 
 router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
+  const force = req.query.force === 'true';
   try {
-    // Block deletion if students are still enrolled
     const enrolled = await pool.query(
       `SELECT COUNT(*) FROM enrollments WHERE class_id = $1 AND status = 'active'`,
       [req.params.id]
@@ -152,11 +152,36 @@ router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
     if (parseInt(enrolled.rows[0].count) > 0) {
       return res.status(409).json({ error: 'Cannot delete — this class has active students enrolled. Remove or transfer students first.' });
     }
+
+    if (force) {
+      // No active students — clean up orphaned class-level records in a transaction
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM grades WHERE assessment_id IN (SELECT id FROM assessments WHERE class_id=$1)', [req.params.id]);
+        await client.query('DELETE FROM assessments WHERE class_id=$1', [req.params.id]);
+        await client.query('DELETE FROM timetable_slots WHERE class_id=$1', [req.params.id]);
+        await client.query('DELETE FROM attendance_records WHERE class_id=$1', [req.params.id]);
+        await client.query('UPDATE calendar_events SET class_id=NULL WHERE class_id=$1', [req.params.id]);
+        await client.query('DELETE FROM enrollments WHERE class_id=$1', [req.params.id]);
+        const result = await client.query('DELETE FROM classes WHERE id=$1 AND school_id=$2 RETURNING id', [req.params.id, req.user.school_id]);
+        if (!result.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Class not found' }); }
+        await client.query('COMMIT');
+        return res.json({ message: 'Class and orphaned records removed' });
+      } catch (err2) {
+        await client.query('ROLLBACK');
+        console.error('[force-delete-class]', err2);
+        return res.status(500).json({ error: err2.message || 'Server error' });
+      } finally {
+        client.release();
+      }
+    }
+
     const result = await pool.query('DELETE FROM classes WHERE id=$1 AND school_id=$2 RETURNING id', [req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Class not found' });
     res.json({ message: 'Class removed' });
   } catch (err) {
-    if (err.code === '23503') return res.status(409).json({ error: 'Cannot delete — other records (grades, timetable, fees) still reference this class.' });
+    if (err.code === '23503') return res.status(409).json({ error: 'Cannot delete — other records (grades, timetable, fees) still reference this class. If this class has no students, use force delete.', canForce: true });
     res.status(500).json({ error: 'Server error' });
   }
 });

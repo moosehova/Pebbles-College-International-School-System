@@ -114,12 +114,19 @@ export default function Classes() {
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to create class') }
   }
 
-  const handleDeleteClass = async (id) => {
+  const handleDeleteClass = async (id, force = false) => {
+    if (!force && !window.confirm('Delete this class? This cannot be undone.')) return
     try {
-      await api.delete(`/classes/${id}`)
+      await api.delete(`/classes/${id}${force ? '?force=true' : ''}`)
       toast.success('Class removed')
       load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to remove class') }
+    } catch (err) {
+      const data = err.response?.data
+      if (data?.canForce && window.confirm('This class has no students but still has orphaned records (timetable slots, assessments, etc.).\n\nForce delete and remove all those records?')) {
+        return handleDeleteClass(id, true)
+      }
+      toast.error(data?.error || 'Failed to remove class')
+    }
   }
 
   const startEdit = (c) => {

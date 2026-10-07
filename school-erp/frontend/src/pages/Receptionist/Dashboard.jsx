@@ -37,7 +37,7 @@ export default function ReceptionistDashboard() {
           <ClipboardList size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
           <span>
             {pending} admission {pending === 1 ? 'application' : 'applications'} waiting for review.{' '}
-            <Link to="/admin-officer/admissions" style={{ color: 'var(--blue)', fontWeight: 600 }}>Review now →</Link>
+            <Link to="/receptionist/admissions" style={{ color: 'var(--blue)', fontWeight: 600 }}>Review now →</Link>
           </span>
         </div>
       )}
@@ -69,7 +69,7 @@ export default function ReceptionistDashboard() {
         <div className="card mb-4">
           <div className="card-header">
             <span className="card-title">Recent Applications</span>
-            <Link to="/admin-officer/admissions" className="btn btn-ghost btn-sm">View all</Link>
+            <Link to="/receptionist/admissions" className="btn btn-ghost btn-sm">View all</Link>
           </div>
           <div className="table-wrap">
             <table>
@@ -98,7 +98,7 @@ export default function ReceptionistDashboard() {
         <div className="card mb-4">
           <div className="card-header">
             <span className="card-title">Recent Notices</span>
-            <Link to="/admin-officer/notices" className="btn btn-ghost btn-sm">View all</Link>
+            <Link to="/receptionist/notices" className="btn btn-ghost btn-sm">View all</Link>
           </div>
           <div className="card-body">
             {!stats?.recent_notices?.length ? (
@@ -119,10 +119,10 @@ export default function ReceptionistDashboard() {
           <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border)' }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {[
-                { label: 'Process Admission', icon: ClipboardList, to: '/admin-officer/admissions' },
-                { label: 'Look Up Student', icon: Users, to: '/admin-officer/students' },
-                { label: 'Post Notice', icon: Megaphone, to: '/admin-officer/notices' },
-                { label: 'Attendance', icon: CheckSquare, to: '/admin-officer/students' },
+                { label: 'Process Admission', icon: ClipboardList, to: '/receptionist/admissions' },
+                { label: 'Look Up Student', icon: Users, to: '/receptionist/students' },
+                { label: 'Post Notice', icon: Megaphone, to: '/receptionist/notices' },
+                { label: 'Attendance', icon: CheckSquare, to: '/receptionist/students' },
               ].map(a => (
                 <Link key={a.label} to={a.to}
                   style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg)', textDecoration: 'none', color: 'var(--ink)', fontSize: 12, fontWeight: 600 }}>

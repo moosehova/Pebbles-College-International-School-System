@@ -1,5 +1,5 @@
 import { useEffect, lazy, Suspense } from 'react'
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -120,12 +120,22 @@ function ProtectedRoute({ children, roles }) {
   return children
 }
 
-const PORTAL_ROUTES = { admin: '/admin', teacher: '/teacher', parent: '/parent', student: '/student', driver: '/driver', librarian: '/librarian', finance: '/finance' }
+const PORTAL_ROUTES = {
+  admin: '/admin', super_admin: '/admin', admin_officer: '/admin',
+  receptionist: '/receptionist',
+  teacher: '/teacher', parent: '/parent', student: '/student',
+  driver: '/driver', librarian: '/librarian', finance: '/finance',
+}
 
 function HomeRedirect() {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" />
-  return <Navigate to={PORTAL_ROUTES[user.base_portal || user.role] || '/login'} />
+  return <Navigate to={PORTAL_ROUTES[user.base_portal || user.role] || '/admin'} />
+}
+
+function AdminOfficerRedirect() {
+  const { rest } = useParams()
+  return <Navigate to={`/admin/${rest}`} replace />
 }
 
 function AllRoutes() {
@@ -179,8 +189,9 @@ function AllRoutes() {
         <Route path="users" element={<UserManagement />} />
       </Route>
 
-      {/* Redirect old admin-officer URL to /admin */}
-      <Route path="/admin-officer/*" element={<Navigate to="/admin" replace />} />
+      {/* Redirect legacy admin-officer URLs to /admin preserving the subpath */}
+      <Route path="/admin-officer/:rest" element={<AdminOfficerRedirect />} />
+      <Route path="/admin-officer" element={<Navigate to="/admin" replace />} />
 
       {/* Teacher */}
       <Route path="/teacher" element={<ProtectedRoute roles={['teacher','admin']}><Layout /></ProtectedRoute>}>
@@ -224,6 +235,15 @@ function AllRoutes() {
         <Route path="income-expenditure" element={<IncomeExpenditure />} />
         <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
         <Route path="reports" element={<Reports />} />
+      </Route>
+
+      {/* Receptionist */}
+      <Route path="/receptionist" element={<ProtectedRoute roles={['receptionist','admin']}><Layout /></ProtectedRoute>}>
+        <Route index element={<ReceptionistDashboard />} />
+        <Route path="admissions" element={<Admissions />} />
+        <Route path="students" element={<Students />} />
+        <Route path="students/:id" element={<StudentProfile />} />
+        <Route path="notices" element={<Notices />} />
       </Route>
 
       {/* Driver */}

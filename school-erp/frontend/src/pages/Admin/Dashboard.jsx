@@ -53,9 +53,9 @@ export default function AdminDashboard() {
 
       <div className="stat-grid">
         <div className="stat-card">
-          <div className="stat-label">Total Students</div>
+          <div className="stat-label">Active Students</div>
           <div className="stat-value">{stats?.total_students?.toLocaleString()}</div>
-          <div className="stat-sub stat-up">↑ {stats?.active_students} active</div>
+          <div className="stat-sub stat-up">↑ Currently enrolled</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Teaching Staff</div>

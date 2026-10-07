@@ -119,7 +119,7 @@ export default function Classes() {
       await api.delete(`/classes/${id}`)
       toast.success('Class removed')
       load()
-    } catch { toast.error('Failed to remove class') }
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to remove class') }
   }
 
   const startEdit = (c) => {

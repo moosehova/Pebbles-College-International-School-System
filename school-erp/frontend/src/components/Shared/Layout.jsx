@@ -144,17 +144,27 @@ const navConfig = {
       { to: '/student/homework',   label: 'Homework',   icon: BookMarked },
     ]},
   ],
+  receptionist: [
+    { label: 'Reception', items: [
+      { to: '/receptionist',              label: 'Dashboard',   icon: LayoutDashboard, end: true },
+      { to: '/receptionist/admissions',   label: 'Admissions',  icon: ClipboardList },
+      { to: '/receptionist/students',     label: 'Students',    icon: Users },
+      { to: '/receptionist/notices',      label: 'Notices',     icon: Megaphone },
+    ]},
+  ],
 }
 
 const roleLabels = {
   admin: 'School Admin', super_admin: 'Super Admin', teacher: 'Teacher',
   parent: 'Parent', student: 'Student', driver: 'Driver',
   admin_officer: 'College Manager', librarian: 'Librarian', finance: 'Finance Officer',
+  receptionist: 'Receptionist',
 }
 const roleColors = {
   admin: '#1C4ED8', super_admin: '#7C3AED', teacher: '#059669',
   parent: '#D97706', student: '#0891B2', driver: '#0D9488',
   admin_officer: '#7C3AED', librarian: '#65A30D', finance: '#C2410C',
+  receptionist: '#0891B2',
 }
 
 export default function Layout() {

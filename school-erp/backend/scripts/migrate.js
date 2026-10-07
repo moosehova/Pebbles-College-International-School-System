@@ -288,6 +288,29 @@ async function runPatches(client) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS phone      VARCHAR(30);
   `);
 
+  // Ensure homework columns added after initial table creation exist on old DBs.
+  await client.query(`
+    ALTER TABLE homework ADD COLUMN IF NOT EXISTS attachment_url  TEXT;
+    ALTER TABLE homework ADD COLUMN IF NOT EXISTS attachment_name TEXT;
+  `);
+
+  // Ensure the unique constraint exists — CREATE TABLE IF NOT EXISTS is a no-op
+  // on existing tables so the constraint may be missing on older deployments.
+  await client.query(`
+    DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'homework_submissions'::regclass
+          AND contype = 'u'
+          AND conname LIKE '%homework_id%student_id%'
+      ) THEN
+        ALTER TABLE homework_submissions
+          ADD CONSTRAINT homework_submissions_homework_id_student_id_key
+          UNIQUE (homework_id, student_id);
+      END IF;
+    END $$;
+  `);
+
   await client.query(`
     CREATE TABLE IF NOT EXISTS role_permissions (
       school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
@@ -504,6 +527,26 @@ async function runPatches(client) {
       user_id UUID NOT NULL REFERENCES users(id),
       last_read_at TIMESTAMP DEFAULT NOW(),
       PRIMARY KEY (group_id, user_id)
+    );
+  `);
+
+  // Chat message enhancements: reply + attachments + reactions
+  await client.query(`
+    ALTER TABLE staff_chat_messages ADD COLUMN IF NOT EXISTS reply_to_id UUID REFERENCES staff_chat_messages(id);
+    ALTER TABLE staff_chat_messages ADD COLUMN IF NOT EXISTS attachment_url TEXT;
+    ALTER TABLE staff_chat_messages ADD COLUMN IF NOT EXISTS attachment_name TEXT;
+
+    ALTER TABLE chat_group_messages ADD COLUMN IF NOT EXISTS reply_to_id UUID REFERENCES chat_group_messages(id);
+    ALTER TABLE chat_group_messages ADD COLUMN IF NOT EXISTS attachment_url TEXT;
+    ALTER TABLE chat_group_messages ADD COLUMN IF NOT EXISTS attachment_name TEXT;
+
+    CREATE TABLE IF NOT EXISTS chat_reactions (
+      message_id UUID NOT NULL,
+      message_type VARCHAR(10) NOT NULL CHECK (message_type IN ('dm','group')),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      emoji VARCHAR(10) NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW(),
+      PRIMARY KEY (message_id, user_id, emoji)
     );
   `);
 

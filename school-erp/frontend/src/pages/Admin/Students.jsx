@@ -22,6 +22,7 @@ export default function Students() {
   const { previewPdf } = usePdfPreview()
   const confirm = useConfirm()
   const [students, setStudents] = useState([])
+  const [studentTotal, setStudentTotal] = useState(0)
   const [search, setSearch] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -32,9 +33,9 @@ export default function Students() {
   const [classes, setClasses] = useState([])
 
   const load = () => {
-    api.get('/students', { params: { search, status: showArchived ? 'inactive' : 'active' } })
-      .then(r => setStudents(r.data.students))
-      .catch(() => setStudents([]))
+    api.get('/students', { params: { search, status: showArchived ? 'inactive' : 'active', limit: 500 } })
+      .then(r => { setStudents(r.data.students); setStudentTotal(r.data.total_filtered ?? r.data.students.length) })
+      .catch(() => { setStudents([]); setStudentTotal(0) })
       .finally(() => setLoading(false))
   }
 
@@ -118,7 +119,7 @@ export default function Students() {
       <div className="page-header flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div>
           <h1 className="page-title">Students</h1>
-          <p className="page-subtitle">{students.length} students enrolled</p>
+          <p className="page-subtitle">{studentTotal} {showArchived ? 'archived' : 'active'} student{studentTotal !== 1 ? 's' : ''}</p>
         </div>
         <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={15} strokeWidth={2} /> Enrol student</button>
       </div>

@@ -61,10 +61,17 @@ const _allowedOrigins = [
   'https://crm.pebbleseducation.com.au',
 ];
 
+// Allow all Vercel preview URLs for this project (e.g. pebbles-college-international-schoo-phi.vercel.app,
+// pebbles-college-international-schoo-git-main-user.vercel.app, etc.)
+const _vercelPreviewPattern = /^https:\/\/pebbles-college-international-schoo[a-z0-9-]*\.vercel\.app$/;
+
 app.use(cors({
   origin: (origin, cb) => {
-    // Allow server-to-server requests (no origin) and any listed origin
-    if (!origin || _allowedOrigins.includes(origin)) return cb(null, true);
+    // Allow server-to-server requests (no origin), any explicitly listed origin,
+    // or any Vercel preview deployment URL for this project.
+    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin)) {
+      return cb(null, true);
+    }
     cb(new Error(`CORS: origin ${origin} not allowed`));
   },
   credentials: true,

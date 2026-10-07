@@ -1,6 +1,19 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import api from '../../utils/api'
-import { MessageSquare, Send, ChevronLeft, Plus, Users } from 'lucide-react'
+import { MessageSquare, Send, ChevronLeft, Plus, Users, Paperclip, SmilePlus, CornerUpLeft, X } from 'lucide-react'
+
+const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+function isImageUrl(url, name) {
+  return /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(url || '') || /\.(jpg|jpeg|png|webp|gif)$/i.test(name || '')
+}
+function groupReactions(raw, myId) {
+  const map = {}
+  for (const r of (raw || [])) {
+    if (!map[r.emoji]) map[r.emoji] = []
+    map[r.emoji].push(r.user_id)
+  }
+  return Object.entries(map).map(([emoji, users]) => ({ emoji, count: users.length, hasMe: users.includes(myId) }))
+}
 
 function fmtTime(ts) {
   if (!ts) return ''
@@ -92,9 +105,15 @@ function GroupChat({ group, onBack }) {
   const [messages, setMessages] = useState([])
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [myId, setMyId] = useState(null)
+  const [replyTo, setReplyTo] = useState(null)
+  const [attachFile, setAttachFile] = useState(null)
+  const [hoverId, setHoverId] = useState(null)
+  const [emojiTargetId, setEmojiTargetId] = useState(null)
   const bottomRef = useRef(null)
   const inputRef = useRef(null)
+  const fileRef = useRef(null)
 
   const load = useCallback(async () => {
     try {
@@ -114,14 +133,44 @@ function GroupChat({ group, onBack }) {
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
   useEffect(() => { inputRef.current?.focus() }, [])
 
+  const handleFile = (e) => {
+    const file = e.target.files[0]
+    if (!file) return
+    const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null
+    setAttachFile({ file, preview, name: file.name })
+    e.target.value = ''
+  }
+
+  const uploadPending = async () => {
+    if (!attachFile) return { url: null, name: null }
+    setUploading(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', attachFile.file)
+      const r = await api.post('/chat/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+      return { url: r.data.url, name: r.data.name }
+    } catch { return null } finally { setUploading(false) }
+  }
+
+  const toggleReaction = async (messageId, emoji) => {
+    try {
+      await api.post('/chat/reactions', { message_id: messageId, message_type: 'group', emoji })
+      await load()
+    } catch {}
+  }
+
   const send = async () => {
-    if (!draft.trim() || sending) return
+    if ((!draft.trim() && !attachFile) || sending || uploading) return
     setSending(true)
     const body = draft.trim(); setDraft('')
-    const temp = { id: `tmp-${Date.now()}`, from_user_id: myId, body, created_at: new Date().toISOString(), first_name: 'You', last_name: '', role: 'parent' }
+    const file = attachFile; setAttachFile(null)
+    const reply = replyTo; setReplyTo(null)
+    let att = { url: null, name: null }
+    if (file) { att = await uploadPending(); if (!att) { setDraft(body); setAttachFile(file); setReplyTo(reply); setSending(false); return } }
+    const temp = { id: `tmp-${Date.now()}`, from_user_id: myId, body, attachment_url: att.url, attachment_name: att.name, created_at: new Date().toISOString(), first_name: 'You', last_name: '', role: 'parent', reactions: [] }
     setMessages(m => [...m, temp])
     try {
-      await api.post(`/chat/groups/${group.id}/messages`, { body })
+      await api.post(`/chat/groups/${group.id}/messages`, { body: body || undefined, reply_to_id: reply?.id, attachment_url: att.url, attachment_name: att.name })
       await load()
     } catch { setMessages(m => m.filter(x => x.id !== temp.id)); setDraft(body) }
     finally { setSending(false) }
@@ -144,7 +193,7 @@ function GroupChat({ group, onBack }) {
       </div>
 
       <div className="card" style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
           {messages.length === 0 && (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', fontSize: 13 }}>
               Be the first to say something 👋
@@ -156,23 +205,75 @@ function GroupChat({ group, onBack }) {
             const showTime = !prev || (new Date(m.created_at) - new Date(prev.created_at)) > 300000
             const showSender = !isMe && (!prev || prev.from_user_id !== m.from_user_id || showTime)
             const senderName = m.first_name ? `${m.first_name} ${m.last_name || ''}`.trim() : 'Staff'
+            const rxns = groupReactions(m.reactions, myId)
+            const isHovered = hoverId === m.id
+            const showEmojiPicker = emojiTargetId === m.id
             return (
-              <div key={m.id}>
+              <div key={m.id} onMouseEnter={() => setHoverId(m.id)} onMouseLeave={() => { setHoverId(null); setEmojiTargetId(null) }}>
                 {showTime && (
-                  <div style={{ textAlign: 'center', fontSize: 10, color: 'var(--muted)', margin: '6px 0' }}>{fmtTime(m.created_at)}</div>
+                  <div style={{ textAlign: 'center', fontSize: 10, color: 'var(--muted)', margin: '8px 0 4px' }}>{fmtTime(m.created_at)}</div>
                 )}
                 {showSender && (
                   <div style={{ fontSize: 10, color: '#0D9488', fontWeight: 700, marginBottom: 2, marginLeft: 2 }}>{senderName}</div>
                 )}
-                <div style={{ display: 'flex', justifyContent: isMe ? 'flex-end' : 'flex-start' }}>
-                  <div style={{
-                    maxWidth: '78%', padding: '8px 12px',
-                    borderRadius: isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
-                    background: isMe ? 'linear-gradient(135deg,#0D9488,#0891B2)' : 'var(--bg)',
-                    color: isMe ? '#fff' : 'var(--ink)',
-                    border: isMe ? 'none' : '1px solid var(--border)',
-                    fontSize: 13, lineHeight: 1.45, wordBreak: 'break-word',
-                  }}>{m.body}</div>
+                <div style={{ display: 'flex', justifyContent: isMe ? 'flex-end' : 'flex-start', alignItems: 'flex-end', gap: 4, position: 'relative' }}>
+                  {isHovered && !m.id.toString().startsWith('tmp') && (
+                    <div style={{ order: isMe ? 0 : 2, display: 'flex', gap: 2, marginBottom: 4 }}>
+                      {showEmojiPicker && (
+                        <div style={{ position: 'absolute', [isMe ? 'right' : 'left']: 0, bottom: '100%', background: '#fff', border: '1px solid var(--border)', borderRadius: 20, padding: '5px 8px', display: 'flex', gap: 2, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 10 }}>
+                          {QUICK_EMOJIS.map(e => (
+                            <button key={e} onClick={() => { toggleReaction(m.id, e); setEmojiTargetId(null) }}
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 17, padding: '2px 3px', borderRadius: 6, lineHeight: 1 }}>
+                              {e}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <button onClick={() => setEmojiTargetId(showEmojiPicker ? null : m.id)}
+                        style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 8, padding: '3px 6px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--muted)' }}>
+                        <SmilePlus size={13} strokeWidth={2} />
+                      </button>
+                      <button onClick={() => { setReplyTo({ id: m.id, body: m.body || (m.attachment_name ? `📎 ${m.attachment_name}` : ''), senderName: isMe ? 'You' : senderName }); inputRef.current?.focus() }}
+                        style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 8, padding: '3px 6px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--muted)' }}>
+                        <CornerUpLeft size={13} strokeWidth={2} />
+                      </button>
+                    </div>
+                  )}
+                  <div style={{ order: 1, maxWidth: '78%' }}>
+                    <div style={{
+                      padding: '8px 12px',
+                      borderRadius: isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                      background: isMe ? 'linear-gradient(135deg,#0D9488,#0891B2)' : 'var(--bg)',
+                      color: isMe ? '#fff' : 'var(--ink)',
+                      border: isMe ? 'none' : '1px solid var(--border)',
+                      fontSize: 13, lineHeight: 1.45, wordBreak: 'break-word',
+                    }}>
+                      {m.reply_to_id && m.reply_body && (
+                        <div style={{ borderLeft: `3px solid ${isMe ? 'rgba(255,255,255,.45)' : '#0D9488'}`, paddingLeft: 8, marginBottom: 6, fontSize: 11, opacity: .8, lineHeight: 1.3 }}>
+                          <div style={{ fontWeight: 700, marginBottom: 1 }}>{m.reply_first_name} {m.reply_last_name}</div>
+                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{m.reply_body}</div>
+                        </div>
+                      )}
+                      {m.attachment_url && (
+                        isImageUrl(m.attachment_url, m.attachment_name)
+                          ? <img src={m.attachment_url} alt={m.attachment_name || 'image'} style={{ maxWidth: '100%', borderRadius: 8, display: 'block', marginBottom: m.body ? 6 : 0, cursor: 'pointer' }} onClick={() => window.open(m.attachment_url, '_blank')} />
+                          : <a href={m.attachment_url} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px', borderRadius: 8, background: isMe ? 'rgba(255,255,255,.15)' : 'var(--bg)', textDecoration: 'none', color: isMe ? '#fff' : 'var(--ink)', fontSize: 12, marginBottom: m.body ? 6 : 0 }}>
+                              <span>📎</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}>{m.attachment_name || 'File'}</span>
+                            </a>
+                      )}
+                      {m.body && <span>{m.body}</span>}
+                    </div>
+                    {rxns.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 3, justifyContent: isMe ? 'flex-end' : 'flex-start' }}>
+                        {rxns.map(r => (
+                          <button key={r.emoji} onClick={() => toggleReaction(m.id, r.emoji)}
+                            style={{ background: r.hasMe ? '#F0FDFA' : '#fff', border: `1px solid ${r.hasMe ? '#5EEAD4' : 'var(--border)'}`, borderRadius: 10, padding: '2px 7px', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 3, color: r.hasMe ? '#0D9488' : 'var(--muted)' }}>
+                            {r.emoji} <span style={{ fontWeight: 700 }}>{r.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )
@@ -180,27 +281,45 @@ function GroupChat({ group, onBack }) {
           <div ref={bottomRef} />
         </div>
 
-        <div style={{ padding: '10px 12px', borderTop: '1px solid var(--border)', display: 'flex', gap: 8 }}>
+        {replyTo && (
+          <div style={{ borderTop: '1px solid var(--border)', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: 8, background: '#F0FDFA' }}>
+            <CornerUpLeft size={13} style={{ color: '#0D9488', flexShrink: 0 }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#0D9488' }}>{replyTo.senderName}</div>
+              <div style={{ fontSize: 11, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{replyTo.body}</div>
+            </div>
+            <button onClick={() => setReplyTo(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: 2, display: 'flex' }}><X size={14} /></button>
+          </div>
+        )}
+
+        {attachFile && (
+          <div style={{ borderTop: '1px solid var(--border)', padding: '7px 12px', display: 'flex', alignItems: 'center', gap: 8, background: '#fff' }}>
+            {attachFile.preview
+              ? <img src={attachFile.preview} alt="" style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, flexShrink: 0 }} />
+              : <div style={{ width: 44, height: 44, borderRadius: 6, background: '#F0FDFA', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flexShrink: 0 }}>📎</div>
+            }
+            <div style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachFile.name}</div>
+            <button onClick={() => setAttachFile(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: 2, display: 'flex' }}><X size={14} /></button>
+          </div>
+        )}
+
+        <div style={{ padding: '10px 12px', borderTop: '1px solid var(--border)', display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+          <input type="file" ref={fileRef} accept="image/*,.pdf" style={{ display: 'none' }} onChange={handleFile} />
+          <button onClick={() => fileRef.current?.click()}
+            style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 9px', cursor: 'pointer', color: 'var(--muted)', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+            <Paperclip size={15} strokeWidth={2} />
+          </button>
           <input
             ref={inputRef}
             value={draft}
             onChange={e => setDraft(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             placeholder="Type a message..."
-            style={{
-              flex: 1, border: '1px solid var(--border)', borderRadius: 10,
-              padding: '9px 13px', fontSize: 13, outline: 'none',
-              background: 'var(--bg)', color: 'var(--ink)',
-            }}
+            style={{ flex: 1, border: '1px solid var(--border)', borderRadius: 10, padding: '9px 13px', fontSize: 13, outline: 'none', background: 'var(--bg)', color: 'var(--ink)' }}
           />
-          <button onClick={send} disabled={!draft.trim() || sending}
-            style={{
-              background: draft.trim() ? '#0D9488' : 'var(--border)',
-              border: 'none', borderRadius: 10, padding: '0 14px',
-              color: '#fff', cursor: draft.trim() ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center',
-            }}>
-            <Send size={16} strokeWidth={2} />
+          <button onClick={send} disabled={(!draft.trim() && !attachFile) || sending || uploading}
+            style={{ background: (draft.trim() || attachFile) && !sending && !uploading ? '#0D9488' : 'var(--border)', border: 'none', borderRadius: 10, padding: '0 13px', height: 38, color: '#fff', cursor: (draft.trim() || attachFile) && !sending && !uploading ? 'pointer' : 'default', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+            {uploading ? <span style={{ fontSize: 10 }}>⏳</span> : <Send size={16} strokeWidth={2} />}
           </button>
         </div>
       </div>

@@ -90,11 +90,12 @@ export default function TeacherHomework() {
 
   const saveSubmission = async (homeworkId, studentId) => {
     const edit = submissionEdits[studentId]
+    if (!edit) return
     try {
       await api.put(`/homework/${homeworkId}/submissions/${studentId}`, edit)
       toast.success('Saved')
-    } catch {
-      toast.error('Failed to save')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to save')
     }
   }
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check, Plus, Trash2 } from 'lucide-react'
+import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check, Plus, Trash2, UsersRound } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
@@ -34,6 +34,14 @@ export default function Fees() {
   const [invoiceStudentSearch, setInvoiceStudentSearch] = useState('')
   const [showInvoiceStudentList, setShowInvoiceStudentList] = useState(false)
   const [generating, setGenerating] = useState(false)
+  // Family invoice
+  const [showFamilyForm, setShowFamilyForm] = useState(false)
+  const [familySearch, setFamilySearch] = useState('')
+  const [familyParents, setFamilyParents] = useState([])
+  const [familySearching, setFamilySearching] = useState(false)
+  const [showFamilyParentList, setShowFamilyParentList] = useState(false)
+  const [selectedParent, setSelectedParent] = useState(null)
+
   // Edit invoice modal
   const [editModalInv, setEditModalInv] = useState(null)
   const [editModalItems, setEditModalItems] = useState([])
@@ -290,6 +298,24 @@ export default function Fees() {
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to reverse payment') }
   }
 
+  const searchFamilyParents = async (q) => {
+    setFamilySearch(q)
+    setSelectedParent(null)
+    if (!q.trim()) { setFamilyParents([]); return }
+    setFamilySearching(true)
+    try {
+      const r = await api.get('/fees/parents/search', { params: { q } })
+      setFamilyParents(r.data)
+      setShowFamilyParentList(true)
+    } catch { setFamilyParents([]) }
+    finally { setFamilySearching(false) }
+  }
+
+  const handleFamilyPdf = () => {
+    if (!selectedParent) return
+    previewPdf(`/fees/family/${selectedParent.id}/pdf`, `family-statement-${selectedParent.last_name}.pdf`)
+  }
+
   const openEditStructure = (s) => {
     setEditStructure(s)
     setEditStructureForm({ fee_type: s.fee_type, amount: String(parseFloat(s.amount)) })
@@ -331,10 +357,71 @@ export default function Fees() {
       <div className="card mb-4">
         <div className="card-header">
           <span className="card-title">Generate Invoices</span>
-          <button className="btn btn-primary btn-sm" onClick={() => setShowInvoiceForm(!showInvoiceForm)}>
-            <FileText size={14} strokeWidth={2} /> {showInvoiceForm ? 'Cancel' : 'New Invoice'}
-          </button>
+          <div className="flex gap-2">
+            <button
+              className={`btn btn-sm ${showFamilyForm ? 'btn-secondary' : 'btn-ghost'}`}
+              onClick={() => { setShowFamilyForm(!showFamilyForm); setShowInvoiceForm(false) }}
+            >
+              <UsersRound size={14} strokeWidth={2} /> Family Statement
+            </button>
+            <button className="btn btn-primary btn-sm" onClick={() => { setShowInvoiceForm(!showInvoiceForm); setShowFamilyForm(false) }}>
+              <FileText size={14} strokeWidth={2} /> {showInvoiceForm ? 'Cancel' : 'New Invoice'}
+            </button>
+          </div>
         </div>
+
+        {showFamilyForm && (
+          <div className="card-body" style={{ borderTop: '1px solid var(--border)' }}>
+            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>
+              Search for a parent to generate a combined outstanding fee statement for all their children.
+            </p>
+            <div className="form-group" style={{ position: 'relative', maxWidth: 420 }}>
+              <label className="form-label">Parent Name</label>
+              <input
+                className="form-control"
+                placeholder="Type parent's name…"
+                autoComplete="off"
+                value={familySearch}
+                onFocus={() => familyParents.length > 0 && setShowFamilyParentList(true)}
+                onBlur={() => setTimeout(() => setShowFamilyParentList(false), 150)}
+                onChange={e => searchFamilyParents(e.target.value)}
+              />
+              {familySearching && (
+                <span style={{ position: 'absolute', right: 12, top: 34, fontSize: 11, color: 'var(--muted)' }}>Searching…</span>
+              )}
+              {showFamilyParentList && familyParents.length > 0 && (
+                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,.12)', maxHeight: 220, overflowY: 'auto', marginTop: 2 }}>
+                  {familyParents.map(p => (
+                    <div
+                      key={p.id}
+                      onMouseDown={() => { setSelectedParent(p); setFamilySearch(`${p.first_name} ${p.last_name}`); setShowFamilyParentList(false) }}
+                      style={{ padding: '9px 14px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' }}
+                      onMouseEnter={e => e.currentTarget.style.background = 'var(--bg)'}
+                      onMouseLeave={e => e.currentTarget.style.background = 'var(--card)'}
+                    >
+                      <span style={{ fontWeight: 600, color: 'var(--ink)' }}>{p.first_name} {p.last_name}</span>
+                      <span style={{ marginLeft: 10, fontSize: 11, color: 'var(--muted)' }}>{p.child_count} child{p.child_count !== '1' ? 'ren' : ''}</span>
+                      {p.email && <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--muted)' }}>· {p.email}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {selectedParent && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
+                <div style={{ padding: '8px 14px', background: 'var(--blue-l)', borderRadius: 8, fontSize: 13, color: 'var(--blue)' }}>
+                  <strong>{selectedParent.first_name} {selectedParent.last_name}</strong>
+                  {' — '}{selectedParent.child_count} child{selectedParent.child_count !== '1' ? 'ren' : ''}
+                  {selectedParent.email ? ` · ${selectedParent.email}` : ''}
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={handleFamilyPdf}>
+                  <Eye size={13} strokeWidth={2} /> Preview Statement
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {showInvoiceForm && (
           <div className="card-body">
             {/* Mode toggle */}

@@ -11,7 +11,7 @@ router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
     const today = new Date().toISOString().split('T')[0];
 
     const [students, staff, fees, feeByGrade, attendance, notices, admissions] = await Promise.all([
-      pool.query('SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE is_active) as active FROM students WHERE school_id=$1', [school_id]),
+      pool.query('SELECT COUNT(*) FILTER (WHERE is_active) as total, COUNT(*) FILTER (WHERE is_active) as active FROM students WHERE school_id=$1', [school_id]),
       pool.query('SELECT COUNT(*) as total FROM staff WHERE school_id=$1 AND is_active=true', [school_id]),
       pool.query(`SELECT COALESCE(SUM(amount_due),0) as billed, COALESCE(SUM(amount_paid),0) as collected FROM fee_invoices fi JOIN students s ON s.id=fi.student_id WHERE s.school_id=$1`, [school_id]),
       pool.query(`

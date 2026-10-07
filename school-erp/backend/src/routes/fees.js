@@ -357,18 +357,21 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
     try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
 
+    const textX = marginX + 68;
+    const textW = contentW - 68;
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
-      .text(inv.school_name, marginX + 68, 28, { width: contentW - 68 });
+      .text(inv.school_name, textX, 20, { width: textW, lineBreak: false });
     if (inv.school_address) {
-      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7)
-        .text(inv.school_address, marginX + 68, 50, { width: contentW - 68 });
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.75)
+        .text(inv.school_address, textX, 46, { width: textW, lineBreak: false });
     }
     const contactLine = [inv.school_phone, inv.school_email].filter(Boolean).join('   ·   ');
     if (contactLine) {
-      doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF', 0.5)
-        .text(contactLine, marginX + 68, 64, { width: contentW - 68 });
+      doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF', 0.6)
+        .text(contactLine, textX, 61, { width: textW, lineBreak: false });
     }
-    doc.font('Helvetica-Bold').fontSize(11).fillColor('#93C5FD').text('INVOICE', marginX + 68, 80);
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
+      .text('INVOICE', textX, 80, { width: textW, lineBreak: false });
 
     doc.y = bannerH + 24;
 
@@ -384,8 +387,8 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const col1 = marginX + 16, col2 = marginX + contentW / 3 + 8, col3 = marginX + (contentW / 3) * 2 + 8;
     const colW = contentW / 3 - 24;
     field('Invoice No', invoiceNo, col1, metaY + 12, colW);
-    field('Issue Date', new Date(inv.created_at).toLocaleDateString('en-ZM', { day: 'numeric', month: 'long', year: 'numeric' }), col2, metaY + 12, colW);
-    field('Due Date', inv.due_date ? new Date(inv.due_date).toLocaleDateString('en-ZM', { day: 'numeric', month: 'long', year: 'numeric' }) : 'On receipt', col3, metaY + 12, colW);
+    field('Issue Date', new Date(inv.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), col2, metaY + 12, colW);
+    field('Due Date', inv.due_date ? new Date(inv.due_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'On receipt', col3, metaY + 12, colW);
     field('Term', inv.term_name || '—', col1, metaY + 42, colW);
     field('Status', inv.status.toUpperCase(), col2, metaY + 42, colW);
 
@@ -424,11 +427,13 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const totalsX = marginX + contentW * 0.55;
     const totalsW = contentW * 0.45;
     const totRow = (label, val, bold, color) => {
+      const rowY = doc.y;
+      const lineH = doc.currentLineHeight();
       doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor(color || BRAND.slate);
-      doc.text(label, totalsX, doc.y, { width: totalsW * 0.5 });
+      doc.text(label, totalsX, rowY, { width: totalsW * 0.5, lineBreak: false });
       doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fillColor(color || BRAND.navy);
-      doc.text(val, totalsX + totalsW * 0.5, doc.y - doc.currentLineHeight() - 2, { width: totalsW * 0.5, align: 'right' });
-      doc.moveDown(0.3);
+      doc.text(val, totalsX + totalsW * 0.5, rowY, { width: totalsW * 0.5, align: 'right', lineBreak: false });
+      doc.y = rowY + lineH + 5;
     };
     doc.moveDown(0.5);
     totRow('Amount Due:', `K ${parseFloat(inv.amount_due).toLocaleString()}`, false);
@@ -461,9 +466,12 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
       doc.y = pdBoxTop + 10;
 
       for (const [label, value] of pdItems) {
-        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted).text(label + ':', marginX + 12, doc.y, { width: contentW * 0.35, continued: false });
-        doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy).text(value, marginX + contentW * 0.38, doc.y - doc.currentLineHeight() - 1, { width: contentW * 0.6 });
-        doc.y += 18;
+        const rowY = doc.y;
+        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+          .text(label + ':', marginX + 12, rowY, { width: contentW * 0.35, lineBreak: false });
+        doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy)
+          .text(value, marginX + contentW * 0.38, rowY, { width: contentW * 0.6, lineBreak: false });
+        doc.y = rowY + 18;
       }
 
       if (inv.payment_instructions) {
@@ -979,24 +987,28 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
       { label: outstanding > 0 ? 'Outstanding Balance' : 'Balance', value: outstanding, bold: true, accent: outstanding > 0 ? '#DC2626' : '#059669' },
     ];
     const sumRowH = 26;
-    const sumLabelX = marginX + contentW * 0.55;
-    const sumValW = contentW * 0.45 - 16;
+    // Summary section occupies the right half of the content area
+    const sumSectionX = marginX + contentW * 0.50;
+    const sumSectionW = contentW * 0.50;
+    const sumLabelW   = sumSectionW * 0.58;
+    const sumValueX   = sumSectionX + sumLabelW;
+    const sumValueW   = sumSectionW * 0.42 - 8; // ends just inside right margin
 
     summaryRows.forEach((row, idx) => {
       const sy = summaryY + idx * sumRowH;
       if (idx > 0) {
         doc.strokeColor(BRAND.border).opacity(0.5)
-          .moveTo(sumLabelX - 8, sy).lineTo(marginX + contentW, sy).stroke();
+          .moveTo(sumSectionX - 8, sy).lineTo(marginX + contentW, sy).stroke();
         doc.opacity(1);
       }
       doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
         .fontSize(row.bold ? 11 : 10)
         .fillColor(row.accent || (row.muted ? BRAND.muted : BRAND.navy))
-        .text(row.label, sumLabelX, sy + 7, { width: contentW * 0.27 });
+        .text(row.label, sumSectionX, sy + 7, { width: sumLabelW, lineBreak: false });
       doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
         .fontSize(row.bold ? 11 : 10)
         .fillColor(row.accent || (row.muted ? BRAND.muted : BRAND.navy))
-        .text(`K ${Math.abs(row.value).toLocaleString()}`, sumLabelX + contentW * 0.27, sy + 7, { width: sumValW, align: 'right' });
+        .text(`K ${Math.abs(row.value).toLocaleString()}`, sumValueX, sy + 7, { width: sumValueW, align: 'right', lineBreak: false });
     });
 
     doc.y = summaryY + summaryRows.length * sumRowH + 14;
@@ -1186,6 +1198,243 @@ router.delete('/payments/:id', authorize('admin','super_admin'), async (req, res
     res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();
+  }
+});
+
+// GET /api/fees/parents/search?q= — find parents in this school by name
+router.get('/parents/search', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim();
+    const result = await pool.query(`
+      SELECT DISTINCT p.id, p.first_name, p.last_name, p.email, p.phone,
+             COUNT(DISTINCT psl.student_id) AS child_count
+      FROM parents p
+      JOIN parent_student_links psl ON psl.parent_id = p.id
+      JOIN students s ON s.id = psl.student_id
+      WHERE s.school_id = $1
+        AND ($2 = '' OR (p.first_name || ' ' || p.last_name) ILIKE $3)
+      GROUP BY p.id, p.first_name, p.last_name, p.email, p.phone
+      ORDER BY p.last_name, p.first_name
+      LIMIT 15
+    `, [req.user.school_id, q, `%${q}%`]);
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/fees/family/:parentId/pdf — combined outstanding fee statement for all children of a parent
+router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+  try {
+    // Parent + school info (join through a child to get school)
+    const parentRes = await pool.query(`
+      SELECT DISTINCT p.id, p.first_name, p.last_name, p.email, p.phone,
+             sc.name AS school_name, sc.address AS school_address,
+             sc.phone AS school_phone, sc.email AS school_email
+      FROM parents p
+      JOIN parent_student_links psl ON psl.parent_id = p.id
+      JOIN students s ON s.id = psl.student_id
+      JOIN schools sc ON sc.id = s.school_id
+      WHERE p.id = $1 AND s.school_id = $2
+      LIMIT 1
+    `, [req.params.parentId, req.user.school_id]);
+
+    const parent = parentRes.rows[0];
+    if (!parent) return res.status(404).json({ error: 'Parent not found' });
+
+    // All children of this parent enrolled in this school
+    const childrenRes = await pool.query(`
+      SELECT s.id, s.first_name, s.last_name, s.student_number,
+             c.name AS class_name, gl.name AS grade_name
+      FROM students s
+      JOIN parent_student_links psl ON psl.student_id = s.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE psl.parent_id = $1 AND s.school_id = $2 AND s.is_active = true
+      ORDER BY s.last_name, s.first_name
+    `, [req.params.parentId, req.user.school_id]);
+
+    if (childrenRes.rows.length === 0) {
+      return res.status(404).json({ error: 'No children found for this parent' });
+    }
+
+    // For each child, fetch outstanding invoices with their line items
+    const childData = [];
+    for (const child of childrenRes.rows) {
+      const invRes = await pool.query(`
+        SELECT fi.id, fi.fee_type, fi.amount_due, fi.amount_paid, fi.status,
+               fi.due_date, t.name AS term_name,
+               (fi.amount_due - fi.amount_paid) AS balance
+        FROM fee_invoices fi
+        LEFT JOIN terms t ON t.id = fi.term_id
+        WHERE fi.student_id = $1 AND fi.status != 'paid'
+        ORDER BY fi.created_at DESC
+      `, [child.id]);
+
+      const invoices = [];
+      for (const inv of invRes.rows) {
+        const itemsRes = await pool.query(
+          'SELECT description, amount FROM fee_invoice_items WHERE invoice_id = $1 ORDER BY sort_order, created_at',
+          [inv.id]
+        );
+        const items = itemsRes.rows.length > 0
+          ? itemsRes.rows
+          : [{ description: inv.fee_type, amount: inv.amount_due }];
+        invoices.push({ ...inv, items });
+      }
+      if (invoices.length > 0) childData.push({ ...child, invoices });
+    }
+
+    if (childData.length === 0) {
+      return res.status(404).json({ error: 'No outstanding invoices found for any child of this parent' });
+    }
+
+    const grandTotal = childData.reduce((sum, c) =>
+      sum + c.invoices.reduce((s, inv) => s + parseFloat(inv.balance), 0), 0);
+
+    const totalInvoices = childData.reduce((s, c) => s + c.invoices.length, 0);
+    const statementNo = `FAM-${new Date().getFullYear()}-${parent.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${statementNo}.pdf"`);
+
+    const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    doc.pipe(res);
+
+    const pageW = doc.page.width;
+    const marginX = 50;
+    const contentW = pageW - marginX * 2;
+
+    // ── Header banner ───────────────────────────────────────────
+    const bannerH = 110;
+    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
+    doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
+    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
+
+    const hTextX = marginX + 68;
+    const hTextW = contentW - 68;
+    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
+      .text(parent.school_name, hTextX, 20, { width: hTextW, lineBreak: false });
+    if (parent.school_address) {
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.75)
+        .text(parent.school_address, hTextX, 46, { width: hTextW, lineBreak: false });
+    }
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
+      .text('FAMILY FEE STATEMENT', hTextX, 80, { width: hTextW, lineBreak: false });
+
+    doc.y = bannerH + 24;
+
+    // ── Statement meta card ─────────────────────────────────────
+    const metaY = doc.y;
+    const metaH = 56;
+    doc.roundedRect(marginX, metaY, contentW, metaH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
+    const mf = (label, value, x, y, w) => {
+      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.5, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w, lineBreak: false });
+    };
+    const mCol1 = marginX + 16, mCol2 = marginX + contentW / 3 + 8, mCol3 = marginX + (contentW / 3) * 2 + 8;
+    const mColW = contentW / 3 - 24;
+    mf('Statement No', statementNo, mCol1, metaY + 12, mColW);
+    mf('Date Issued', new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), mCol2, metaY + 12, mColW);
+    mf('Children', `${childData.length} of ${childrenRes.rows.length} with balance`, mCol3, metaY + 12, mColW);
+
+    doc.y = metaY + metaH + 16;
+
+    // ── Billed to ───────────────────────────────────────────────
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
+      .text('BILLED TO', marginX, doc.y, { characterSpacing: 0.5, lineBreak: false });
+    doc.moveDown(0.3);
+    doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+      .text(`${parent.first_name} ${parent.last_name}`);
+    const contactParts = [parent.email, parent.phone].filter(Boolean);
+    if (contactParts.length) {
+      doc.font('Helvetica').fontSize(10).fillColor(BRAND.slate)
+        .text(contactParts.join('   ·   '));
+    }
+    doc.moveDown(0.8);
+
+    // ── Per-child sections ──────────────────────────────────────
+    for (const child of childData) {
+      // Page break guard (leave 160pt for child header + at least one row + footer)
+      if (doc.y > doc.page.height - 180) { doc.addPage(); doc.y = 40; }
+
+      const childY = doc.y;
+      // Child header bar (light indigo)
+      doc.rect(marginX, childY, contentW, 26).fill('#E0E7FF');
+      doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
+        .text(`${child.first_name} ${child.last_name}`, marginX + 12, childY + 7, { width: contentW * 0.55, lineBreak: false });
+      const childMeta = [child.student_number, child.grade_name, child.class_name].filter(Boolean).join(' · ');
+      doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+        .text(childMeta, marginX + contentW * 0.55, childY + 8, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
+
+      let rc = childY + 26;
+
+      for (const inv of child.invoices) {
+        // Invoice sub-header
+        const invLabel = [inv.term_name, inv.fee_type].filter(Boolean).join(' — ');
+        doc.rect(marginX, rc, contentW, 20).fill(BRAND.navy);
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#FFFFFF')
+          .text(invLabel.toUpperCase(), marginX + 12, rc + 6, { width: contentW * 0.65, lineBreak: false });
+        const statusColor = inv.status === 'partial' ? '#FCD34D' : '#FCA5A5';
+        doc.font('Helvetica-Bold').fontSize(8).fillColor(statusColor)
+          .text(inv.status.toUpperCase(), marginX + contentW * 0.65, rc + 6, { width: contentW * 0.35 - 12, align: 'right', lineBreak: false });
+        rc += 20;
+
+        // Line items
+        inv.items.forEach((item, idx) => {
+          const rowH = 26;
+          const bg = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
+          doc.rect(marginX, rc, contentW, rowH).fillAndStroke(bg, BRAND.border);
+          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+            .text(item.description, marginX + 12, rc + 7, { width: contentW * 0.65, lineBreak: false });
+          doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+            .text(`K ${parseFloat(item.amount).toLocaleString()}`, marginX + contentW * 0.65, rc + 7, { width: contentW * 0.35 - 12, align: 'right', lineBreak: false });
+          rc += rowH;
+        });
+
+        // Invoice balance row
+        const invBalance = parseFloat(inv.balance);
+        doc.rect(marginX, rc, contentW, 22).fill('#EEF2FF');
+        doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+          .text(`Paid: K ${parseFloat(inv.amount_paid).toLocaleString()}`, marginX + 12, rc + 6, { lineBreak: false });
+        doc.font('Helvetica-Bold').fontSize(10).fillColor(invBalance > 0 ? BRAND.red : BRAND.green)
+          .text(`Balance: K ${invBalance.toLocaleString()}`, marginX + contentW * 0.55, rc + 6, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
+        rc += 22;
+      }
+
+      doc.y = rc + 14;
+    }
+
+    // ── Grand total banner ──────────────────────────────────────
+    if (doc.y > doc.page.height - 100) { doc.addPage(); doc.y = 40; }
+    const gtY = doc.y;
+    doc.roundedRect(marginX, gtY, contentW, 56, 8).fill(BRAND.navy);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#FFFFFF').opacity(0.6)
+      .text('TOTAL OUTSTANDING — ALL CHILDREN', marginX + 20, gtY + 11, { lineBreak: false });
+    doc.opacity(1).font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF')
+      .text(`K ${grandTotal.toLocaleString()}`, marginX + 20, gtY + 24, { lineBreak: false });
+    doc.font('Helvetica').fontSize(10).fillColor('#93C5FD')
+      .text(
+        `${childData.length} student${childData.length !== 1 ? 's' : ''} · ${totalInvoices} invoice${totalInvoices !== 1 ? 's' : ''}`,
+        marginX + contentW * 0.55, gtY + 28,
+        { width: contentW * 0.45 - 16, align: 'right', lineBreak: false }
+      );
+
+    doc.y = gtY + 56 + 20;
+
+    // ── Footer ──────────────────────────────────────────────────
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
+      .text(
+        `Generated ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · Family fee statement · ${statementNo}`,
+        marginX, doc.y, { width: contentW, align: 'center', lineBreak: false }
+      );
+
+    doc.end();
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
   }
 });
 

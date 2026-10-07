@@ -6,7 +6,8 @@ router.use(authenticate);
 
 // GET /api/homework?class_id=&term_id=&subject_id=&type= — admin/teacher list
 router.get('/', async (req, res) => {
-  if (!['admin', 'super_admin', 'teacher'].includes(req.user.role)) {
+  const { role, base_portal } = req.user;
+  if (!['admin', 'super_admin', 'teacher'].includes(role) && !['admin', 'super_admin', 'teacher'].includes(base_portal)) {
     return res.status(403).json({ error: 'Forbidden' });
   }
   try {
@@ -105,7 +106,8 @@ router.get('/for-student/:studentId', requireStudentAccess('studentId'), async (
 
 // GET /api/homework/:id — detail with submissions (admin/teacher)
 router.get('/:id', async (req, res) => {
-  if (!['admin', 'super_admin', 'teacher'].includes(req.user.role)) {
+  const { role, base_portal } = req.user;
+  if (!['admin', 'super_admin', 'teacher'].includes(role) && !['admin', 'super_admin', 'teacher'].includes(base_portal)) {
     return res.status(403).json({ error: 'Forbidden' });
   }
   try {

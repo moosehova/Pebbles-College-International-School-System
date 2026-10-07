@@ -144,9 +144,21 @@ router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
 
 router.delete('/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    await pool.query('DELETE FROM classes WHERE id=$1 AND school_id=$2', [req.params.id, req.user.school_id]);
+    // Block deletion if students are still enrolled
+    const enrolled = await pool.query(
+      `SELECT COUNT(*) FROM enrollments WHERE class_id = $1 AND status = 'active'`,
+      [req.params.id]
+    );
+    if (parseInt(enrolled.rows[0].count) > 0) {
+      return res.status(409).json({ error: 'Cannot delete — this class has active students enrolled. Remove or transfer students first.' });
+    }
+    const result = await pool.query('DELETE FROM classes WHERE id=$1 AND school_id=$2 RETURNING id', [req.params.id, req.user.school_id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Class not found' });
     res.json({ message: 'Class removed' });
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    if (err.code === '23503') return res.status(409).json({ error: 'Cannot delete — other records (grades, timetable, fees) still reference this class.' });
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
 router.get('/:id/students', async (req, res) => {

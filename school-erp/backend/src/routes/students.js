@@ -41,9 +41,21 @@ router.get('/', async (req, res) => {
     params.push(limit, offset);
 
     const result = await pool.query(query, params);
-    const countResult = await pool.query('SELECT COUNT(*) FROM students WHERE school_id = $1', [req.user.school_id]);
 
-    res.json({ students: result.rows, total: parseInt(countResult.rows[0].count), page: parseInt(page), limit: parseInt(limit) });
+    // Build a count query matching the same filters (without LIMIT/OFFSET)
+    let countQuery = `SELECT COUNT(*) FROM students s
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE s.school_id = $1`;
+    const countParams = [req.user.school_id];
+    if (search) { countParams.push(`%${search}%`); countQuery += ` AND (s.first_name ILIKE $${countParams.length} OR s.last_name ILIKE $${countParams.length} OR s.student_number ILIKE $${countParams.length})`; }
+    if (grade) { countParams.push(grade); countQuery += ` AND gl.name = $${countParams.length}`; }
+    if (status) { countParams.push(status === 'active'); countQuery += ` AND s.is_active = $${countParams.length}`; }
+
+    const countResult = await pool.query(countQuery, countParams);
+
+    res.json({ students: result.rows, total: parseInt(countResult.rows[0].count), total_filtered: parseInt(countResult.rows[0].count), page: parseInt(page), limit: parseInt(limit) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });

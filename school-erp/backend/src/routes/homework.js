@@ -68,8 +68,8 @@ router.post('/', authorize('admin', 'super_admin', 'teacher'), async (req, res) 
 
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[homework list]', err);
+    res.status(500).json({ error: err.message || 'Server error' });
   }
 });
 
@@ -136,8 +136,8 @@ router.get('/:id', async (req, res) => {
 
     res.json({ ...hwRes.rows[0], submissions: subsRes.rows });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[homework detail]', err);
+    res.status(500).json({ error: err.message || 'Server error' });
   }
 });
 
@@ -172,6 +172,7 @@ router.delete('/:id', authorize('admin', 'super_admin', 'teacher'), async (req, 
 router.put('/:id/submissions/:studentId', authorize('admin', 'super_admin', 'teacher'), async (req, res) => {
   try {
     const { status, teacher_comment } = req.body;
+    if (!status) return res.status(400).json({ error: 'status is required' });
     const result = await pool.query(`
       INSERT INTO homework_submissions (homework_id, student_id, status, teacher_comment, reviewed_at)
       VALUES ($1,$2,$3,$4, CASE WHEN $3 = 'reviewed' THEN NOW() ELSE NULL END)
@@ -183,8 +184,8 @@ router.put('/:id/submissions/:studentId', authorize('admin', 'super_admin', 'tea
     `, [req.params.id, req.params.studentId, status, teacher_comment || null]);
     res.json(result.rows[0]);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[homework submission]', err);
+    res.status(500).json({ error: err.message || 'Server error' });
   }
 });
 

@@ -352,7 +352,7 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const contentW = pageW - marginX * 2;
 
     // ── Header banner ──────────────────────────────────────────
-    const bannerH = 125;
+    const bannerH = 115;
     doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
     doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
     try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
@@ -360,18 +360,17 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const textX = marginX + 68;
     const textW = contentW - 68;
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
-      .text(inv.school_name, textX, 18, { width: textW, lineBreak: false });
-    if (inv.school_address) {
-      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.75)
-        .text(inv.school_address, textX, 50, { width: textW, lineBreak: false });
+      .text(inv.school_name, textX, 16, { width: textW, lineBreak: false });
+
+    // Address + contact on one line, separated by dots
+    const subLine = [inv.school_address, inv.school_phone, inv.school_email].filter(Boolean).join('   ·   ');
+    if (subLine) {
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7)
+        .text(subLine, textX, 50, { width: textW, lineBreak: false });
     }
-    const contactLine = [inv.school_phone, inv.school_email].filter(Boolean).join('   ·   ');
-    if (contactLine) {
-      doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF', 0.6)
-        .text(contactLine, textX, 68, { width: textW, lineBreak: false });
-    }
+
     doc.font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
-      .text('INVOICE', textX, 92, { width: textW, lineBreak: false });
+      .text('INVOICE', textX, 80, { width: textW, lineBreak: false });
 
     doc.y = bannerH + 24;
 
@@ -1308,7 +1307,7 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
     const contentW = pageW - marginX * 2;
 
     // ── Header banner ───────────────────────────────────────────
-    const bannerH = 125;
+    const bannerH = 115;
     doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
     doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
     try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
@@ -1316,13 +1315,16 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
     const hTextX = marginX + 68;
     const hTextW = contentW - 68;
     doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
-      .text(parent.school_name, hTextX, 18, { width: hTextW, lineBreak: false });
-    if (parent.school_address) {
-      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.75)
-        .text(parent.school_address, hTextX, 50, { width: hTextW, lineBreak: false });
+      .text(parent.school_name, hTextX, 16, { width: hTextW, lineBreak: false });
+
+    const hSubLine = [parent.school_address, parent.school_phone, parent.school_email].filter(Boolean).join('   ·   ');
+    if (hSubLine) {
+      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7)
+        .text(hSubLine, hTextX, 50, { width: hTextW, lineBreak: false });
     }
+
     doc.font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
-      .text('FAMILY FEE STATEMENT', hTextX, 92, { width: hTextW, lineBreak: false });
+      .text('FAMILY FEE STATEMENT', hTextX, 80, { width: hTextW, lineBreak: false });
 
     doc.y = bannerH + 24;
 

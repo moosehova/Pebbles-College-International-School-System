@@ -1440,4 +1440,101 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
   }
 });
 
+// POST /api/fees/bulk-remind — send reminders to all parents with outstanding invoices
+router.post('/bulk-remind', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+  try {
+    // Find all outstanding invoices with parent contact info, grouped by student
+    const invoicesRes = await pool.query(`
+      SELECT
+        fi.id as invoice_id, fi.fee_type, fi.amount_due, fi.amount_paid, fi.due_date,
+        s.id as student_id, s.first_name, s.last_name, s.student_number,
+        sch.name as school_name
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      JOIN schools sch ON sch.id = s.school_id
+      WHERE s.school_id = $1
+        AND s.is_active = true
+        AND fi.amount_due - fi.amount_paid > 0
+        AND fi.status NOT IN ('paid', 'waived')
+      ORDER BY s.last_name, s.first_name, fi.fee_type
+    `, [req.user.school_id]);
+
+    if (invoicesRes.rows.length === 0) {
+      return res.json({ sent: 0, skipped: 0, failed: 0, message: 'No outstanding invoices found.' });
+    }
+
+    // Group invoices by student
+    const byStudent = {};
+    for (const row of invoicesRes.rows) {
+      if (!byStudent[row.student_id]) byStudent[row.student_id] = { ...row, invoices: [] };
+      byStudent[row.student_id].invoices.push(row);
+    }
+
+    let sent = 0, skipped = 0, failed = 0;
+
+    for (const studentData of Object.values(byStudent)) {
+      const { first_name, last_name, student_number, student_id, school_name, invoices } = studentData;
+      const studentName = `${first_name} ${last_name}`;
+
+      // Get parents for this student
+      const parentsRes = await pool.query(`
+        SELECT p.email, p.phone, p.first_name, p.last_name
+        FROM parents p JOIN parent_student_links psl ON psl.parent_id = p.id
+        WHERE psl.student_id = $1 AND (p.email IS NOT NULL OR p.phone IS NOT NULL)
+      `, [student_id]);
+
+      if (parentsRes.rows.length === 0) { skipped++; continue; }
+
+      const totalBalance = invoices.reduce((s, i) => s + (parseFloat(i.amount_due) - parseFloat(i.amount_paid)), 0);
+
+      const itemRows = invoices.map(i => {
+        const bal = parseFloat(i.amount_due) - parseFloat(i.amount_paid);
+        const due = i.due_date ? new Date(i.due_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+        return `<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:8px 12px;color:#475569;font-size:13px">${i.fee_type}</td><td style="padding:8px 12px;text-align:right;font-weight:600;color:#dc2626">K ${bal.toLocaleString()}</td><td style="padding:8px 12px;text-align:right;color:#64748b;font-size:12px">${due}</td></tr>`;
+      }).join('');
+
+      const emailHtml = `
+        <div style="font-family:sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">
+          <div style="background:#0F172A;padding:28px 32px">
+            <h2 style="color:#fff;margin:0;font-size:18px">${school_name}</h2>
+            <p style="color:#93c5fd;margin:4px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.05em">Fee Invoice Reminder</p>
+          </div>
+          <div style="padding:28px 32px">
+            <p style="color:#475569;margin:0 0 16px">Dear Parent/Guardian,</p>
+            <p style="color:#475569;margin:0 0 20px">This is a reminder that the following fees for <strong>${studentName}</strong> (${student_number}) are outstanding:</p>
+            <table style="width:100%;border-collapse:collapse;margin-bottom:20px;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden">
+              <thead><tr style="background:#f8fafc"><th style="padding:8px 12px;text-align:left;font-size:12px;color:#64748b;font-weight:600">Fee</th><th style="padding:8px 12px;text-align:right;font-size:12px;color:#64748b;font-weight:600">Balance</th><th style="padding:8px 12px;text-align:right;font-size:12px;color:#64748b;font-weight:600">Due</th></tr></thead>
+              <tbody>${itemRows}</tbody>
+              <tfoot><tr style="background:#fef2f2"><td style="padding:10px 12px;font-weight:700;color:#0f172a">Total Outstanding</td><td colspan="2" style="padding:10px 12px;text-align:right;font-weight:700;color:#dc2626;font-size:16px">K ${totalBalance.toLocaleString()}</td></tr></tfoot>
+            </table>
+            <p style="color:#475569;font-size:14px">Please contact the school finance office to arrange payment at your earliest convenience.</p>
+            <p style="color:#94a3b8;font-size:12px;margin-top:28px;border-top:1px solid #e2e8f0;padding-top:16px">${school_name} · This is an automated reminder. Please do not reply to this email.</p>
+          </div>
+        </div>
+      `;
+
+      for (const parent of parentsRes.rows) {
+        if (parent.email) {
+          try {
+            await sendMail({ to: parent.email, subject: `Fee Reminder — ${studentName} · K ${totalBalance.toLocaleString()} outstanding`, html: emailHtml });
+            sent++;
+          } catch (err) {
+            console.error('[bulk-remind] email failed:', parent.email, err.message);
+            failed++;
+          }
+        } else {
+          skipped++;
+        }
+      }
+    }
+
+    const totalStudents = Object.keys(byStudent).length;
+    logAudit(req, { action: 'bulk_remind', entityType: 'fee_invoices', entityId: null, entityLabel: `Bulk reminder: ${sent} sent, ${failed} failed, ${skipped} skipped` });
+    res.json({ sent, failed, skipped, students: totalStudents });
+  } catch (err) {
+    console.error('[bulk-remind]', err);
+    res.status(500).json({ error: err.message || 'Server error' });
+  }
+});
+
 module.exports = router;

@@ -30,8 +30,10 @@ export default function Fees() {
   // Fee structure editing
   const [editStructure, setEditStructure] = useState(null)
   const [editStructureForm, setEditStructureForm] = useState({ fee_type: '', amount: '' })
-  const EMPTY_ITEMS = [{ description: 'Tuition Fee', amount: '' }]
+  const FEE_CATEGORIES = ['School Fees', 'Bus Fare', 'Lunch', 'School Trips', 'Uniforms', 'Assessment', 'Registration', 'PTA']
+  const EMPTY_ITEMS = FEE_CATEGORIES.map(description => ({ description, amount: '' }))
   const [invoiceForm, setInvoiceForm] = useState({ student_id: '', grade_level_id: '', term_id: '', due_date: '', items: EMPTY_ITEMS })
+  const [sendingReminders, setSendingReminders] = useState(false)
   const [invoiceStudentSearch, setInvoiceStudentSearch] = useState('')
   const [showInvoiceStudentList, setShowInvoiceStudentList] = useState(false)
   const [generating, setGenerating] = useState(false)
@@ -332,6 +334,25 @@ export default function Fees() {
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to update') }
   }
 
+  const handleBulkRemind = async () => {
+    const ok = await confirm({
+      title: 'Send reminders to all?',
+      message: 'This will email every parent with an outstanding invoice. The email shows all their child\'s unpaid fees in one message.',
+      confirmLabel: 'Send reminders',
+    })
+    if (!ok) return
+    setSendingReminders(true)
+    try {
+      const r = await api.post('/fees/bulk-remind')
+      if (r.data.sent === 0) toast.success(`No reminders sent — ${r.data.skipped} students had no parent email on file.`)
+      else toast.success(`Reminders sent to ${r.data.sent} parent${r.data.sent !== 1 ? 's' : ''} across ${r.data.students} student${r.data.students !== 1 ? 's' : ''}${r.data.failed > 0 ? ` (${r.data.failed} failed)` : ''}.`)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to send reminders')
+    } finally {
+      setSendingReminders(false)
+    }
+  }
+
   const handleDeleteStructure = async (s) => {
     const ok = await confirm({
       title: 'Delete fee structure?',
@@ -359,6 +380,14 @@ export default function Fees() {
         <div className="card-header">
           <span className="card-title">Generate Invoices</span>
           <div className="flex gap-2">
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={handleBulkRemind}
+              disabled={sendingReminders}
+              title="Email all parents with outstanding balances"
+            >
+              <Send size={14} strokeWidth={2} /> {sendingReminders ? 'Sending…' : 'Send Reminders'}
+            </button>
             <button
               className={`btn btn-sm ${showFamilyForm ? 'btn-secondary' : 'btn-ghost'}`}
               onClick={() => { setShowFamilyForm(!showFamilyForm); setShowInvoiceForm(false) }}
@@ -485,13 +514,16 @@ export default function Fees() {
 
               {/* Line items */}
               <div className="form-group">
-                <label className="form-label">Line Items *</label>
+                <label className="form-label">Line Items <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(fill in applicable amounts — leave blank to skip)</span></label>
+                <datalist id="fee-categories">
+                  {FEE_CATEGORIES.map(c => <option key={c} value={c} />)}
+                </datalist>
                 {invoiceForm.items.map((item, idx) => (
                   <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                     <input
                       className="form-control"
-                      placeholder="Description (e.g. Tuition Fee, Transport, Lunch)"
-                      required
+                      list="fee-categories"
+                      placeholder="Fee category"
                       value={item.description}
                       onChange={e => updateInvoiceItem(idx, 'description', e.target.value)}
                       style={{ flex: 3 }}

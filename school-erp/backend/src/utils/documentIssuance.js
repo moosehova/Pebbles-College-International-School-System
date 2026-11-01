@@ -15,6 +15,15 @@
  * The table is never directly exposed to the public. The QR URL embeds the
  * raw token (bearer link). The verification endpoint looks up by token.
  * Rate limiting on the verification endpoint mitigates enumeration attempts.
+ *
+ * VERSION INTEGRITY NOTE: PDFs are rendered from live database rows, not from
+ * the stored snapshot. The snapshot field captures key figures at issuance time
+ * for audit purposes, but is not currently used when re-generating the PDF.
+ * Consequently, if an invoice or receipt is edited after first download, a
+ * subsequent download will show updated figures under the same QR code. The
+ * verification page shows only document_number and issued_at (never amounts),
+ * so the QR cannot be used to assert that a specific dollar figure is correct.
+ * Rendering from snapshot on re-download is a planned future improvement.
  */
 
 const crypto = require('crypto');

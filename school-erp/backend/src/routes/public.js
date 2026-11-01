@@ -5,6 +5,9 @@ const pool = require('../config/database');
 
 // Simple in-memory rate limiter for the verify endpoint (no redis dependency).
 // Allows up to 10 lookups per IP per minute; resets every 60s.
+// NOTE: each Node.js worker process has its own Map, so on multi-worker hosts
+// (e.g. Render with --cluster) the effective limit multiplies by worker count.
+// Replace with a Redis-backed counter if stricter rate-limiting is required.
 const verifyRateMap = new Map();
 function checkVerifyRate(ip) {
   const now = Date.now();

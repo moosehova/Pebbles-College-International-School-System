@@ -1084,6 +1084,12 @@ router.delete('/payments/:id', authorize('admin','super_admin'), async (req, res
     `, [pmt.amount, pmt.invoice_id]);
 
     await client.query('DELETE FROM fee_payments WHERE id = $1', [req.params.id]);
+    // Revoke the receipt issuance so the QR verification page returns 'revoked'
+    await client.query(
+      `UPDATE document_issuances SET status = 'revoked'
+       WHERE document_type = 'receipt' AND source_id = $1 AND status = 'active'`,
+      [req.params.id]
+    );
     await client.query('COMMIT');
     logAudit(req, { action: 'delete', entityType: 'fee_payment', entityId: req.params.id, entityLabel: `K ${pmt.amount} reversal` });
     res.json({ ok: true });

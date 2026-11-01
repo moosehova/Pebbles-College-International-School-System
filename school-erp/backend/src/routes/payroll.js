@@ -153,7 +153,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
              s.bank_name, s.bank_account, s.nrc_number, s.employment_date,
-             sc.name as school_name, sc.address as school_address
+             sc.name as school_name, sc.address as school_address, pr.status as run_status
       FROM payroll_items pi
       JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       JOIN staff s ON s.id = pi.staff_id
@@ -177,20 +177,24 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const monthName = new Date(p.year, p.month - 1, 1).toLocaleString('en-US', { month: 'long' });
     const fmt = (n) => parseFloat(n || 0).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    // Stable issuance record for this payslip
     const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2, '0')}-${p.staff_number}`;
-    const { token: psToken } = await getOrCreateIssuance(pool, {
-      schoolId: req.user.school_id,
-      documentType: 'payslip',
-      sourceId: p.id,
-      documentNumber: payslipNo,
-      issuedBy: req.user.id,
-      snapshot: { staff_number: p.staff_number, month: p.month, year: p.year },
-    });
-    const psVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${psToken}`;
-    const psQrPng = await QRCode.toBuffer(psVerifyUrl, { width: 120, margin: 1 });
+    // Draft runs get a watermarked PDF but no issuance token — the verification
+    // endpoint returns 'not_found' for any token that was never issued.
+    const isDraftPayslip = p.run_status !== 'processed';
 
-    const isDraftPayslip = false; // future: pass true when payroll_run.status = 'draft'
+    let psQrPng = null;
+    if (!isDraftPayslip) {
+      const { token: psToken } = await getOrCreateIssuance(pool, {
+        schoolId: req.user.school_id,
+        documentType: 'payslip',
+        sourceId: p.id,
+        documentNumber: payslipNo,
+        issuedBy: req.user.id,
+        snapshot: { staff_number: p.staff_number, month: p.month, year: p.year },
+      });
+      const psVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${psToken}`;
+      psQrPng = await QRCode.toBuffer(psVerifyUrl, { width: 120, margin: 1 });
+    }
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="payslip-${p.staff_number}-${monthName}-${p.year}.pdf"`);
@@ -320,8 +324,8 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     });
     doc.y = ytdRowY + 36;
 
-    // Document verification QR
-    drawVerificationBlock(doc, psQrPng, isDraftPayslip);
+    // Verification QR — only on processed (approved) payslips
+    if (!isDraftPayslip && psQrPng) drawVerificationBlock(doc, psQrPng, false);
 
     // Footer
     drawFooter(doc, {

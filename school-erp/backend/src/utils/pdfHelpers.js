@@ -55,30 +55,31 @@ function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subt
   doc.rect(0, 0, pageW, 6).fill(BRAND.blue);
 
   // ── Logo top-left ─────────────────────────────────────────
-  const logoTop = 22;
+  const logoTop = 16;
   const logoW   = logoWParam || 72;
   try {
-    doc.image(LOGO_PATH, marginX, logoTop, { width: logoW, fit: [logoW, 48] });
+    doc.image(LOGO_PATH, marginX, logoTop, { fit: [logoW, 52] });
   } catch {
     // Logo missing — leave space blank, document still renders
   }
 
   // ── Document title top-right ──────────────────────────────
-  const titleAreaX = marginX + logoW + 12;
-  const titleAreaW = contentW - logoW - 12;
-  const titleY     = 16;
+  // Title area starts to the right of the logo to prevent any overlap.
+  const logoRight  = marginX + logoW + 12;
+  const titleAreaW = pageW - marginX - logoRight;
+  const titleY     = 14;
 
   let displayTitle = docTitle;
   if (isDraft) displayTitle = `DRAFT — ${docTitle}`;
 
   doc.font('Helvetica-Bold').fontSize(22).fillColor(BRAND.navy)
-    .text(displayTitle, titleAreaX, titleY, { width: titleAreaW, align: 'right', lineBreak: false });
+    .text(displayTitle, logoRight, titleY, { width: titleAreaW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
   // Reference number in blue below title
   doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.blue)
-    .text(docRef, titleAreaX, titleY + 28, { width: titleAreaW, align: 'right', lineBreak: false });
+    .text(docRef, logoRight, titleY + 28, { width: titleAreaW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
-  const headerBottom = 70;
+  const headerBottom = 72;
 
   // ── Divider line ──────────────────────────────────────────
   doc.moveTo(marginX, headerBottom)
@@ -87,19 +88,24 @@ function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subt
     .strokeColor(BRAND.border)
     .stroke();
 
-  // ── School name + address (left), subtitle (right) ────────
-  const infoY = headerBottom + 8;
+  // ── School name + address to the RIGHT of logo, subtitle right ──
+  // School name starts past the logo column so it never sits on top of it.
+  const infoX  = logoRight;
+  const infoW  = contentW * 0.52;  // leaves room for subtitle on far right
+  const infoY  = headerBottom + 8;
+
   doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', marginX, infoY, { lineBreak: false });
+    .text(schoolName || 'Pebbles College International School', infoX, infoY,
+      { width: infoW, lineBreak: false, characterSpacing: 0 });
 
   if (subtitle) {
     doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
-      .text(subtitle, marginX, infoY, { width: contentW, align: 'right', lineBreak: false });
+      .text(subtitle, marginX, infoY, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
   }
 
   if (schoolAddress) {
     doc.font('Helvetica').fontSize(8.5).fillColor(BRAND.muted)
-      .text(schoolAddress, marginX, infoY + 14, { lineBreak: false });
+      .text(schoolAddress, infoX, infoY + 14, { width: infoW, lineBreak: false, characterSpacing: 0 });
   }
 
   const afterInfo = infoY + 30;
@@ -151,21 +157,21 @@ function drawKeyFigureBox(doc, { label, amount, statusLabel, statusColor, note }
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
     .text(label.toUpperCase(), marginX + 16, boxY + 10, { characterSpacing: 0.5, lineBreak: false });
 
-  // Amount
+  // Amount — reset characterSpacing so the large figure is not letter-spaced
   doc.font('Helvetica-Bold').fontSize(24).fillColor(BRAND.navy)
-    .text(fmtMoney(amount), marginX + 16, boxY + 23, { lineBreak: false });
+    .text(fmtMoney(amount), marginX + 16, boxY + 23, { lineBreak: false, characterSpacing: 0 });
 
   // Status label (right-aligned)
   if (statusLabel) {
     const col = statusColor || BRAND.blue;
     doc.font('Helvetica-Bold').fontSize(10).fillColor(col)
-      .text(statusLabel, marginX + contentW * 0.55, boxY + 20, { width: contentW * 0.4, align: 'right', lineBreak: false });
+      .text(statusLabel, marginX + contentW * 0.55, boxY + 20, { width: contentW * 0.4, align: 'right', lineBreak: false, characterSpacing: 0 });
   }
 
   // Note below status
   if (note) {
     doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
-      .text(note, marginX + contentW * 0.55, boxY + 38, { width: contentW * 0.4, align: 'right', lineBreak: false });
+      .text(note, marginX + contentW * 0.55, boxY + 38, { width: contentW * 0.4, align: 'right', lineBreak: false, characterSpacing: 0 });
   }
 
   doc.y = boxY + boxH + 18;
@@ -226,8 +232,9 @@ function drawTable(doc, { columns, rows, yStart }) {
       const cw   = contentW * col.width - 8;
       const val  = String(row[col.key] ?? '');
       const bold = col.bold || false;
+      // Reset characterSpacing — header sets 0.4 and PDFKit persists it
       doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.navy)
-        .text(val, rx, y + 9, { width: cw, align: col.align || 'left', lineBreak: false });
+        .text(val, rx, y + 9, { width: cw, align: col.align || 'left', lineBreak: false, characterSpacing: 0 });
       rx += contentW * col.width;
     }
     y += rowH;
@@ -259,11 +266,11 @@ function drawTotals(doc, rows) {
     doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
       .fontSize(row.bold ? 11 : 10)
       .fillColor(row.color || (row.bold ? BRAND.navy : BRAND.slate))
-      .text(row.label, totX, y, { width: totW * 0.55, lineBreak: false });
+      .text(row.label, totX, y, { width: totW * 0.55, lineBreak: false, characterSpacing: 0 });
     doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
       .fontSize(row.bold ? 11 : 10)
       .fillColor(row.color || (row.bold ? BRAND.navy : BRAND.slate))
-      .text(row.value, totX + totW * 0.55, y, { width: totW * 0.45 - 8, align: 'right', lineBreak: false });
+      .text(row.value, totX + totW * 0.55, y, { width: totW * 0.45 - 8, align: 'right', lineBreak: false, characterSpacing: 0 });
     y += rowH;
   }
 
@@ -295,12 +302,12 @@ function drawVerificationBlock(doc, qrPng, isDraft = false) {
   const lblX = blockX;
   const lblW = blockW - qrSize - 8;
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-    .text('Scan to verify', lblX, blockY + 8, { width: lblW, align: 'right', lineBreak: false });
+    .text('Scan to verify', lblX, blockY + 8, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
   doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
-    .text('School-issued document', lblX, blockY + 22, { width: lblW, align: 'right', lineBreak: false });
+    .text('School-issued document', lblX, blockY + 22, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
   if (isDraft) {
     doc.font('Helvetica-Bold').fontSize(7).fillColor(BRAND.amber)
-      .text('DEMO / NOT LIVE', lblX, blockY + 35, { width: lblW, align: 'right', lineBreak: false });
+      .text('DEMO / NOT LIVE', lblX, blockY + 35, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
   }
 
   doc.y = Math.max(doc.y, blockY + blockH);
@@ -322,13 +329,13 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
   doc.moveTo(marginX, footerY).lineTo(pageW - marginX, footerY).lineWidth(0.5).strokeColor(BRAND.border).stroke();
 
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false });
+    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false, characterSpacing: 0 });
   doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
-    .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false });
+    .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
   if (tagLine) {
     doc.font('Helvetica').fontSize(7).fillColor(BRAND.muted)
-      .text(tagLine, marginX, footerY + 18, { width: contentW, lineBreak: false });
+      .text(tagLine, marginX, footerY + 18, { width: contentW, lineBreak: false, characterSpacing: 0 });
   }
 }
 

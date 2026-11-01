@@ -217,22 +217,6 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       logoW:         96,
     });
 
-    // ── CONFIDENTIAL watermark — drawn fully out of text flow ─
-    // Save doc.y, draw watermark using rotate option so it appears
-    // diagonally centred, then restore the cursor to where it was.
-    {
-      const savedY = doc.y;
-      doc.save();
-      doc.opacity(0.04).font('Helvetica-Bold').fontSize(68).fillColor(BRAND.navy)
-        .text('CONFIDENTIAL', 0, doc.page.height / 2 - 34, {
-          width: pageW, lineBreak: false, align: 'center',
-          rotate: -30, origin: [pageW / 2, doc.page.height / 2],
-          characterSpacing: 0,
-        });
-      doc.restore();
-      doc.y = savedY;  // restore cursor — doc.save/restore does not save doc.y
-    }
-
     // ── Employee details: 2 columns × 2 rows ─────────────────
     {
       let gy = doc.y;
@@ -294,7 +278,12 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
         { label: 'PAYE',             value: fmt(p.paye_tax) },
       ];
 
-      // Draws one column (heading, item rows, divider, bold total). Returns bottom Y.
+      // Both columns must share the same divider/total Y so "Gross pay" and
+      // "Total deductions" sit on the same baseline regardless of item count.
+      const maxItems  = Math.max(earningsItems.length, deductionItems.length);
+      const totalRowY = colTopY + 18 + maxItems * 22;  // heading + rows
+
+      // Draws one column at a fixed totalRowY. Returns bottom Y.
       const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
         let y = colTopY;
         doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
@@ -307,16 +296,17 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
             .text(item.value, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
           y += 22;
         });
-        doc.moveTo(x, y).lineTo(x + w, y).lineWidth(0.4).strokeColor(BRAND.border).stroke();
-        y += 6;
+        // Draw divider and total at the shared totalRowY so both columns align
+        doc.moveTo(x, totalRowY).lineTo(x + w, totalRowY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
+        const tY = totalRowY + 6;
         doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
-          .text(totalLabel, x, y, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+          .text(totalLabel, x, tY, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
         doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
-          .text(totalValue, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
-        return y + 22;
+          .text(totalValue, x + w * 0.62, tY, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+        return tY + 22;
       };
 
-      // Draw left column, reset cursor, draw right column at same Y start
+      // Draw left column, reset cursor to colTopY, draw right column
       const savedY = doc.y;
       const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,   'Gross pay',        fmt(p.gross_salary));
       doc.y = savedY;

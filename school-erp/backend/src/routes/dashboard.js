@@ -27,7 +27,7 @@ router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
         HAVING COALESCE(SUM(fi.amount_due),0) > 0
         ORDER BY gl.sort_order
       `, [school_id]),
-      pool.query(`SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('present','late')) * 100.0 / NULLIF(COUNT(*),0),1) as rate FROM attendance_records ar JOIN students s ON s.id=ar.student_id WHERE s.school_id=$1 AND ar.date=$2`, [school_id, today]),
+      pool.query(`SELECT ROUND(COUNT(*) FILTER (WHERE ar.status IN ('present','late')) * 100.0 / NULLIF(COUNT(*),0),1) as rate, COUNT(*) as record_count FROM attendance_records ar JOIN students s ON s.id=ar.student_id WHERE s.school_id=$1 AND ar.date=$2`, [school_id, today]),
       pool.query('SELECT COUNT(*) as unread FROM notices WHERE school_id=$1 AND created_at > NOW() - INTERVAL \'7 days\'', [school_id]),
       pool.query('SELECT COUNT(*) as pending FROM admissions WHERE school_id=$1 AND status=\'pending\'', [school_id]),
     ]);
@@ -43,6 +43,7 @@ router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
         pct: Math.min(100, Math.round((parseFloat(g.collected) / parseFloat(g.billed)) * 100)),
       })),
       today_attendance: parseFloat(attendance.rows[0].rate) || 0,
+      today_attendance_recorded: parseInt(attendance.rows[0].record_count) || 0,
       recent_notices: parseInt(notices.rows[0].unread),
       pending_admissions: parseInt(admissions.rows[0].pending),
     });

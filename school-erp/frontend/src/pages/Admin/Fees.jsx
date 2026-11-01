@@ -1,14 +1,17 @@
 import { useState, useEffect } from 'react'
-import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check, Plus, Trash2, UsersRound } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { Download, Eye, Send, FileText, Users, Pencil, X, Building2, Check, Plus, Trash2, UsersRound, AlertCircle } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
 import { useConfirm } from '../../context/ConfirmContext'
 
 export default function Fees() {
+  const [searchParams] = useSearchParams()
   const { previewPdf } = usePdfPreview()
   const confirm = useConfirm()
   const [summary, setSummary] = useState(null)
+  const [summaryError, setSummaryError] = useState(false)
   const [payments, setPayments] = useState([])
   const [structures, setStructures] = useState([])
   const [zraEnabled, setZraEnabled] = useState(false)
@@ -54,7 +57,10 @@ export default function Fees() {
   const [savingEditModal, setSavingEditModal] = useState(false)
 
   const load = () => {
-    api.get('/fees/summary').catch(() => setSummary({ total_billed: 0, total_collected: 0, total_outstanding: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 })).then(r => r?.data && setSummary(r.data))
+    setSummaryError(false)
+    api.get('/fees/summary')
+      .then(r => { setSummary(r.data); setSummaryError(false) })
+      .catch(() => { setSummaryError(true) })
     api.get('/fees/payments').catch(() => setPayments([])).then(r => r?.data && setPayments(r.data))
     api.get('/fees/structures').catch(() => setStructures([])).then(r => r?.data && setStructures(r.data))
     api.get('/classes/grade-levels').catch(() => setGradeLevels([])).then(r => r?.data && setGradeLevels(r.data))
@@ -195,6 +201,13 @@ export default function Fees() {
   }
 
   useEffect(() => { load() }, [])
+
+  // Auto-scroll to payment form when navigated here via Quick Action (?action=payment)
+  useEffect(() => {
+    if (searchParams.get('action') === 'payment') {
+      setTimeout(() => document.getElementById('payment-form-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
+    }
+  }, [searchParams])
 
   const handleAddStructure = async (e) => {
     e.preventDefault()
@@ -372,7 +385,11 @@ export default function Fees() {
     <div>
       <div className="page-header">
         <h1 className="page-title">Fee Management</h1>
-        <p className="page-subtitle">Term 2, 2026 — Collection & tracking</p>
+        <p className="page-subtitle">
+          {terms.find(t => t.is_active || t.is_current)?.name
+            ? `${terms.find(t => t.is_active || t.is_current).name} — Collection & tracking`
+            : 'Collection & tracking'}
+        </p>
       </div>
 
       {/* Generate invoices */}
@@ -585,12 +602,20 @@ export default function Fees() {
         )}
       </div>
 
-      <div className="stat-grid">
-        <div className="stat-card"><div className="stat-label">Total Billed</div><div className="stat-value">{fmtK(summary?.total_billed)}</div></div>
-        <div className="stat-card"><div className="stat-label">Collected</div><div className="stat-value" style={{ color: 'var(--green)' }}>{fmtK(summary?.total_collected)}</div></div>
-        <div className="stat-card"><div className="stat-label">Outstanding</div><div className="stat-value" style={{ color: 'var(--red)' }}>{fmtK(summary?.total_outstanding)}</div></div>
-        <div className="stat-card"><div className="stat-label">Unpaid Students</div><div className="stat-value" style={{ color: 'var(--amber)' }}>{summary?.unpaid_count || 0}</div></div>
-      </div>
+      {summaryError ? (
+        <div role="alert" className="state-error mb-4">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span className="state-error-msg">Couldn't load fee summary.</span>
+          <button onClick={load} className="btn btn-ghost btn-sm">Try again</button>
+        </div>
+      ) : (
+        <div className="stat-grid">
+          <div className="stat-card"><div className="stat-label">Total Billed</div><div className="stat-value">{fmtK(summary?.total_billed)}</div></div>
+          <div className="stat-card"><div className="stat-label">Collected</div><div className="stat-value" style={{ color: 'var(--green)' }}>{fmtK(summary?.total_collected)}</div></div>
+          <div className="stat-card"><div className="stat-label">Outstanding</div><div className="stat-value" style={{ color: 'var(--red)' }}>{fmtK(summary?.total_outstanding)}</div></div>
+          <div className="stat-card"><div className="stat-label">Unpaid Students</div><div className="stat-value" style={{ color: 'var(--amber)' }}>{summary?.unpaid_count || 0}</div></div>
+        </div>
+      )}
 
       {/* Outstanding invoices */}
       <div className="card mb-4">

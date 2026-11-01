@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import api from '../../utils/api'
-import { Users, CreditCard, Bell, Bus, BookOpen, Clock, ChevronRight, CalendarDays } from 'lucide-react'
+import { Users, CreditCard, Bus, ChevronRight, CalendarDays, AlertCircle } from 'lucide-react'
 
 function greeting() {
   const h = new Date().getHours()
@@ -11,31 +11,76 @@ function greeting() {
   return 'Good evening'
 }
 
+// Error banner — used per section so each section fails independently
+function SectionError({ message, onRetry, retrying }) {
+  return (
+    <div role="alert" style={{
+      display: 'flex', alignItems: 'center', gap: 8,
+      padding: '10px 14px', borderRadius: 8,
+      background: '#FFFBEB', borderLeft: '3px solid #D97706',
+      fontSize: 13, color: '#92400e', marginBottom: 12,
+    }}>
+      <AlertCircle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+      <span style={{ flex: 1 }}>{message}</span>
+      <button onClick={onRetry} disabled={retrying} style={{
+        background: 'transparent', border: '1px solid #D97706', borderRadius: 6,
+        padding: '3px 10px', fontSize: 12, color: '#92400e', cursor: 'pointer',
+      }}>
+        {retrying ? 'Retrying…' : 'Try again'}
+      </button>
+    </div>
+  )
+}
+
 export default function ParentDashboard() {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const [family, setFamily] = useState(null)
-  const [notices, setNotices] = useState([])
-  const [events, setEvents] = useState([])
-  const [loading, setLoading] = useState(true)
+
+  // Track each data source independently so failures don't pollute others
+  const [family, setFamily]           = useState(null)
+  const [familyStatus, setFamilyStatus] = useState('loading') // 'loading' | 'loaded' | 'error'
+  const [familyRetrying, setFamilyRetrying] = useState(false)
+
+  const [notices, setNotices]         = useState([])
+  const [noticesStatus, setNoticesStatus] = useState('loading')
+
+  const [events, setEvents]           = useState([])
+
+  const [loading, setLoading]         = useState(true)
+
+  const loadFamily = useCallback(async (isRetry = false) => {
+    if (isRetry) setFamilyRetrying(true)
+    else setFamilyStatus('loading')
+    try {
+      const r = await api.get('/fees/family')
+      setFamily(r.data)
+      setFamilyStatus('loaded')
+    } catch {
+      setFamilyStatus('error')
+    } finally {
+      if (isRetry) setFamilyRetrying(false)
+    }
+  }, [])
+
+  const loadNotices = useCallback(async () => {
+    setNoticesStatus('loading')
+    try {
+      const r = await api.get('/notices')
+      setNotices(r.data.slice(0, 3))
+      setNoticesStatus('loaded')
+    } catch {
+      setNoticesStatus('error')
+    }
+  }, [])
 
   useEffect(() => {
     Promise.all([
-      api.get('/fees/family').catch(() => ({ data: { children: [], family_balance: 0 } })),
-      api.get('/notices').catch(() => ({ data: [] })),
-      api.get('/calendar/upcoming?limit=3').catch(() => ({ data: [] })),
-    ]).then(([feeRes, noticeRes, calRes]) => {
-      setFamily(feeRes.data)
-      setNotices(noticeRes.data.slice(0, 3))
-      setEvents(calRes.data)
-    }).finally(() => setLoading(false))
-  }, [])
-
-  if (loading) return <div className="loading">Loading...</div>
-
-  const balance = family?.family_balance ?? 0
-  const children = family?.children ?? []
-  const firstName = user?.first_name || 'Parent'
+      loadFamily(),
+      loadNotices(),
+      // Events are a nice-to-have — silent failure is acceptable
+      api.get('/calendar/upcoming?limit=3').then(r => setEvents(r.data)).catch(() => {}),
+    ]).finally(() => setLoading(false))
+  }, [loadFamily, loadNotices])
 
   const quickActions = [
     { label: 'Children', icon: Users, to: '/parent/children', color: '#6366F1', bg: '#EEF2FF' },
@@ -43,6 +88,12 @@ export default function ParentDashboard() {
     { label: 'Calendar', icon: CalendarDays, to: '/parent/calendar', color: '#7C3AED', bg: '#EDE9FE' },
     { label: 'Transport', icon: Bus, to: '/parent/transport', color: '#2563EB', bg: '#EFF6FF' },
   ]
+
+  const children = family?.children ?? []
+  const balance = family?.family_balance
+  const firstName = user?.first_name || 'Parent'
+
+  if (loading) return <div className="loading">Loading…</div>
 
   return (
     <div className="fade-up">
@@ -57,30 +108,41 @@ export default function ParentDashboard() {
         </p>
       </div>
 
-      {/* Summary strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 24 }}>
-        <div className="stat-card" style={{ borderLeft: '3px solid #6366F1' }}>
-          <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Users size={11} /> Children
+      {/* Summary strip — only render after data loaded; never show zeros on error */}
+      {familyStatus === 'error' ? (
+        <SectionError
+          message="We couldn't load your children's information."
+          onRetry={() => loadFamily(true)}
+          retrying={familyRetrying}
+        />
+      ) : familyStatus === 'loaded' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 24 }}>
+          <div className="stat-card" style={{ borderLeft: '3px solid #6366F1' }}>
+            <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <Users size={11} aria-hidden="true" /> Children
+            </div>
+            <div className="stat-value">{children.length}</div>
+            <div className="stat-sub">enrolled</div>
           </div>
-          <div className="stat-value">{children.length}</div>
-          <div className="stat-sub">enrolled</div>
+          <div className="stat-card" style={{ borderLeft: `3px solid ${(balance ?? 0) > 0 ? 'var(--red)' : 'var(--teal)'}` }}>
+            <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <CreditCard size={11} aria-hidden="true" /> Balance Due
+            </div>
+            <div className="stat-value" style={{ color: (balance ?? 0) > 0 ? 'var(--red)' : 'var(--teal)', fontSize: 18 }}>
+              K {parseFloat(balance ?? 0).toLocaleString()}
+            </div>
+            <div className="stat-sub">{(balance ?? 0) > 0 ? 'payment required' : 'all clear'}</div>
+          </div>
         </div>
-        <div className="stat-card" style={{ borderLeft: `3px solid ${balance > 0 ? 'var(--red)' : 'var(--teal)'}` }}>
-          <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <CreditCard size={11} /> Balance Due
-          </div>
-          <div className="stat-value" style={{ color: balance > 0 ? 'var(--red)' : 'var(--teal)', fontSize: 18 }}>
-            K {parseFloat(balance).toLocaleString()}
-          </div>
-          <div className="stat-sub">{balance > 0 ? 'payment required' : 'all clear'}</div>
-        </div>
-      </div>
+      )}
 
       {/* Quick actions */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8, marginBottom: 24 }}>
         {quickActions.map(({ label, icon: Icon, to, color, bg }) => (
-          <button key={to} onClick={() => navigate(to)}
+          <button
+            key={to}
+            onClick={() => navigate(to)}
+            aria-label={label}
             style={{
               background: bg, border: 'none', borderRadius: 12, padding: '12px 6px',
               cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
@@ -90,7 +152,7 @@ export default function ParentDashboard() {
             onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = '' }}
           >
             <div style={{ width: 36, height: 36, borderRadius: 10, background: color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Icon size={17} color="#fff" strokeWidth={2} />
+              <Icon size={17} color="#fff" strokeWidth={2} aria-hidden="true" />
             </div>
             <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink)' }}>{label}</span>
           </button>
@@ -102,18 +164,29 @@ export default function ParentDashboard() {
         <div className="card-header">
           <span className="card-title">My Children</span>
           <button className="btn btn-ghost btn-sm" onClick={() => navigate('/parent/fees')} style={{ gap: 4 }}>
-            Fees <ChevronRight size={13} />
+            Fees <ChevronRight size={13} aria-hidden="true" />
           </button>
         </div>
-        {children.length === 0 ? (
+
+        {familyStatus === 'error' ? (
+          <div className="card-body">
+            <p style={{ color: 'var(--muted)', fontSize: 13 }}>
+              We couldn't load your children's information. Please try refreshing the page or contact the school if the issue persists.
+            </p>
+          </div>
+        ) : familyStatus === 'loaded' && children.length === 0 ? (
           <div className="card-body">
             <p className="text-muted text-sm">No children linked yet. Contact the school office.</p>
           </div>
-        ) : (
+        ) : familyStatus === 'loaded' ? (
           <div>
             {children.map((child, i) => (
-              <div key={child.student_id}
+              <div
+                key={child.student_id}
                 onClick={() => navigate('/parent/children')}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && navigate('/parent/children')}
                 style={{
                   padding: '14px 16px',
                   borderBottom: i < children.length - 1 ? '1px solid var(--border)' : 'none',
@@ -153,10 +226,14 @@ export default function ParentDashboard() {
                     </div>
                     <div style={{ fontSize: 10, color: 'var(--muted)' }}>balance</div>
                   </div>
-                  <ChevronRight size={15} color="var(--muted)" />
+                  <ChevronRight size={15} color="var(--muted)" aria-hidden="true" />
                 </div>
               </div>
             ))}
+          </div>
+        ) : (
+          <div className="card-body">
+            <p style={{ color: 'var(--muted)', fontSize: 13 }}>Loading…</p>
           </div>
         )}
       </div>
@@ -167,7 +244,7 @@ export default function ParentDashboard() {
           <div className="card-header">
             <span className="card-title">Upcoming Events</span>
             <button className="btn btn-ghost btn-sm" onClick={() => navigate('/parent/calendar')} style={{ gap: 4 }}>
-              Calendar <ChevronRight size={13} />
+              Calendar <ChevronRight size={13} aria-hidden="true" />
             </button>
           </div>
           {events.map((ev, i) => (
@@ -198,10 +275,16 @@ export default function ParentDashboard() {
         <div className="card-header">
           <span className="card-title">School Notices</span>
           <button className="btn btn-ghost btn-sm" onClick={() => navigate('/parent/notices')} style={{ gap: 4 }}>
-            See all <ChevronRight size={13} />
+            See all <ChevronRight size={13} aria-hidden="true" />
           </button>
         </div>
-        {notices.length === 0 ? (
+        {noticesStatus === 'error' ? (
+          <div className="card-body">
+            <p style={{ color: 'var(--muted)', fontSize: 13 }}>Couldn't load notices. <button onClick={loadNotices} style={{ color: 'var(--blue)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>Try again</button></p>
+          </div>
+        ) : noticesStatus === 'loading' ? (
+          <div className="card-body"><p style={{ color: 'var(--muted)', fontSize: 13 }}>Loading…</p></div>
+        ) : notices.length === 0 ? (
           <div className="card-body"><p className="text-muted text-sm">No notices at this time.</p></div>
         ) : (
           <div>

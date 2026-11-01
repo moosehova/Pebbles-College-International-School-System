@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Plus, User, Download, Archive, RotateCcw, Trash2 } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Plus, User, Download, Archive, RotateCcw, Trash2, AlertCircle } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
@@ -17,6 +17,7 @@ const DRAFT_KEY = 'pcis_student_enroll_draft'
 
 export default function Students() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { user } = useAuth()
   const basePath = user?.role === 'admin_officer' ? '/admin-officer' : user?.role === 'librarian' ? '/librarian' : '/admin'
   const { previewPdf } = usePdfPreview()
@@ -26,6 +27,7 @@ export default function Students() {
   const [search, setSearch] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [showMedical, setShowMedical] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
@@ -34,15 +36,21 @@ export default function Students() {
   const [classFilter, setClassFilter] = useState('')
 
   const load = () => {
+    setLoadError(false)
     const params = { search, status: showArchived ? 'inactive' : 'active', limit: 500 }
     if (classFilter) params.class_id = classFilter
     api.get('/students', { params })
-      .then(r => { setStudents(r.data.students); setStudentTotal(r.data.total_filtered ?? r.data.students.length) })
-      .catch(() => { setStudents([]); setStudentTotal(0) })
+      .then(r => { setStudents(r.data.students); setStudentTotal(r.data.total_filtered ?? r.data.students.length); setLoadError(false) })
+      .catch(() => { setLoadError(true) })
       .finally(() => setLoading(false))
   }
 
   useEffect(() => { load() }, [search, showArchived, classFilter])
+
+  // Auto-open enrol form when navigated here via Quick Action (?action=enrol)
+  useEffect(() => {
+    if (searchParams.get('action') === 'enrol') setShowForm(true)
+  }, [searchParams])
 
   useEffect(() => {
     api.get('/classes').then(r => setClasses(r.data)).catch(() => setClasses([]))
@@ -238,6 +246,14 @@ export default function Students() {
         </label>
       </div>
 
+      {loadError && (
+        <div role="alert" className="state-error mb-4">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span className="state-error-msg">Couldn't load the student list.</span>
+          <button onClick={() => { setLoading(true); load() }} className="btn btn-ghost btn-sm">Try again</button>
+        </div>
+      )}
+
       <div className="card">
         <div className="table-wrap">
           <table>
@@ -248,7 +264,9 @@ export default function Students() {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</td></tr>
+                <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }} aria-busy="true">Loading...</td></tr>
+              ) : loadError ? (
+                <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>—</td></tr>
               ) : students.length === 0 ? (
                 <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No students found</td></tr>
               ) : students.map(s => (

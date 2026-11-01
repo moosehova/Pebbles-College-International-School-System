@@ -289,3 +289,47 @@ tbody tr:hover td { background: #FAFBFC; }
   .pdf-preview-overlay { padding: 0 !important; }
   .pdf-preview-card { max-width: 100% !important; height: 100vh !important; border-radius: 0 !important; }
 }
+
+/* ── Async state: inline error banner ──────────────────────────────────── */
+.state-error {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-radius: var(--radius);
+  background: var(--amber-l); border-left: 3px solid var(--amber);
+  font-size: 13px; color: #92400e; margin-bottom: 12px;
+}
+.state-error svg { flex-shrink: 0; }
+.state-error-msg { flex: 1; }
+.state-refreshing {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; color: var(--muted);
+}
+
+/* ── Needs Attention item ───────────────────────────────────────────────── */
+.attention-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 0; cursor: pointer; border-bottom: 1px solid #F1F5F9;
+  font-size: 13px; color: var(--ink); transition: background .1s;
+}
+.attention-item:last-child { border-bottom: none; }
+.attention-item:hover { color: var(--blue); }
+
+/* ── Fee card list (mobile) ─────────────────────────────────────────────── */
+.fee-card-list { display: none; flex-direction: column; gap: 8px; }
+.fee-card-item {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 14px;
+}
+.fee-card-item-header { display: flex; justify-content: space-between; align-items: flex-start; }
+.fee-card-item-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+@media (max-width: 640px) {
+  .fee-table-wrap table { display: none; }
+  .fee-card-list { display: flex; }
+}
+
+/* ── Touch target minimums ──────────────────────────────────────────────── */
+tbody td .btn { min-height: 32px; }
+@media (max-width: 640px) {
+  .btn { min-height: 36px; }
+  /* Modals: cap height and scroll internally */
+  .modal-body { max-height: 70dvh; overflow-y: auto; }
+}

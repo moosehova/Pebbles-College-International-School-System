@@ -9,8 +9,8 @@ const { logAudit } = require('../utils/auditLog');
 const { sendMail } = require('../utils/mailer');
 const { sendWhatsApp } = require('../utils/whatsapp');
 
-const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
-const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
+const { getOrCreateIssuance } = require('../utils/documentIssuance');
+const { BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
 
 router.use(authenticate);
 
@@ -341,6 +341,18 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const balance = parseFloat(inv.amount_due) - parseFloat(inv.amount_paid);
     const invoiceNo = `INV-${new Date(inv.created_at).getFullYear()}-${String(inv.id).slice(-6).toUpperCase()}`;
 
+    // Stable issuance record — creates on first download, returns same token on repeat
+    const { token: invToken } = await getOrCreateIssuance(pool, {
+      schoolId: req.user.school_id,
+      documentType: 'invoice',
+      sourceId: inv.id,
+      documentNumber: invoiceNo,
+      issuedBy: req.user.id,
+      snapshot: { student: `${inv.first_name} ${inv.last_name}`, amount_due: inv.amount_due, balance },
+    });
+    const invVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${invToken}`;
+    const invQrPng = await QRCode.toBuffer(invVerifyUrl, { width: 120, margin: 1 });
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${invoiceNo}.pdf"`);
 
@@ -351,144 +363,97 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const marginX = 50;
     const contentW = pageW - marginX * 2;
 
-    // ── Header banner ──────────────────────────────────────────
-    const bannerH = 115;
-    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
-    doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
-    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
-
-    const textX = marginX + 68;
-    const textW = contentW - 68;
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
-      .text(inv.school_name, textX, 16, { width: textW, lineBreak: false });
-
-    // Address + contact on one line, separated by dots
-    const subLine = [inv.school_address, inv.school_phone, inv.school_email].filter(Boolean).join('   ·   ');
-    if (subLine) {
-      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7)
-        .text(subLine, textX, 50, { width: textW, lineBreak: false });
-    }
-
-    doc.font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
-      .text('INVOICE', textX, 80, { width: textW, lineBreak: false });
-
-    doc.y = bannerH + 24;
-
-    // ── Invoice meta row ────────────────────────────────────────
-    const metaY = doc.y;
-    const metaH = 70;
-    doc.roundedRect(marginX, metaY, contentW, metaH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
-
-    const field = (label, value, x, y, w) => {
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.5 });
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w });
-    };
-    const col1 = marginX + 16, col2 = marginX + contentW / 3 + 8, col3 = marginX + (contentW / 3) * 2 + 8;
-    const colW = contentW / 3 - 24;
-    field('Invoice No', invoiceNo, col1, metaY + 12, colW);
-    field('Issue Date', new Date(inv.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), col2, metaY + 12, colW);
-    field('Due Date', inv.due_date ? new Date(inv.due_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'On receipt', col3, metaY + 12, colW);
-    field('Term', inv.term_name || '—', col1, metaY + 42, colW);
-    field('Status', inv.status.toUpperCase(), col2, metaY + 42, colW);
-
-    doc.y = metaY + metaH + 20;
-
-    // ── Bill To ─────────────────────────────────────────────────
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text('BILL TO', marginX, doc.y, { characterSpacing: 0.5 });
-    doc.moveDown(0.3);
-    doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy).text(`${inv.first_name} ${inv.last_name}`);
-    doc.font('Helvetica').fontSize(10).fillColor(BRAND.slate).text(`Student ID: ${inv.student_number}`);
-    if (inv.class_name) doc.text(`Class: ${inv.grade_name ? `${inv.grade_name} — ` : ''}${inv.class_name}`);
-    doc.moveDown(0.8);
-
-    // ── Line items table ────────────────────────────────────────
-    const tableTop = doc.y;
-    doc.rect(marginX, tableTop, contentW, 26).fill(BRAND.navy);
-    doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF');
-    doc.text('DESCRIPTION', marginX + 12, tableTop + 8, { width: contentW * 0.6 });
-    doc.text('AMOUNT (ZMW)', marginX + contentW * 0.6, tableTop + 8, { width: contentW * 0.4 - 12, align: 'right' });
-
-    let rowCursor = tableTop + 26;
-    lineItems.forEach((item, idx) => {
-      const rowH = 32;
-      const bg = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
-      doc.rect(marginX, rowCursor, contentW, rowH).fillAndStroke(bg, BRAND.border);
-      doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy);
-      doc.text(item.description, marginX + 12, rowCursor + 10, { width: contentW * 0.6 });
-      doc.font('Helvetica-Bold').fillColor(BRAND.navy)
-        .text(`K ${parseFloat(item.amount).toLocaleString()}`, marginX + contentW * 0.6, rowCursor + 10, { width: contentW * 0.4 - 12, align: 'right' });
-      rowCursor += rowH;
+    // Header
+    const statusLabel = inv.status === 'paid' ? 'PAID' : inv.status === 'partial' ? 'PARTIAL' : 'UNPAID';
+    drawPageHeader(doc, {
+      schoolName: inv.school_name,
+      schoolAddress: [inv.school_address, inv.school_phone, inv.school_email].filter(Boolean).join('  ·  '),
+      docTitle: 'FEE INVOICE',
+      docRef: invoiceNo,
+      subtitle: inv.term_name ? `Term: ${inv.term_name}` : undefined,
     });
 
-    doc.y = rowCursor + 4;
+    // Meta grid — two rows of three
+    const metaY = doc.y;
+    const colW3 = contentW / 3;
+    drawLabelValue(doc, 'Student', `${inv.first_name} ${inv.last_name}`, marginX, metaY, colW3 - 8);
+    drawLabelValue(doc, 'Invoice Date', fmtDate(inv.created_at), marginX + colW3, metaY, colW3 - 8);
+    drawLabelValue(doc, 'Due Date', inv.due_date ? fmtDate(inv.due_date) : 'On receipt', marginX + colW3 * 2, metaY, colW3 - 8);
+    const metaRow2Y = metaY + 34;
+    drawLabelValue(doc, 'Student No.', inv.student_number || '—', marginX, metaRow2Y, colW3 - 8);
+    drawLabelValue(doc, 'Class', inv.class_name ? `${inv.grade_name ? inv.grade_name + ' — ' : ''}${inv.class_name}` : '—', marginX + colW3, metaRow2Y, colW3 - 8);
+    drawLabelValue(doc, 'Status', statusLabel, marginX + colW3 * 2, metaRow2Y, colW3 - 8);
+    doc.y = metaRow2Y + 40;
 
-    // ── Totals ──────────────────────────────────────────────────
-    const totalsX = marginX + contentW * 0.55;
-    const totalsW = contentW * 0.45;
-    const totRow = (label, val, bold, color) => {
-      const rowY = doc.y;
-      const lineH = doc.currentLineHeight();
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor(color || BRAND.slate);
-      doc.text(label, totalsX, rowY, { width: totalsW * 0.5, lineBreak: false });
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fillColor(color || BRAND.navy);
-      doc.text(val, totalsX + totalsW * 0.5, rowY, { width: totalsW * 0.5, align: 'right', lineBreak: false });
-      doc.y = rowY + lineH + 5;
-    };
-    doc.moveDown(0.5);
-    totRow('Amount Due:', `K ${parseFloat(inv.amount_due).toLocaleString()}`, false);
-    totRow('Amount Paid:', `K ${parseFloat(inv.amount_paid).toLocaleString()}`, false, BRAND.green);
-    doc.moveTo(totalsX, doc.y).lineTo(totalsX + totalsW, doc.y).strokeColor(BRAND.border).lineWidth(1).stroke();
-    doc.moveDown(0.3);
-    totRow('Balance Due:', `K ${balance.toLocaleString()}`, true, balance > 0 ? BRAND.red : BRAND.green);
+    // Balance due box
+    const invStatusColor = inv.status === 'paid' ? BRAND.green : inv.status === 'partial' ? BRAND.amber : BRAND.red;
+    drawKeyFigureBox(doc, {
+      label: 'Balance Due',
+      amount: balance,
+      statusLabel,
+      statusColor: invStatusColor,
+      note: balance <= 0 ? 'Invoice settled' : `Of ${fmtMoney(inv.amount_due)} invoiced`,
+    });
 
-    doc.moveDown(1);
+    // Line items table
+    drawTable(doc, {
+      columns: [
+        { label: 'Description', key: 'description', width: 0.7 },
+        { label: 'Amount (ZMW)', key: '_amt', width: 0.3, align: 'right', bold: true },
+      ],
+      rows: lineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
+    });
 
-    // ── Payment details ─────────────────────────────────────────
+    // Totals block
+    drawTotals(doc, [
+      { label: 'Amount Due', value: fmtMoney(inv.amount_due) },
+      { label: 'Amount Paid', value: fmtMoney(inv.amount_paid), color: BRAND.green },
+      { divider: true },
+      { label: 'Balance Due', value: fmtMoney(balance), bold: true, color: balance > 0 ? BRAND.red : BRAND.green },
+    ]);
+
+    // Payment information section
     const hasBank = inv.bank_name || inv.bank_account || inv.mobile_money || inv.payment_instructions;
     if (hasBank) {
-      const pdY = doc.y;
-      doc.rect(marginX, pdY, contentW, 14).fill(BRAND.navy);
-      doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF')
-        .text('PAYMENT DETAILS', marginX + 12, pdY + 3, { characterSpacing: 0.5 });
-      doc.y = pdY + 14;
-
-      const pdBoxTop = doc.y;
+      doc.moveDown(0.5);
+      doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
+        .text('PAYMENT INFORMATION', marginX, doc.y, { characterSpacing: 0.5 });
+      doc.moveDown(0.4);
       const pdItems = [];
-      if (inv.bank_name) pdItems.push(['Bank', inv.bank_name]);
+      if (inv.bank_name)    pdItems.push(['Bank', inv.bank_name]);
       if (inv.bank_account) pdItems.push(['Account Number', inv.bank_account]);
-      if (inv.bank_branch) pdItems.push(['Branch', inv.bank_branch]);
-      if (inv.swift_code) pdItems.push(['SWIFT / Sort Code', inv.swift_code]);
+      if (inv.bank_branch)  pdItems.push(['Branch', inv.bank_branch]);
+      if (inv.swift_code)   pdItems.push(['SWIFT / Sort Code', inv.swift_code]);
       if (inv.mobile_money) pdItems.push(['Mobile Money', inv.mobile_money]);
-
-      const pdBoxH = pdItems.length * 18 + (inv.payment_instructions ? 32 : 0) + 16;
-      doc.rect(marginX, pdBoxTop, contentW, pdBoxH).fillAndStroke('#F8FAFC', BRAND.border);
-      doc.y = pdBoxTop + 10;
-
-      for (const [label, value] of pdItems) {
+      for (const [lbl, val] of pdItems) {
         const rowY = doc.y;
         doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-          .text(label + ':', marginX + 12, rowY, { width: contentW * 0.35, lineBreak: false });
+          .text(lbl + ':', marginX, rowY, { width: contentW * 0.35, lineBreak: false });
         doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy)
-          .text(value, marginX + contentW * 0.38, rowY, { width: contentW * 0.6, lineBreak: false });
-        doc.y = rowY + 18;
+          .text(val, marginX + contentW * 0.37, rowY, { width: contentW * 0.6, lineBreak: false });
+        doc.y = rowY + 16;
       }
-
       if (inv.payment_instructions) {
+        doc.moveDown(0.3);
         doc.font('Helvetica').fontSize(8.5).fillColor(BRAND.slate)
-          .text(inv.payment_instructions, marginX + 12, doc.y, { width: contentW - 24 });
-        doc.y += 24;
+          .text(inv.payment_instructions, marginX, doc.y, { width: contentW * 0.7 });
       }
-
-      doc.y = pdBoxTop + pdBoxH + 16;
+      doc.moveDown(1);
     } else {
       doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
         .text('Please contact the school finance office for payment methods and bank details.', marginX, doc.y, { width: contentW, align: 'center' });
       doc.moveDown(1);
     }
 
-    // ── Footer ──────────────────────────────────────────────────
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
-      .text(`Generated ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · This is a system-generated invoice.`, marginX, doc.y, { width: contentW, align: 'center' });
+    // School document verification QR
+    drawVerificationBlock(doc, invQrPng);
+
+    // Footer
+    drawFooter(doc, {
+      schoolName: inv.school_name,
+      docLabel: invoiceNo,
+      tagLine: `Generated ${fmtDate(new Date())} · System-generated invoice`,
+    });
 
     doc.end();
   } catch (err) {
@@ -875,159 +840,86 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const previouslyPaid = totalPaid - thisPayment;
     const outstanding    = invoiceTotal - totalPaid;
 
+    // Stable issuance record for this payment
+    const { token: rctToken } = await getOrCreateIssuance(pool, {
+      schoolId: req.user.school_id,
+      documentType: 'receipt',
+      sourceId: p.id,
+      documentNumber: receiptNo,
+      issuedBy: req.user.id,
+      snapshot: { student: `${p.first_name} ${p.last_name}`, amount: p.amount, invoice_id: p.invoice_id },
+    });
+    const rctVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${rctToken}`;
+    const rctQrPng = await QRCode.toBuffer(rctVerifyUrl, { width: 120, margin: 1 });
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="receipt-${receiptNo}.pdf"`);
 
-    // A4: 595.28 x 841.89 pt
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    const pageW = doc.page.width;   // 595.28
-    const pageH = doc.page.height;  // 841.89
-    const marginX = 45;
-    const contentW = pageW - marginX * 2; // 505.28
+    const pageW = doc.page.width;
+    const pageH = doc.page.height;
+    const marginX = 50;
+    const contentW = pageW - marginX * 2;
 
-    // ── Header banner ──────────────────────────────────
-    const bannerH = 100;
-    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
+    // Header
+    drawPageHeader(doc, {
+      schoolName: p.school_name,
+      schoolAddress: p.school_address,
+      docTitle: 'PAYMENT RECEIPT',
+      docRef: receiptNo,
+      subtitle: p.term_name ? `Term: ${p.term_name}` : undefined,
+    });
 
-    // Logo circle
-    const logoX = marginX + 24;
-    const logoCY = bannerH / 2;
-    doc.circle(logoX, logoCY, 26).fill('#FFFFFF');
-    try { doc.image(LOGO_PATH, logoX - 22, logoCY - 22, { width: 44, height: 44 }); } catch { /* logo optional */ }
-
-    const textStartX = logoX + 38;
-    const textW = contentW - 70;
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(16).text(p.school_name, textStartX, 22, { width: textW });
-    if (p.school_address) {
-      doc.font('Helvetica').fontSize(8.5).fillColor('#FFFFFF').opacity(0.65)
-        .text(p.school_address, textStartX, 43, { width: textW });
-    }
-    doc.opacity(1).font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
-      .text('PAYMENT RECEIPT', textStartX, 63, { width: textW });
-
-    // Receipt number top-right inside banner
-    doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF').opacity(0.55)
-      .text('RECEIPT NO', pageW - marginX - 115, 20, { width: 115, align: 'right', characterSpacing: 0.5 });
-    doc.opacity(1).font('Helvetica-Bold').fontSize(11).fillColor('#FFFFFF')
-      .text(receiptNo, pageW - marginX - 115, 32, { width: 115, align: 'right' });
-
-    doc.y = bannerH + 24;
-
-    // ── 4-column info card (Receipt No, Date, Student, Payment Method) ───
-    const infoY = doc.y;
-    const infoH = 90; // always 2 rows
-    doc.roundedRect(marginX, infoY, contentW, infoH, 7).fillAndStroke(BRAND.blueLight, BRAND.border);
-
+    // Meta grid — two rows of four
+    const rctMetaY = doc.y;
     const colW4 = contentW / 4;
-    const field4 = (label, value, colIdx, row) => {
-      const x = marginX + 14 + colIdx * colW4;
-      const y = infoY + 12 + row * 34;
-      const w = colW4 - 18;
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.4 });
-      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy).text(value || '—', x, y + 11, { width: w });
-    };
+    drawLabelValue(doc, 'Receipt No', receiptNo, marginX, rctMetaY, colW4 - 8);
+    drawLabelValue(doc, 'Date', fmtDate(p.payment_date), marginX + colW4, rctMetaY, colW4 - 8);
+    drawLabelValue(doc, 'Student', `${p.first_name} ${p.last_name}`, marginX + colW4 * 2, rctMetaY, colW4 - 8);
+    drawLabelValue(doc, 'Payment Method', p.payment_method || '—', marginX + colW4 * 3, rctMetaY, colW4 - 8);
+    const rctRow2Y = rctMetaY + 34;
+    drawLabelValue(doc, 'Invoice No', invoiceNo, marginX, rctRow2Y, colW4 - 8);
+    drawLabelValue(doc, 'Term', p.term_name || '—', marginX + colW4, rctRow2Y, colW4 - 8);
+    drawLabelValue(doc, 'Student No.', p.student_number, marginX + colW4 * 2, rctRow2Y, colW4 - 8);
+    if (p.reference_number) drawLabelValue(doc, 'Bank / Trans. Ref', p.reference_number, marginX + colW4 * 3, rctRow2Y, colW4 - 8);
+    doc.y = rctRow2Y + 40;
 
-    field4('Receipt No', receiptNo, 0, 0);
-    field4('Date', new Date(p.payment_date).toLocaleDateString('en-ZM', { day: 'numeric', month: 'short', year: 'numeric' }), 1, 0);
-    field4('Student', `${p.first_name} ${p.last_name}`, 2, 0);
-    field4('Payment Method', p.payment_method, 3, 0);
-
-    // Second row: invoice no, term, student number, bank ref
-    field4('Invoice No', invoiceNo, 0, 1);
-    field4('Term', p.term_name || '—', 1, 1);
-    field4('Student No.', p.student_number, 2, 1);
-    if (p.reference_number) field4('Bank / Trans. Ref', p.reference_number, 3, 1);
-
-    doc.y = infoY + infoH + 18;
-
-    // ── Line items table ──────────────────────────────────
-    const liTableTop = doc.y;
-    const descW = contentW * 0.65;
-    const amtW = contentW - descW;
-
-    // Table header
-    doc.rect(marginX, liTableTop, contentW, 24).fill(BRAND.navy);
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#FFFFFF');
-    doc.text('DESCRIPTION', marginX + 12, liTableTop + 8, { width: descW - 12 });
-    doc.text('AMOUNT (ZMW)', marginX + descW, liTableTop + 8, { width: amtW - 12, align: 'right' });
-
-    // Divider line between cols in header
-    doc.strokeColor('#FFFFFF').opacity(0.15).moveTo(marginX + descW, liTableTop + 4).lineTo(marginX + descW, liTableTop + 20).stroke();
-    doc.opacity(1);
-
-    let liCursor = liTableTop + 24;
-    receiptLineItems.forEach((item, idx) => {
-      const rowH = 30;
-      const bg = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
-      doc.rect(marginX, liCursor, contentW, rowH).fillAndStroke(bg, BRAND.border);
-
-      // Subtle vertical divider
-      doc.strokeColor(BRAND.border).moveTo(marginX + descW, liCursor).lineTo(marginX + descW, liCursor + rowH).stroke();
-
-      doc.font('Helvetica').fontSize(10).fillColor(BRAND.navy)
-        .text(item.description, marginX + 12, liCursor + 9, { width: descW - 16 });
-      doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
-        .text(`K ${parseFloat(item.amount).toLocaleString()}`, marginX + descW + 4, liCursor + 9, { width: amtW - 16, align: 'right' });
-      liCursor += rowH;
+    // Amount received box
+    const rctStatusLabel = outstanding <= 0 ? 'FULLY PAID' : `K ${outstanding.toLocaleString()} OUTSTANDING`;
+    const rctStatusColor = outstanding <= 0 ? BRAND.green : BRAND.red;
+    drawKeyFigureBox(doc, {
+      label: 'Amount Received',
+      amount: thisPayment,
+      statusLabel: rctStatusLabel,
+      statusColor: rctStatusColor,
+      note: outstanding > 0 ? `K ${invoiceTotal.toLocaleString()} invoice total` : 'Invoice settled',
     });
 
-    // Subtotal border line
-    doc.rect(marginX, liCursor, contentW, 1).fill(BRAND.border);
-    doc.y = liCursor + 18;
-
-    // ── Invoice summary table ─────────────────────────────
-    const summaryY = doc.y;
-    const summaryRows = [
-      { label: 'Invoice Total',     value: invoiceTotal,    bold: false },
-      ...(previouslyPaid > 0 ? [{ label: 'Previously Paid', value: previouslyPaid, bold: false, muted: true }] : []),
-      { label: 'This Payment',      value: thisPayment,     bold: true  },
-      { label: outstanding > 0 ? 'Outstanding Balance' : 'Balance', value: outstanding, bold: true, accent: outstanding > 0 ? '#DC2626' : '#059669' },
-    ];
-    const sumRowH = 26;
-    // Summary section occupies the right half of the content area
-    const sumSectionX = marginX + contentW * 0.50;
-    const sumSectionW = contentW * 0.50;
-    const sumLabelW   = sumSectionW * 0.58;
-    const sumValueX   = sumSectionX + sumLabelW;
-    const sumValueW   = sumSectionW * 0.42 - 8; // ends just inside right margin
-
-    summaryRows.forEach((row, idx) => {
-      const sy = summaryY + idx * sumRowH;
-      if (idx > 0) {
-        doc.strokeColor(BRAND.border).opacity(0.5)
-          .moveTo(sumSectionX - 8, sy).lineTo(marginX + contentW, sy).stroke();
-        doc.opacity(1);
-      }
-      doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
-        .fontSize(row.bold ? 11 : 10)
-        .fillColor(row.accent || (row.muted ? BRAND.muted : BRAND.navy))
-        .text(row.label, sumSectionX, sy + 7, { width: sumLabelW, lineBreak: false });
-      doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
-        .fontSize(row.bold ? 11 : 10)
-        .fillColor(row.accent || (row.muted ? BRAND.muted : BRAND.navy))
-        .text(`K ${Math.abs(row.value).toLocaleString()}`, sumValueX, sy + 7, { width: sumValueW, align: 'right', lineBreak: false });
+    // Payment allocation (line items from the invoice)
+    drawTable(doc, {
+      columns: [
+        { label: 'Description', key: 'description', width: 0.7 },
+        { label: 'Amount (ZMW)', key: '_amt', width: 0.3, align: 'right', bold: true },
+      ],
+      rows: receiptLineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
     });
 
-    doc.y = summaryY + summaryRows.length * sumRowH + 14;
+    // Invoice summary (totals)
+    drawTotals(doc, [
+      { label: 'Invoice Total', value: fmtMoney(invoiceTotal) },
+      ...(previouslyPaid > 0 ? [{ label: 'Previously Paid', value: fmtMoney(previouslyPaid), color: BRAND.muted }] : []),
+      { label: 'This Payment', value: fmtMoney(thisPayment), color: BRAND.green, bold: true },
+      { divider: true },
+      { label: outstanding > 0 ? 'Outstanding Balance' : 'Balance', value: fmtMoney(Math.abs(outstanding)), bold: true, color: outstanding > 0 ? BRAND.red : BRAND.green },
+    ]);
 
-    // ── Amount paid banner ────────────────────────────────
-    const amtY = doc.y;
-    const amtH = 56;
-    doc.roundedRect(marginX, amtY, contentW, amtH, 7).fill(BRAND.navy);
-
-    doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF').opacity(0.6)
-      .text('AMOUNT PAID THIS RECEIPT', marginX + 20, amtY + 11);
-    doc.opacity(1).font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF')
-      .text(`K ${thisPayment.toLocaleString()}`, marginX + 20, amtY + 24);
-
-    const statusLabel = outstanding <= 0 ? '✓ FULLY PAID' : `K ${outstanding.toLocaleString()} OUTSTANDING`;
-    const statusColor = outstanding <= 0 ? '#6EE7B7' : '#FCA5A5';
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(statusColor)
-      .text(statusLabel, pageW - marginX - 160, amtY + 20, { width: 150, align: 'right' });
-
-    doc.y = amtY + amtH + 20;
+    // Thank-you note
+    doc.moveDown(0.5);
+    doc.font('Helvetica').fontSize(10).fillColor(BRAND.slate)
+      .text('Thank you for your payment.', marginX, doc.y, { width: contentW });
+    doc.moveDown(1);
 
     if (p.zra_sdc_id) {
       const qrPayload = `TPIN:${zraSettings?.tpin || ''}|SDC:${p.zra_sdc_id}|RCPT:${p.zra_rcpt_no}|SIGN:${p.zra_rcpt_sign}`;
@@ -1050,11 +942,15 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
       doc.moveDown(1);
     }
 
-    // ── Footer ────────────────────────────────────────────
-    const footerY = pageH - 38;
-    doc.rect(0, footerY, pageW, 38).fill('#F1F5F9');
-    doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-      .text(`Generated on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · System-generated document · ${receiptNo}`, marginX, footerY + 14, { width: contentW, align: 'center' });
+    // School document verification QR (below ZRA section)
+    drawVerificationBlock(doc, rctQrPng);
+
+    // Footer
+    drawFooter(doc, {
+      schoolName: p.school_name,
+      docLabel: receiptNo,
+      tagLine: `Generated ${fmtDate(new Date())} · System-generated receipt`,
+    });
 
     doc.end();
   } catch (err) {

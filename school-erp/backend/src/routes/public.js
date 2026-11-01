@@ -3,6 +3,23 @@ const pool = require('../config/database');
 
 // No authentication — these endpoints are open to the public website.
 
+// Simple in-memory rate limiter for the verify endpoint (no redis dependency).
+// Allows up to 10 lookups per IP per minute; resets every 60s.
+const verifyRateMap = new Map();
+function checkVerifyRate(ip) {
+  const now = Date.now();
+  const entry = verifyRateMap.get(ip) || { count: 0, reset: now + 60_000 };
+  if (now > entry.reset) { entry.count = 0; entry.reset = now + 60_000; }
+  entry.count++;
+  verifyRateMap.set(ip, entry);
+  return entry.count <= 10;
+}
+// Prune stale entries every 5 minutes to prevent unbounded growth.
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of verifyRateMap) if (now > v.reset) verifyRateMap.delete(k);
+}, 300_000).unref();
+
 async function getDefaultSchool() {
   const r = await pool.query('SELECT id FROM schools LIMIT 1');
   return r.rows[0] || null;
@@ -61,6 +78,60 @@ router.post('/apply', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/public/verify/:token — document verification (no auth, rate-limited)
+router.get('/verify/:token', async (req, res) => {
+  res.set('X-Robots-Tag', 'noindex');
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  if (!checkVerifyRate(ip)) return res.status(429).json({ error: 'Too many requests' });
+
+  const { token } = req.params;
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) {
+    return res.status(400).json({ status: 'not_found' });
+  }
+
+  try {
+    const r = await pool.query(
+      `SELECT di.id, di.document_type, di.document_number, di.issued_at, di.status,
+              di.version, sc.name as school_name
+       FROM document_issuances di
+       JOIN schools sc ON sc.id = di.school_id
+       WHERE di.token = $1`,
+      [token]
+    );
+    const row = r.rows[0];
+    if (!row) return res.json({ status: 'not_found' });
+
+    if (row.status === 'revoked') {
+      return res.json({ status: 'revoked', school_name: row.school_name });
+    }
+    if (row.status === 'superseded') {
+      return res.json({ status: 'superseded', school_name: row.school_name });
+    }
+
+    // Payslips: return minimal info only (no amounts)
+    if (row.document_type === 'payslip') {
+      return res.json({
+        status: 'verified',
+        document_type: row.document_type,
+        document_number: row.document_number,
+        issued_at: row.issued_at,
+        school_name: row.school_name,
+      });
+    }
+
+    return res.json({
+      status: 'verified',
+      document_type: row.document_type,
+      document_number: row.document_number,
+      issued_at: row.issued_at,
+      school_name: row.school_name,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ status: 'error' });
   }
 });
 

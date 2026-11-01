@@ -562,6 +562,26 @@ async function runPatches(client) {
     `, [schoolId]);
   }
 
+  // Document issuance — stable QR-backed identity for invoices, receipts, payslips
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS document_issuances (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      document_type VARCHAR(20) NOT NULL CHECK (document_type IN ('invoice','receipt','payslip')),
+      source_id UUID NOT NULL,
+      document_number VARCHAR(50) NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      issued_by UUID REFERENCES users(id),
+      token TEXT NOT NULL UNIQUE,
+      snapshot JSONB NOT NULL DEFAULT '{}',
+      status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active','superseded','revoked')),
+      superseded_by UUID REFERENCES document_issuances(id),
+      UNIQUE (school_id, document_type, source_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_document_issuances_token ON document_issuances(token);
+  `);
+
   console.log('[migrate] Patches applied.');
 }
 

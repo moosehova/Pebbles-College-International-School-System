@@ -202,136 +202,181 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    const pageW = doc.page.width;
-    const marginX = 50;
+    const pageW    = doc.page.width;
+    const marginX  = 50;
     const contentW = pageW - marginX * 2;
+    const col2X    = marginX + contentW / 2;
 
-    // Header
+    // ── Header ────────────────────────────────────────────────
     drawPageHeader(doc, {
-      schoolName: p.school_name,
+      schoolName:    p.school_name,
       schoolAddress: p.school_address,
-      docTitle: 'PAYSLIP',
-      docRef: payslipNo,
-      subtitle: `${monthName.toUpperCase()} ${p.year}`,
-      isDraft: isDraftPayslip,
+      docTitle:      isDraftPayslip ? 'DRAFT PAYSLIP' : 'PAYSLIP',
+      docRef:        payslipNo,
+      subtitle:      `${monthName} ${p.year} / Confidential`,
+      logoW:         96,
     });
 
-    // CONFIDENTIAL watermark — subtle, low-opacity
-    doc.save();
-    doc.opacity(0.05).font('Helvetica-Bold').fontSize(72).fillColor(BRAND.navy)
-      .text('CONFIDENTIAL', marginX, doc.page.height / 2 - 60, { width: contentW, align: 'center', rotate: -30, origin: [pageW / 2, doc.page.height / 2] });
-    doc.restore();
+    // ── CONFIDENTIAL watermark — drawn fully out of text flow ─
+    // Save doc.y, draw watermark using rotate option so it appears
+    // diagonally centred, then restore the cursor to where it was.
+    {
+      const savedY = doc.y;
+      doc.save();
+      doc.opacity(0.04).font('Helvetica-Bold').fontSize(68).fillColor(BRAND.navy)
+        .text('CONFIDENTIAL', 0, doc.page.height / 2 - 34, {
+          width: pageW, lineBreak: false, align: 'center',
+          rotate: -30, origin: [pageW / 2, doc.page.height / 2],
+          characterSpacing: 0,
+        });
+      doc.restore();
+      doc.y = savedY;  // restore cursor — doc.save/restore does not save doc.y
+    }
 
-    // Employee details — two-column
-    const psMetaY = doc.y;
-    const halfW = contentW / 2 - 12;
-    drawLabelValue(doc, 'Employee Name', `${p.first_name} ${p.last_name}`, marginX, psMetaY, halfW);
-    drawLabelValue(doc, 'Staff Number', p.staff_number, marginX + contentW / 2, psMetaY, halfW);
-    const psRow2Y = psMetaY + 34;
-    drawLabelValue(doc, 'NRC Number', p.nrc_number || '—', marginX, psRow2Y, halfW);
-    drawLabelValue(doc, 'Position', p.position || '—', marginX + contentW / 2, psRow2Y, halfW);
-    const psRow3Y = psRow2Y + 34;
-    drawLabelValue(doc, 'Department', p.department || '—', marginX, psRow3Y, halfW);
-    const maskedAccount = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
-    drawLabelValue(doc, 'Bank / Account', p.bank_name ? `${p.bank_name} — ${maskedAccount}` : '—', marginX + contentW / 2, psRow3Y, halfW);
-    doc.y = psRow3Y + 40;
+    // ── Employee details: 2 columns × 2 rows ─────────────────
+    {
+      let gy = doc.y;
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('EMPLOYEE', marginX, gy, { characterSpacing: 0.4, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('STAFF NUMBER', col2X, gy, { characterSpacing: 0.4, lineBreak: false });
+      gy += 12;
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(`${p.first_name} ${p.last_name}`, marginX, gy, { characterSpacing: 0, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(p.staff_number || '—', col2X, gy, { characterSpacing: 0, lineBreak: false });
+      gy += 24;
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('POSITION', marginX, gy, { characterSpacing: 0.4, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('DEPARTMENT', col2X, gy, { characterSpacing: 0.4, lineBreak: false });
+      gy += 12;
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(p.position   || '—', marginX, gy, { characterSpacing: 0, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(p.department || '—', col2X,   gy, { characterSpacing: 0, lineBreak: false });
+      gy += 24;
+      doc.y = gy + 12;
+      doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+        .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+      doc.y += 16;
+    }
 
-    // Net pay box
+    // ── Net Pay box ───────────────────────────────────────────
     drawKeyFigureBox(doc, {
-      label: 'Net Pay (Take Home)',
-      amount: p.net_salary,
-      note: 'NAPSA → NAPSA Authority   ·   PAYE → ZRA',
+      label:       'Net Pay',
+      amount:      p.net_salary,
+      statusLabel: isDraftPayslip ? 'DRAFT' : `${monthName.toUpperCase()} ${p.year}`,
+      statusColor: isDraftPayslip ? BRAND.amber : BRAND.blue,
+      note:        isDraftPayslip ? 'Not yet approved — subject to change' : 'Currency: ZMW',
     });
 
-    // Side-by-side Earnings / Deductions
-    const tableStartY = doc.y;
-    const halfTableW = contentW / 2 - 6;
+    // ── Side-by-side Earnings | Deductions ───────────────────
+    // Clean list style: no alternating row backgrounds; divider rule
+    // separates items from the total row in each column.
+    {
+      const halfW  = (contentW - 16) / 2;
+      const leftX  = marginX;
+      const rightX = marginX + halfW + 16;
+      const colTopY = doc.y;
 
-    // ─ EARNINGS column (left half) ─
-    const earningsRows = [
-      { label: 'Basic Salary', value: fmt(p.basic_salary) },
-    ];
-    const housing      = parseFloat(p.housing_allowance || 0);
-    const transport    = parseFloat(p.transport_allowance || 0);
-    const responsibility = parseFloat(p.responsibility_allowance || 0);
-    const totalAllowances = parseFloat(p.allowances || 0);
-    if (housing > 0)      earningsRows.push({ label: 'Housing Allowance', value: fmt(housing) });
-    if (transport > 0)    earningsRows.push({ label: 'Transport Allowance', value: fmt(transport) });
-    if (responsibility > 0) earningsRows.push({ label: 'Responsibility Allow.', value: fmt(responsibility) });
-    if (totalAllowances > 0) earningsRows.push({ label: 'Total Allowances', value: fmt(totalAllowances) });
-    earningsRows.push({ label: 'Gross Pay', value: fmt(p.gross_salary), bold: true });
+      const housing        = parseFloat(p.housing_allowance       || 0);
+      const transport      = parseFloat(p.transport_allowance     || 0);
+      const responsibility = parseFloat(p.responsibility_allowance || 0);
+      const earningsItems = [{ label: 'Basic salary', value: fmt(p.basic_salary) }];
+      if (housing > 0)        earningsItems.push({ label: 'Housing allowance',     value: fmt(housing) });
+      if (transport > 0)      earningsItems.push({ label: 'Transport allowance',   value: fmt(transport) });
+      if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
 
-    drawTable(doc, {
-      yStart: tableStartY,
-      columns: [
-        { label: 'EARNINGS', key: 'label', width: 0.6 },
-        { label: 'ZMW', key: 'value', width: 0.4, align: 'right', bold: false },
-      ],
-      rows: earningsRows.map(r => ({ ...r, value: r.value })),
-    });
-    const afterEarningsY = doc.y;
+      const totalDed = parseFloat(p.napsa_employee || 0) + parseFloat(p.paye_tax || 0);
+      const deductionItems = [
+        { label: 'NAPSA - employee', value: fmt(p.napsa_employee) },
+        { label: 'PAYE',             value: fmt(p.paye_tax) },
+      ];
 
-    // ─ DEDUCTIONS column (right half) ─
-    const deductionsRows = [
-      { label: 'NAPSA (Employee 5%)', value: `- ${fmt(p.napsa_employee)}` },
-      { label: 'PAYE (Income Tax)', value: `- ${fmt(p.paye_tax)}` },
-      { label: 'Total Deductions', value: `- ${fmt(parseFloat(p.napsa_employee) + parseFloat(p.paye_tax))}`, bold: true },
-    ];
+      // Draws one column (heading, item rows, divider, bold total). Returns bottom Y.
+      const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
+        let y = colTopY;
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
+          .text(heading, x, y, { characterSpacing: 0.3, lineBreak: false });
+        y += 18;
+        items.forEach(item => {
+          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.slate)
+            .text(item.label, x, y, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+            .text(item.value, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+          y += 22;
+        });
+        doc.moveTo(x, y).lineTo(x + w, y).lineWidth(0.4).strokeColor(BRAND.border).stroke();
+        y += 6;
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+          .text(totalLabel, x, y, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+          .text(totalValue, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+        return y + 22;
+      };
 
-    // Reposition to draw deductions table beside earnings, same start Y
-    // (drawTable already advanced doc.y; we reset and offset)
-    // Since both tables share the same vertical start but different X positions,
-    // we need a single-column approach in the right half.
-    // Draw earnings and deductions as separate columns using manual positioning.
-    const deducX = marginX + contentW / 2 + 6;
-    const deducW = halfTableW;
-    let dy = tableStartY;
+      // Draw left column, reset cursor, draw right column at same Y start
+      const savedY = doc.y;
+      const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,   'Gross pay',        fmt(p.gross_salary));
+      doc.y = savedY;
+      const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
+      doc.y = Math.max(afterL, afterR) + 12;
+    }
 
-    // Deductions header
-    doc.rect(deducX, dy, deducW, 22).fill(BRAND.blueLight);
-    doc.moveTo(deducX, dy).lineTo(deducX + deducW, dy).lineWidth(0.5).strokeColor(BRAND.blue).stroke();
-    doc.moveTo(deducX, dy + 22).lineTo(deducX + deducW, dy + 22).lineWidth(0.5).strokeColor(BRAND.blue).stroke();
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-      .text('DEDUCTIONS', deducX + 8, dy + 7, { width: deducW * 0.6, characterSpacing: 0.4, lineBreak: false });
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-      .text('ZMW', deducX + deducW * 0.6, dy + 7, { width: deducW * 0.4 - 8, align: 'right', lineBreak: false });
-    dy += 22;
+    doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+      .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+    doc.y += 14;
 
-    deductionsRows.forEach((row, idx) => {
-      const rowH = 28;
-      const bg = idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
-      doc.rect(deducX, dy, deducW, rowH).fill(bg);
-      doc.moveTo(deducX, dy + rowH).lineTo(deducX + deducW, dy + rowH).lineWidth(0.3).strokeColor(BRAND.border).stroke();
-      doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.red)
-        .text(row.label, deducX + 8, dy + 9, { width: deducW * 0.6 - 8, lineBreak: false });
-      doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.red)
-        .text(row.value, deducX + deducW * 0.6, dy + 9, { width: deducW * 0.4 - 8, align: 'right', lineBreak: false });
-      dy += rowH;
-    });
+    // ── Payment Details — only when bank is recorded ──────────
+    if (p.bank_name) {
+      const maskedAcct = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+        .text('PAYMENT DETAILS', marginX, doc.y, { characterSpacing: 0.5, lineBreak: false });
+      doc.y += 14;
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('PAYMENT METHOD', marginX, doc.y, { characterSpacing: 0.4, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('ACCOUNT', col2X, doc.y, { characterSpacing: 0.4, lineBreak: false });
+      doc.y += 12;
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+        .text('Bank transfer', marginX, doc.y, { characterSpacing: 0, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+        .text(`${p.bank_name} / ${maskedAcct}`, col2X, doc.y, { characterSpacing: 0, lineBreak: false });
+      doc.y += 22;
+      doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+        .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+      doc.y += 14;
+    }
 
-    doc.y = Math.max(afterEarningsY, dy) + 16;
+    // ── Year-to-date ──────────────────────────────────────────
+    {
+      const ytdY    = doc.y;
+      const ytdColW = contentW / 4;
+      const ytdLblY = ytdY + 16;
+      const ytdValY = ytdY + 29;
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+        .text(`YEAR TO DATE  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
+          marginX, ytdY, { characterSpacing: 0.4, lineBreak: false });
+      [['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['PAYE', ytd.paye], ['NET PAY', ytd.net]]
+        .forEach(([lbl, val], i) => {
+          const x = marginX + ytdColW * i;
+          doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+            .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false, characterSpacing: 0.4 });
+          doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy)
+            .text(`K ${fmt(val)}`, x, ytdValY, { width: ytdColW - 8, lineBreak: false, characterSpacing: 0 });
+        });
+      doc.y = ytdValY + 26;
+    }
 
-    // Year-to-date strip
-    const ytdY = doc.y;
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
-      .text(`YEAR-TO-DATE  (${p.year}, JAN – ${monthName.slice(0, 3).toUpperCase()})`, marginX, ytdY, { characterSpacing: 0.3 });
-    const ytdRowY = ytdY + 16;
-    const ytdColW = contentW / 4;
-    [[`Gross Pay`, ytd.gross], [`NAPSA`, ytd.napsa], [`PAYE`, ytd.paye], [`Net Pay`, ytd.net]].forEach(([lbl, val], i) => {
-      const x = marginX + ytdColW * i;
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(lbl, x, ytdRowY, { width: ytdColW - 8 });
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(`K ${fmt(val)}`, x, ytdRowY + 12, { width: ytdColW - 8 });
-    });
-    doc.y = ytdRowY + 36;
-
-    // Verification QR — only on processed (approved) payslips
+    // ── Verification QR — processed runs only ─────────────────
     if (!isDraftPayslip && psQrPng) drawVerificationBlock(doc, psQrPng, false);
 
-    // Footer
+    // ── Footer ────────────────────────────────────────────────
     drawFooter(doc, {
       schoolName: p.school_name,
-      docLabel: payslipNo,
-      tagLine: `Generated ${fmtDate(new Date())} · System-generated payslip — no signature required`,
+      docLabel:   isDraftPayslip ? 'DRAFT PAYSLIP' : 'CONFIDENTIAL PAYSLIP',
+      tagLine:    `System-generated payslip — no signature required · Generated ${fmtDate(new Date())}`,
     });
 
     doc.end();

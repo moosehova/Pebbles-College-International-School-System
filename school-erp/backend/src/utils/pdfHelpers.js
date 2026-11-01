@@ -46,7 +46,7 @@ function fmtDate(d) {
  *
  * Returns the Y cursor after the header.
  */
-function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subtitle, isDraft = false }) {
+function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subtitle, isDraft = false, logoW: logoWParam }) {
   const pageW   = doc.page.width;
   const marginX = 50;
   const contentW = pageW - marginX * 2;
@@ -56,7 +56,7 @@ function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subt
 
   // ── Logo top-left ─────────────────────────────────────────
   const logoTop = 22;
-  const logoW   = 72;
+  const logoW   = logoWParam || 72;
   try {
     doc.image(LOGO_PATH, marginX, logoTop, { width: logoW, fit: [logoW, 48] });
   } catch {
@@ -123,7 +123,7 @@ function drawLabelValue(doc, label, value, x, y, w) {
   doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
     .text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.4, lineBreak: false });
   doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
-    .text(value || '—', x, y + 11, { width: w, lineBreak: false });
+    .text(value || '—', x, y + 11, { width: w, lineBreak: false, characterSpacing: 0 });
   return y + 30;
 }
 

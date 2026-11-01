@@ -55,10 +55,12 @@ function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subt
   doc.rect(0, 0, pageW, 6).fill(BRAND.blue);
 
   // ── Logo top-left ─────────────────────────────────────────
-  const logoTop = 16;
+  const logoTop = 14;
   const logoW   = logoWParam || 72;
+  // Scale fit-height proportionally so a larger logoW keeps the logo's aspect ratio
+  const logoFitH = Math.round(logoW * 0.72);
   try {
-    doc.image(LOGO_PATH, marginX, logoTop, { fit: [logoW, 52] });
+    doc.image(LOGO_PATH, marginX, logoTop, { fit: [logoW, logoFitH] });
   } catch {
     // Logo missing — leave space blank, document still renders
   }
@@ -79,7 +81,8 @@ function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subt
   doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.blue)
     .text(docRef, logoRight, titleY + 28, { width: titleAreaW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
-  const headerBottom = 72;
+  // Divider sits at least 10pt below the logo's bottom edge
+  const headerBottom = Math.max(78, logoTop + logoFitH + 10);
 
   // ── Divider line ──────────────────────────────────────────
   doc.moveTo(marginX, headerBottom)
@@ -128,8 +131,10 @@ function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subt
 function drawLabelValue(doc, label, value, x, y, w) {
   doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
     .text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.4, lineBreak: false });
+  // PDFKit skips writing '0 Tc' when characterSpacing is 0; explicit reset needed.
+  doc.addContent('0 Tc');
   doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
-    .text(value || '—', x, y + 11, { width: w, lineBreak: false, characterSpacing: 0 });
+    .text(value || '—', x, y + 11, { width: w, lineBreak: false });
   return y + 30;
 }
 
@@ -156,10 +161,11 @@ function drawKeyFigureBox(doc, { label, amount, statusLabel, statusColor, note }
   // Label
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
     .text(label.toUpperCase(), marginX + 16, boxY + 10, { characterSpacing: 0.5, lineBreak: false });
+  doc.addContent('0 Tc');
 
-  // Amount — reset characterSpacing so the large figure is not letter-spaced
+  // Amount
   doc.font('Helvetica-Bold').fontSize(24).fillColor(BRAND.navy)
-    .text(fmtMoney(amount), marginX + 16, boxY + 23, { lineBreak: false, characterSpacing: 0 });
+    .text(fmtMoney(amount), marginX + 16, boxY + 23, { lineBreak: false });
 
   // Status label (right-aligned)
   if (statusLabel) {
@@ -202,6 +208,7 @@ function drawTable(doc, { columns, rows, yStart }) {
     xCursor += contentW * col.width;
   }
   y += 22;
+  doc.addContent('0 Tc');  // header set 0.4 Tc; reset before body rows
 
   // Body rows
   rows.forEach((row, idx) => {
@@ -217,10 +224,11 @@ function drawTable(doc, { columns, rows, yStart }) {
       for (const col of columns) {
         const cw = contentW * col.width - 8;
         doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-          .text(col.label.toUpperCase(), hx, y + 7, { width: cw, align: col.align || 'left', lineBreak: false });
+          .text(col.label.toUpperCase(), hx, y + 7, { width: cw, align: col.align || 'left', characterSpacing: 0.4, lineBreak: false });
         hx += contentW * col.width;
       }
       y += 22;
+      doc.addContent('0 Tc');
     }
 
     const bg = idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
@@ -298,11 +306,12 @@ function drawVerificationBlock(doc, qrPng, isDraft = false) {
   const qrY    = blockY + 4;
   doc.image(qrPng, qrX, qrY, { width: qrSize, height: qrSize });
 
-  // Labels to the left of the QR
+  // Labels to the left of the QR (reset Tc — previous section may have set tracking > 0)
+  doc.addContent('0 Tc');
   const lblX = blockX;
   const lblW = blockW - qrSize - 8;
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-    .text('Scan to verify', lblX, blockY + 8, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
+    .text('Scan to verify', lblX, blockY + 8, { width: lblW, align: 'right', lineBreak: false });
   doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
     .text('School-issued document', lblX, blockY + 22, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
   if (isDraft) {
@@ -327,9 +336,10 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
   const footerY  = pageH - 36;
 
   doc.moveTo(marginX, footerY).lineTo(pageW - marginX, footerY).lineWidth(0.5).strokeColor(BRAND.border).stroke();
+  doc.addContent('0 Tc');
 
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false, characterSpacing: 0 });
+    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false });
   doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
     .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 

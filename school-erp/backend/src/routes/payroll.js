@@ -8,8 +8,9 @@ const { getStatutoryConfig, computePayrollItem } = require('../utils/payrollEngi
 
 router.use(authenticate, authorize('admin','super_admin','finance'));
 
-const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
-const BRAND = { navy: '#0F172A', blue: '#1C4ED8', blueLight: '#EFF6FF', slate: '#475569', muted: '#94A3B8', border: '#E2E8F0', green: '#059669', red: '#DC2626' };
+const QRCode = require('qrcode');
+const { getOrCreateIssuance } = require('../utils/documentIssuance');
+const { BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
 
 // GET /api/payroll/statutory-config?year=YYYY
 router.get('/statutory-config', async (req, res) => {
@@ -83,18 +84,27 @@ router.post('/generate', async (req, res) => {
     await client.query('BEGIN');
     const { month, year, allowances = {} } = req.body;
 
-    // Create run
+    // Atomically create or reclaim a draft run. The WHERE clause on DO UPDATE
+    // prevents the INSERT from overwriting a processed run — no race window
+    // between a separate pre-check SELECT and this write.
     const runRes = await client.query(`
       INSERT INTO payroll_runs (school_id, month, year, status, processed_by)
       VALUES ($1,$2,$3,'draft',$4)
-      ON CONFLICT (school_id, month, year) DO UPDATE SET status='draft'
+      ON CONFLICT (school_id, month, year) DO UPDATE
+        SET status='draft', processed_by=EXCLUDED.processed_by
+        WHERE payroll_runs.status <> 'processed'
       RETURNING *
     `, [req.user.school_id, month, year, req.user.id]);
+
+    if (!runRes.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A processed payroll run already exists for this period. Reverse the approved run before regenerating.' });
+    }
 
     const run = runRes.rows[0];
     const statutoryConfig = await getStatutoryConfig(req.user.school_id, year);
 
-    // Delete existing draft items
+    // Delete existing draft items before re-generating
     await client.query('DELETE FROM payroll_items WHERE payroll_run_id = $1', [run.id]);
 
     // Get all active staff
@@ -152,7 +162,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
              s.bank_name, s.bank_account, s.nrc_number, s.employment_date,
-             sc.name as school_name, sc.address as school_address
+             sc.name as school_name, sc.address as school_address, pr.status as run_status
       FROM payroll_items pi
       JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       JOIN staff s ON s.id = pi.staff_id
@@ -176,120 +186,232 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const monthName = new Date(p.year, p.month - 1, 1).toLocaleString('en-US', { month: 'long' });
     const fmt = (n) => parseFloat(n || 0).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+    // Opaque reference: last 8 hex digits of the payroll item UUID.
+    // The payslip itself shows the staff name and number; the document_number
+    // in the verification response must not independently identify the staff member.
+    const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2, '0')}-${p.id.replace(/-/g, '').slice(-8).toUpperCase()}`;
+    // Draft runs get a watermarked PDF but no issuance token — the verification
+    // endpoint returns 'not_found' for any token that was never issued.
+    const isDraftPayslip = p.run_status !== 'processed';
+
+    let psQrPng = null;
+    let sn = {}; // snapshot financial figures; populated for processed payslips
+    if (!isDraftPayslip) {
+      const { issuance: psIssuance, token: psToken } = await getOrCreateIssuance(pool, {
+        schoolId: req.user.school_id,
+        documentType: 'payslip',
+        sourceId: p.id,
+        documentNumber: payslipNo,
+        issuedBy: req.user.id,
+        snapshot: {
+          staff_number: p.staff_number, month: p.month, year: p.year,
+          basic_salary: p.basic_salary,
+          housing_allowance: p.housing_allowance,
+          transport_allowance: p.transport_allowance,
+          responsibility_allowance: p.responsibility_allowance,
+          gross_salary: p.gross_salary,
+          napsa_employee: p.napsa_employee,
+          paye_tax: p.paye_tax,
+          net_salary: p.net_salary,
+          position: p.position,
+          department: p.department,
+        },
+      });
+      sn = psIssuance.snapshot || {};
+      const psVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${psToken}`;
+      psQrPng = await QRCode.toBuffer(psVerifyUrl, { width: 120, margin: 1 });
+    }
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="payslip-${p.staff_number}-${monthName}-${p.year}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    const pageW = doc.page.width;
-    const marginX = 50;
+    const pageW    = doc.page.width;
+    const marginX  = 50;
     const contentW = pageW - marginX * 2;
+    const col2X    = marginX + contentW / 2;
 
-    // ── Header banner ──────────────────────────────────
-    const bannerH = 100;
-    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
-    doc.circle(marginX + 24, bannerH / 2, 24).fill('#FFFFFF');
-    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 20, { width: 40, height: 40 }); } catch { /* logo optional */ }
+    // ── Header ────────────────────────────────────────────────
+    drawPageHeader(doc, {
+      schoolName:    p.school_name,
+      schoolAddress: p.school_address,
+      docTitle:      isDraftPayslip ? 'DRAFT PAYSLIP' : 'PAYSLIP',
+      docRef:        payslipNo,
+      subtitle:      `${monthName} ${p.year} / Confidential`,
+      logoW:         120,
+    });
 
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(16).text(p.school_name, marginX + 60, 24, { width: contentW - 60 });
-    if (p.school_address) doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7).text(p.school_address, marginX + 60, 44, { width: contentW - 60 });
-    doc.font('Helvetica-Bold').fontSize(11).fillColor('#93C5FD').text(`PAYSLIP — ${monthName.toUpperCase()} ${p.year}`, marginX + 60, 62);
+    // ── Employee details: 2 columns × 2 rows ─────────────────
+    {
+      let gy = doc.y;
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('EMPLOYEE', marginX, gy, { characterSpacing: 0.4, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('STAFF NUMBER', col2X, gy, { characterSpacing: 0.4, lineBreak: false });
+      doc.addContent('0 Tc');
+      gy += 12;
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(`${p.first_name} ${p.last_name}`, marginX, gy, { lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(p.staff_number || '—', col2X, gy, { lineBreak: false });
+      gy += 24;
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('POSITION', marginX, gy, { characterSpacing: 0.4, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('DEPARTMENT', col2X, gy, { characterSpacing: 0.4, lineBreak: false });
+      doc.addContent('0 Tc');
+      gy += 12;
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(sn.position   ?? p.position   ?? '—', marginX, gy, { lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
+        .text(sn.department ?? p.department ?? '—', col2X,   gy, { lineBreak: false });
+      gy += 24;
+      doc.y = gy + 12;
+      doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+        .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+      doc.y += 16;
+    }
 
-    doc.y = bannerH + 24;
+    // ── Net Pay box ───────────────────────────────────────────
+    drawKeyFigureBox(doc, {
+      label:       'Net Pay',
+      amount:      sn.net_salary ?? p.net_salary,
+      statusLabel: isDraftPayslip ? 'DRAFT' : `${monthName.toUpperCase()} ${p.year}`,
+      statusColor: isDraftPayslip ? BRAND.amber : BRAND.blue,
+      note:        isDraftPayslip ? 'Not yet approved — subject to change' : 'Currency: ZMW',
+    });
 
-    // ── Employee details box ────────────────────────────
-    const infoY = doc.y;
-    const infoH = 90;
-    doc.roundedRect(marginX, infoY, contentW, infoH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
+    // ── Side-by-side Earnings | Deductions ───────────────────
+    // Clean list style: no alternating row backgrounds; divider rule
+    // separates items from the total row in each column.
+    {
+      const halfW  = (contentW - 16) / 2;
+      const leftX  = marginX;
+      const rightX = marginX + halfW + 16;
+      const colTopY = doc.y;
 
-    const field = (label, value, x, y, w) => {
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.4 });
-      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w });
-    };
-    const col1 = marginX + 16, col2 = marginX + contentW / 2 + 8;
-    field('Employee Name', `${p.first_name} ${p.last_name}`, col1, infoY + 12, contentW / 2 - 24);
-    field('Staff Number', p.staff_number, col2, infoY + 12, contentW / 2 - 24);
-    field('NRC Number', p.nrc_number, col1, infoY + 40, contentW / 2 - 24);
-    field('Position', p.position, col2, infoY + 40, contentW / 2 - 24);
-    field('Department', p.department, col1, infoY + 68, contentW / 2 - 24);
-    field('Bank / Account', p.bank_name ? `${p.bank_name} — ${p.bank_account || 'N/A'}` : '—', col2, infoY + 68, contentW / 2 - 24);
+      const housing        = parseFloat(sn.housing_allowance        ?? p.housing_allowance        ?? 0);
+      const transport      = parseFloat(sn.transport_allowance      ?? p.transport_allowance      ?? 0);
+      const responsibility = parseFloat(sn.responsibility_allowance ?? p.responsibility_allowance ?? 0);
+      const basicSalary    = sn.basic_salary ?? p.basic_salary;
+      const earningsItems = [{ label: 'Basic salary', value: fmt(basicSalary) }];
+      if (housing > 0)        earningsItems.push({ label: 'Housing allowance',     value: fmt(housing) });
+      if (transport > 0)      earningsItems.push({ label: 'Transport allowance',   value: fmt(transport) });
+      if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
 
-    doc.y = infoY + infoH + 24;
+      const napsaEmployee = sn.napsa_employee ?? p.napsa_employee;
+      const payeTax       = sn.paye_tax       ?? p.paye_tax;
+      const totalDed = parseFloat(napsaEmployee || 0) + parseFloat(payeTax || 0);
+      const deductionItems = [
+        { label: 'NAPSA - employee', value: fmt(napsaEmployee) },
+        { label: 'PAYE',             value: fmt(payeTax) },
+      ];
 
-    // ── Earnings & Deductions table ──────────────────────
-    const colLabelW = 260, colAmountW = 120;
-    const tableY = doc.y;
-    const rowH = 22;
+      // Both columns must share the same divider/total Y so "Gross pay" and
+      // "Total deductions" sit on the same baseline regardless of item count.
+      const maxItems  = Math.max(earningsItems.length, deductionItems.length);
+      const totalRowY = colTopY + 18 + maxItems * 22;  // heading + rows
 
-    const sectionHeader = (title, y) => {
-      doc.rect(marginX, y, contentW, rowH).fill(BRAND.navy);
-      doc.font('Helvetica-Bold').fontSize(9).fillColor('#FFFFFF').text(title, marginX + 12, y + 6, { width: colLabelW });
-      doc.text('AMOUNT (ZMW)', marginX + contentW - colAmountW - 12, y + 6, { width: colAmountW, align: 'right' });
-      return y + rowH;
-    };
-    const lineRow = (label, amount, y, opts = {}) => {
-      if (opts.shade) doc.rect(marginX, y, contentW, rowH).fill('#F8FAFC');
-      doc.font(opts.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor(opts.color || BRAND.navy);
-      doc.text(label, marginX + 12, y + 6, { width: colLabelW });
-      doc.text(amount, marginX + contentW - colAmountW - 12, y + 6, { width: colAmountW, align: 'right' });
-      return y + rowH;
-    };
+      // Draws one column at a fixed totalRowY. Returns bottom Y.
+      const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
+        let y = colTopY;
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
+          .text(heading, x, y, { characterSpacing: 0.3, lineBreak: false });
+        doc.addContent('0 Tc');
+        y += 18;
+        items.forEach(item => {
+          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.slate)
+            .text(item.label, x, y, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+            .text(item.value, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+          y += 22;
+        });
+        // Draw divider and total at the shared totalRowY so both columns align
+        doc.moveTo(x, totalRowY).lineTo(x + w, totalRowY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
+        const tY = totalRowY + 6;
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+          .text(totalLabel, x, tY, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+          .text(totalValue, x + w * 0.62, tY, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+        return tY + 22;
+      };
 
-    let y = tableY;
-    y = sectionHeader('EARNINGS', y);
-    y = lineRow('Basic Salary', fmt(p.basic_salary), y);
-    const housing = parseFloat(p.housing_allowance || 0);
-    const transport = parseFloat(p.transport_allowance || 0);
-    const responsibility = parseFloat(p.responsibility_allowance || 0);
-    const totalAllowances = parseFloat(p.allowances || 0);
-    if (housing > 0) y = lineRow('  Housing Allowance', fmt(housing), y, { shade: true });
-    if (transport > 0) y = lineRow('  Transport Allowance', fmt(transport), y);
-    if (responsibility > 0) y = lineRow('  Responsibility Allowance', fmt(responsibility), y, { shade: true });
-    if (totalAllowances > 0) y = lineRow('Total Allowances', fmt(totalAllowances), y, { shade: false });
-    y = lineRow('Gross Pay', fmt(p.gross_salary), y, { bold: true });
-    doc.moveTo(marginX, y).lineTo(marginX + contentW, y).strokeColor(BRAND.border).stroke();
-    y += 14;
+      // Draw left column, reset cursor to colTopY, draw right column
+      const savedY = doc.y;
+      const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,   'Gross pay',        fmt(sn.gross_salary ?? p.gross_salary));
+      doc.y = savedY;
+      const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
+      doc.y = Math.max(afterL, afterR) + 12;
+    }
 
-    y = sectionHeader('DEDUCTIONS', y);
-    y = lineRow('NAPSA (Employee — 5%)', `- ${fmt(p.napsa_employee)}`, y, { color: BRAND.red });
-    y = lineRow('PAYE (Income Tax)', `- ${fmt(p.paye_tax)}`, y, { color: BRAND.red, shade: true });
-    y = lineRow('Total Deductions', `- ${fmt(parseFloat(p.napsa_employee) + parseFloat(p.paye_tax))}`, y, { bold: true, color: BRAND.red });
-    doc.y = y + 20;
+    doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+      .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+    doc.y += 14;
 
-    // ── Net pay summary ──────────────────────────────────
-    const summaryH = 54;
-    const sy = doc.y;
-    doc.roundedRect(marginX, sy, contentW, summaryH, 8).fill(BRAND.navy);
-    doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.6).text('NET PAY (TAKE HOME)', marginX + 20, sy + 12);
-    doc.font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF').text(`K ${fmt(p.net_salary)}`, marginX + 20, sy + 24);
-    doc.font('Helvetica').fontSize(8).fillColor('#FFFFFF', 0.6).text('NAPSA is remitted to the National Pension Scheme Authority; PAYE to the Zambia Revenue Authority.', marginX + 20, sy + summaryH - 16, { width: contentW - 40 });
-    doc.y = sy + summaryH + 20;
+    // ── Payment Details — only when bank is recorded ──────────
+    if (p.bank_name) {
+      const maskedAcct = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+        .text('PAYMENT DETAILS', marginX, doc.y, { characterSpacing: 0.5, lineBreak: false });
+      doc.y += 14;
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('PAYMENT METHOD', marginX, doc.y, { characterSpacing: 0.4, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        .text('ACCOUNT', col2X, doc.y, { characterSpacing: 0.4, lineBreak: false });
+      doc.addContent('0 Tc');
+      doc.y += 12;
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+        .text('Bank transfer', marginX, doc.y, { lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+        .text(`${p.bank_name} / ${maskedAcct}`, col2X, doc.y, { lineBreak: false });
+      doc.y += 22;
+      doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+        .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+      doc.y += 14;
+    }
 
-    // ── Year-to-date summary strip ───────────────────────
-    const ytdY = doc.y;
-    doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy).text(`YEAR-TO-DATE (${p.year}, JAN–${monthName.slice(0,3).toUpperCase()})`, marginX, ytdY);
-    const ytdRowY = ytdY + 16;
-    const ytdColW = contentW / 4;
-    const ytdField = (label, value, i) => {
-      const x = marginX + ytdColW * i;
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label, x, ytdRowY, { width: ytdColW - 8 });
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(`K ${fmt(value)}`, x, ytdRowY + 12, { width: ytdColW - 8 });
-    };
-    ytdField('Gross Pay', ytd.gross, 0);
-    ytdField('NAPSA', ytd.napsa, 1);
-    ytdField('PAYE', ytd.paye, 2);
-    ytdField('Net Pay', ytd.net, 3);
-    doc.y = ytdRowY + 36;
+    // ── Year-to-date ──────────────────────────────────────────
+    {
+      const ytdY    = doc.y;
+      const ytdColW = contentW / 4;
+      const ytdLblY = ytdY + 16;
+      const ytdValY = ytdY + 29;
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+        .text(`YEAR TO DATE  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
+          marginX, ytdY, { characterSpacing: 0.4, lineBreak: false });
+      const ytdCols = [['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['PAYE', ytd.paye], ['NET PAY', ytd.net]];
+      // Draw all labels first (tracked), then reset Tc, then draw all values
+      ytdCols.forEach(([lbl,, ], i) => {
+        const x = marginX + ytdColW * i;
+        doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+          .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false, characterSpacing: 0.4 });
+      });
+      doc.addContent('0 Tc');
+      ytdCols.forEach(([, val], i) => {
+        const x = marginX + ytdColW * i;
+        doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy)
+          .text(`K ${fmt(val)}`, x, ytdValY, { width: ytdColW - 8, lineBreak: false });
+      });
+      doc.y = ytdValY + 26;
+    }
 
-    // ── Footer ──────────────────────────────────────────
-    const footerY = doc.page.height - 50;
-    doc.moveTo(marginX, footerY).lineTo(marginX + contentW, footerY).strokeColor(BRAND.border).stroke();
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
-      .text(`Generated on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · System-generated payslip — no signature required`, marginX, footerY + 10, { width: contentW, align: 'center' });
+    // ── Verification QR — processed runs only ─────────────────
+    if (!isDraftPayslip && psQrPng) drawVerificationBlock(doc, psQrPng, false);
+
+    // ── Footer ────────────────────────────────────────────────
+    drawFooter(doc, {
+      schoolName: p.school_name,
+      docLabel:   isDraftPayslip ? 'DRAFT PAYSLIP' : 'CONFIDENTIAL PAYSLIP',
+      tagLine:    `System-generated payslip — no signature required · Generated ${fmtDate(new Date())}`,
+    });
 
     doc.end();
   } catch (err) {
+    if (err.code === 'ISSUANCE_NOT_ACTIVE') {
+      return res.status(410).json({ error: `Payslip has been ${err.issuanceStatus} and cannot be downloaded.` });
+    }
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
@@ -310,6 +432,33 @@ router.put('/:id/approve', async (req, res) => {
     });
     res.json(result.rows[0]);
   } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/payroll/items/:id/revoke — revoke the QR issuance for a processed payslip
+// The verification endpoint will return { status: 'revoked' } for any QR on this payslip.
+router.post('/items/:id/revoke', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+  try {
+    const itemCheck = await pool.query(`
+      SELECT pi.id FROM payroll_items pi
+      JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
+      WHERE pi.id = $1 AND pr.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+    if (!itemCheck.rows[0]) return res.status(404).json({ error: 'Payroll item not found' });
+
+    const result = await pool.query(
+      `UPDATE document_issuances SET status = 'revoked'
+       WHERE document_type = 'payslip' AND source_id = $1 AND status = 'active'
+       RETURNING id`,
+      [req.params.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'No active issuance found for this payslip' });
+
+    logAudit(req, { action: 'revoke', entityType: 'payslip_issuance', entityId: req.params.id });
+    res.json({ ok: true, revoked: result.rowCount });
+  } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });

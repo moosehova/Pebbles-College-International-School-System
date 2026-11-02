@@ -15,6 +15,7 @@ import PWAInstallPrompt from './components/Shared/PWAInstallPrompt'
 import Login from './pages/Login'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
+import Verify from './pages/Verify'
 
 // After a new Vercel deploy, old JS chunk filenames no longer exist. If a lazy
 // import gets a 404/network error, reload once to fetch the updated manifest.
@@ -145,6 +146,7 @@ function AllRoutes() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/kiosk" element={<KioskPage />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/verify/:token" element={<Verify />} />
       <Route path="/" element={<HomeRedirect />} />
 
       {/* Admin & College Manager */}

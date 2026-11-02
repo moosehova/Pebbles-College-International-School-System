@@ -341,15 +341,30 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const balance = parseFloat(inv.amount_due) - parseFloat(inv.amount_paid);
     const invoiceNo = `INV-${new Date(inv.created_at).getFullYear()}-${String(inv.id).slice(-6).toUpperCase()}`;
 
-    // Stable issuance record — creates on first download, returns same token on repeat
-    const { token: invToken } = await getOrCreateIssuance(pool, {
+    // Stable issuance record — creates on first download, returns same token on repeat.
+    // Snapshot captures all financial figures so re-downloads render the original issued values.
+    const { issuance: invIssuance, token: invToken } = await getOrCreateIssuance(pool, {
       schoolId: req.user.school_id,
       documentType: 'invoice',
       sourceId: inv.id,
       documentNumber: invoiceNo,
       issuedBy: req.user.id,
-      snapshot: { student: `${inv.first_name} ${inv.last_name}`, amount_due: inv.amount_due, balance },
+      snapshot: {
+        student: `${inv.first_name} ${inv.last_name}`,
+        amount_due: inv.amount_due,
+        amount_paid: inv.amount_paid,
+        balance,
+        status: inv.status,
+        line_items: lineItems,
+      },
     });
+    const sn = invIssuance.snapshot || {};
+    const snBalance    = sn.balance    ?? balance;
+    const snAmountDue  = sn.amount_due ?? inv.amount_due;
+    const snAmountPaid = sn.amount_paid ?? inv.amount_paid;
+    const snStatus     = sn.status     ?? inv.status;
+    const snLineItems  = sn.line_items ?? lineItems;
+
     const invVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${invToken}`;
     const invQrPng = await QRCode.toBuffer(invVerifyUrl, { width: 120, margin: 1 });
 
@@ -364,7 +379,7 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const contentW = pageW - marginX * 2;
 
     // Header
-    const statusLabel = inv.status === 'paid' ? 'PAID' : inv.status === 'partial' ? 'PARTIAL' : 'UNPAID';
+    const statusLabel = snStatus === 'paid' ? 'PAID' : snStatus === 'partial' ? 'PARTIAL' : 'UNPAID';
     drawPageHeader(doc, {
       schoolName: inv.school_name,
       schoolAddress: [inv.school_address, inv.school_phone, inv.school_email].filter(Boolean).join('  ·  '),
@@ -385,14 +400,14 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     drawLabelValue(doc, 'Status', statusLabel, marginX + colW3 * 2, metaRow2Y, colW3 - 8);
     doc.y = metaRow2Y + 40;
 
-    // Balance due box
-    const invStatusColor = inv.status === 'paid' ? BRAND.green : inv.status === 'partial' ? BRAND.amber : BRAND.red;
+    // Balance due box — rendered from snapshot so re-downloads show original issued figures
+    const invStatusColor = snStatus === 'paid' ? BRAND.green : snStatus === 'partial' ? BRAND.amber : BRAND.red;
     drawKeyFigureBox(doc, {
       label: 'Balance Due',
-      amount: balance,
+      amount: snBalance,
       statusLabel,
       statusColor: invStatusColor,
-      note: balance <= 0 ? 'Invoice settled' : `Of ${fmtMoney(inv.amount_due)} invoiced`,
+      note: snBalance <= 0 ? 'Invoice settled' : `Of ${fmtMoney(snAmountDue)} invoiced`,
     });
 
     // Line items table
@@ -401,15 +416,15 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
         { label: 'Description', key: 'description', width: 0.7 },
         { label: 'Amount (ZMW)', key: '_amt', width: 0.3, align: 'right', bold: true },
       ],
-      rows: lineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
+      rows: snLineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
     });
 
     // Totals block
     drawTotals(doc, [
-      { label: 'Amount Due', value: fmtMoney(inv.amount_due) },
-      { label: 'Amount Paid', value: fmtMoney(inv.amount_paid), color: BRAND.green },
+      { label: 'Amount Due', value: fmtMoney(snAmountDue) },
+      { label: 'Amount Paid', value: fmtMoney(snAmountPaid), color: BRAND.green },
       { divider: true },
-      { label: 'Balance Due', value: fmtMoney(balance), bold: true, color: balance > 0 ? BRAND.red : BRAND.green },
+      { label: 'Balance Due', value: fmtMoney(snBalance), bold: true, color: snBalance > 0 ? BRAND.red : BRAND.green },
     ]);
 
     // Payment information section
@@ -843,15 +858,32 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const previouslyPaid = totalPaid - thisPayment;
     const outstanding    = invoiceTotal - totalPaid;
 
-    // Stable issuance record for this payment
-    const { token: rctToken } = await getOrCreateIssuance(pool, {
+    // Stable issuance record for this payment.
+    // Snapshot captures all financial figures so re-downloads render the original issued values.
+    const { issuance: rctIssuance, token: rctToken } = await getOrCreateIssuance(pool, {
       schoolId: req.user.school_id,
       documentType: 'receipt',
       sourceId: p.id,
       documentNumber: receiptNo,
       issuedBy: req.user.id,
-      snapshot: { student: `${p.first_name} ${p.last_name}`, amount: p.amount, invoice_id: p.invoice_id },
+      snapshot: {
+        student: `${p.first_name} ${p.last_name}`,
+        amount: p.amount,
+        invoice_id: p.invoice_id,
+        invoice_total: invoiceTotal,
+        previously_paid: previouslyPaid,
+        this_payment: thisPayment,
+        outstanding,
+        line_items: receiptLineItems,
+      },
     });
+    const rsn = rctIssuance.snapshot || {};
+    const snInvoiceTotal   = rsn.invoice_total   ?? invoiceTotal;
+    const snPreviouslyPaid = rsn.previously_paid ?? previouslyPaid;
+    const snThisPayment    = rsn.this_payment    ?? thisPayment;
+    const snOutstanding    = rsn.outstanding     ?? outstanding;
+    const snRctLineItems   = rsn.line_items      ?? receiptLineItems;
+
     const rctVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${rctToken}`;
     const rctQrPng = await QRCode.toBuffer(rctVerifyUrl, { width: 120, margin: 1 });
 
@@ -889,15 +921,15 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     if (p.reference_number) drawLabelValue(doc, 'Bank / Trans. Ref', p.reference_number, marginX + colW4 * 3, rctRow2Y, colW4 - 8);
     doc.y = rctRow2Y + 40;
 
-    // Amount received box
-    const rctStatusLabel = outstanding <= 0 ? 'FULLY PAID' : `K ${outstanding.toLocaleString()} OUTSTANDING`;
-    const rctStatusColor = outstanding <= 0 ? BRAND.green : BRAND.red;
+    // Amount received box — rendered from snapshot so re-downloads show original issued figures
+    const rctStatusLabel = snOutstanding <= 0 ? 'FULLY PAID' : `K ${snOutstanding.toLocaleString()} OUTSTANDING`;
+    const rctStatusColor = snOutstanding <= 0 ? BRAND.green : BRAND.red;
     drawKeyFigureBox(doc, {
       label: 'Amount Received',
-      amount: thisPayment,
+      amount: snThisPayment,
       statusLabel: rctStatusLabel,
       statusColor: rctStatusColor,
-      note: outstanding > 0 ? `K ${invoiceTotal.toLocaleString()} invoice total` : 'Invoice settled',
+      note: snOutstanding > 0 ? `K ${snInvoiceTotal.toLocaleString()} invoice total` : 'Invoice settled',
     });
 
     // Payment allocation (line items from the invoice)
@@ -906,16 +938,16 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
         { label: 'Description', key: 'description', width: 0.7 },
         { label: 'Amount (ZMW)', key: '_amt', width: 0.3, align: 'right', bold: true },
       ],
-      rows: receiptLineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
+      rows: snRctLineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
     });
 
     // Invoice summary (totals)
     drawTotals(doc, [
-      { label: 'Invoice Total', value: fmtMoney(invoiceTotal) },
-      ...(previouslyPaid > 0 ? [{ label: 'Previously Paid', value: fmtMoney(previouslyPaid), color: BRAND.muted }] : []),
-      { label: 'This Payment', value: fmtMoney(thisPayment), color: BRAND.green, bold: true },
+      { label: 'Invoice Total', value: fmtMoney(snInvoiceTotal) },
+      ...(snPreviouslyPaid > 0 ? [{ label: 'Previously Paid', value: fmtMoney(snPreviouslyPaid), color: BRAND.muted }] : []),
+      { label: 'This Payment', value: fmtMoney(snThisPayment), color: BRAND.green, bold: true },
       { divider: true },
-      { label: outstanding > 0 ? 'Outstanding Balance' : 'Balance', value: fmtMoney(Math.abs(outstanding)), bold: true, color: outstanding > 0 ? BRAND.red : BRAND.green },
+      { label: snOutstanding > 0 ? 'Outstanding Balance' : 'Balance', value: fmtMoney(Math.abs(snOutstanding)), bold: true, color: snOutstanding > 0 ? BRAND.red : BRAND.green },
     ]);
 
     // Thank-you note

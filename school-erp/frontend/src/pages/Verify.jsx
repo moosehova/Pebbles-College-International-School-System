@@ -14,8 +14,10 @@ export default function Verify() {
   const [data, setData] = useState(null)
 
   useEffect(() => {
-    const base = import.meta.env.VITE_API_URL || ''
-    fetch(`${base}/api/public/verify/${token}`)
+    const isNativeApp = typeof window !== 'undefined' && !!window.Capacitor
+    const apiBase = (isNativeApp && import.meta.env.VITE_API_URL) || '/api'
+    const apiOrigin = apiBase.replace(/\/api\/?$/, '')
+    fetch(`${apiOrigin}/api/public/verify/${token}`)
       .then(r => r.json())
       .then(json => {
         setState(json.status)

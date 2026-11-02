@@ -84,25 +84,22 @@ router.post('/generate', async (req, res) => {
     await client.query('BEGIN');
     const { month, year, allowances = {} } = req.body;
 
-    // Reject if a processed run already exists — regenerating would silently
-    // destroy approved salary data. The run must be reversed before a new draft
-    // can be created for the same period.
-    const existingRun = await client.query(
-      `SELECT status FROM payroll_runs WHERE school_id = $1 AND month = $2 AND year = $3`,
-      [req.user.school_id, month, year]
-    );
-    if (existingRun.rows[0]?.status === 'processed') {
-      await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'A processed payroll run already exists for this period. Reverse the approved run before regenerating.' });
-    }
-
-    // Create or reclaim a draft run for this period
+    // Atomically create or reclaim a draft run. The WHERE clause on DO UPDATE
+    // prevents the INSERT from overwriting a processed run — no race window
+    // between a separate pre-check SELECT and this write.
     const runRes = await client.query(`
       INSERT INTO payroll_runs (school_id, month, year, status, processed_by)
       VALUES ($1,$2,$3,'draft',$4)
-      ON CONFLICT (school_id, month, year) DO UPDATE SET status='draft'
+      ON CONFLICT (school_id, month, year) DO UPDATE
+        SET status='draft', processed_by=EXCLUDED.processed_by
+        WHERE payroll_runs.status <> 'processed'
       RETURNING *
     `, [req.user.school_id, month, year, req.user.id]);
+
+    if (!runRes.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A processed payroll run already exists for this period. Reverse the approved run before regenerating.' });
+    }
 
     const run = runRes.rows[0];
     const statutoryConfig = await getStatutoryConfig(req.user.school_id, year);
@@ -198,8 +195,9 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const isDraftPayslip = p.run_status !== 'processed';
 
     let psQrPng = null;
+    let sn = {}; // snapshot financial figures; populated for processed payslips
     if (!isDraftPayslip) {
-      const { token: psToken } = await getOrCreateIssuance(pool, {
+      const { issuance: psIssuance, token: psToken } = await getOrCreateIssuance(pool, {
         schoolId: req.user.school_id,
         documentType: 'payslip',
         sourceId: p.id,
@@ -219,6 +217,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
           department: p.department,
         },
       });
+      sn = psIssuance.snapshot || {};
       const psVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${psToken}`;
       psQrPng = await QRCode.toBuffer(psVerifyUrl, { width: 120, margin: 1 });
     }
@@ -265,9 +264,9 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       doc.addContent('0 Tc');
       gy += 12;
       doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-        .text(p.position   || '—', marginX, gy, { lineBreak: false });
+        .text(sn.position   ?? p.position   ?? '—', marginX, gy, { lineBreak: false });
       doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-        .text(p.department || '—', col2X,   gy, { lineBreak: false });
+        .text(sn.department ?? p.department ?? '—', col2X,   gy, { lineBreak: false });
       gy += 24;
       doc.y = gy + 12;
       doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
@@ -278,7 +277,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     // ── Net Pay box ───────────────────────────────────────────
     drawKeyFigureBox(doc, {
       label:       'Net Pay',
-      amount:      p.net_salary,
+      amount:      sn.net_salary ?? p.net_salary,
       statusLabel: isDraftPayslip ? 'DRAFT' : `${monthName.toUpperCase()} ${p.year}`,
       statusColor: isDraftPayslip ? BRAND.amber : BRAND.blue,
       note:        isDraftPayslip ? 'Not yet approved — subject to change' : 'Currency: ZMW',
@@ -293,18 +292,21 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       const rightX = marginX + halfW + 16;
       const colTopY = doc.y;
 
-      const housing        = parseFloat(p.housing_allowance       || 0);
-      const transport      = parseFloat(p.transport_allowance     || 0);
-      const responsibility = parseFloat(p.responsibility_allowance || 0);
-      const earningsItems = [{ label: 'Basic salary', value: fmt(p.basic_salary) }];
+      const housing        = parseFloat(sn.housing_allowance        ?? p.housing_allowance        ?? 0);
+      const transport      = parseFloat(sn.transport_allowance      ?? p.transport_allowance      ?? 0);
+      const responsibility = parseFloat(sn.responsibility_allowance ?? p.responsibility_allowance ?? 0);
+      const basicSalary    = sn.basic_salary ?? p.basic_salary;
+      const earningsItems = [{ label: 'Basic salary', value: fmt(basicSalary) }];
       if (housing > 0)        earningsItems.push({ label: 'Housing allowance',     value: fmt(housing) });
       if (transport > 0)      earningsItems.push({ label: 'Transport allowance',   value: fmt(transport) });
       if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
 
-      const totalDed = parseFloat(p.napsa_employee || 0) + parseFloat(p.paye_tax || 0);
+      const napsaEmployee = sn.napsa_employee ?? p.napsa_employee;
+      const payeTax       = sn.paye_tax       ?? p.paye_tax;
+      const totalDed = parseFloat(napsaEmployee || 0) + parseFloat(payeTax || 0);
       const deductionItems = [
-        { label: 'NAPSA - employee', value: fmt(p.napsa_employee) },
-        { label: 'PAYE',             value: fmt(p.paye_tax) },
+        { label: 'NAPSA - employee', value: fmt(napsaEmployee) },
+        { label: 'PAYE',             value: fmt(payeTax) },
       ];
 
       // Both columns must share the same divider/total Y so "Gross pay" and
@@ -338,7 +340,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
 
       // Draw left column, reset cursor to colTopY, draw right column
       const savedY = doc.y;
-      const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,   'Gross pay',        fmt(p.gross_salary));
+      const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,   'Gross pay',        fmt(sn.gross_salary ?? p.gross_salary));
       doc.y = savedY;
       const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
       doc.y = Math.max(afterL, afterR) + 12;
@@ -407,6 +409,9 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
 
     doc.end();
   } catch (err) {
+    if (err.code === 'ISSUANCE_NOT_ACTIVE') {
+      return res.status(410).json({ error: `Payslip has been ${err.issuanceStatus} and cannot be downloaded.` });
+    }
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }

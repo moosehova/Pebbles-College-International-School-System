@@ -457,6 +457,9 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
 
     doc.end();
   } catch (err) {
+    if (err.code === 'ISSUANCE_NOT_ACTIVE') {
+      return res.status(410).json({ error: `Invoice has been ${err.issuanceStatus} and cannot be downloaded.` });
+    }
     console.error(err);
     if (!res.headersSent) res.status(500).json({ error: 'PDF generation failed' });
   }
@@ -954,6 +957,9 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
 
     doc.end();
   } catch (err) {
+    if (err.code === 'ISSUANCE_NOT_ACTIVE') {
+      return res.status(410).json({ error: `Receipt has been ${err.issuanceStatus} and cannot be downloaded.` });
+    }
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }

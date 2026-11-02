@@ -313,6 +313,88 @@ async function runTests() {
     `payroll_items count unchanged (${itemsCntBefore.rows[0]?.cnt})`,
     `before=${itemsCntBefore.rows[0]?.cnt} after=${itemsCntAfter.rows[0]?.cnt}`);
   note('Guard operates at the transaction level — ROLLBACK fires before any INSERT.');
+
+  // ── S9: PDF renders from snapshot (code verified, content unverified) ─────────
+  section('S9 · PDF re-download renders from snapshot, not live row');
+  note('payroll.js now extracts issuance.snapshot into `sn` and uses sn.net_salary,');
+  note('sn.basic_salary, sn.gross_salary, sn.napsa_employee, sn.paye_tax,');
+  note('sn.position, sn.department for all financial figures in the PDF.');
+  note('For draft payslips sn={} and sn.X??p.X falls back to the live row.');
+  note('For processed re-downloads sn holds the figures captured at first issuance.');
+  note('S7 confirms the snapshot in document_issuances is immutable.');
+  unverified('PDF text on re-download shows snapshot net_salary (not the mutated live value)',
+    'PDFKit compresses all content streams — PDF text content requires a renderer (pdfjs+canvas or ghostscript)');
+
+  // ── S10: Revoked payslip → 410 Gone ─────────────────────────────────────────
+  section('S10 · Downloading a revoked payslip returns 410 Gone (not a crash)');
+  try {
+    await pool.query(
+      `UPDATE document_issuances SET status='revoked'
+       WHERE source_id = $1 AND document_type = 'payslip'`,
+      [PROCESSED_ITEM_ID]
+    );
+
+    const rRevoked = await request(app)
+      .get(`/api/payroll/items/${PROCESSED_ITEM_ID}/payslip.pdf`)
+      .set('Authorization', authHeader);
+
+    assert(rRevoked.status === 410,
+      'Revoked payslip download → 410 Gone (no crash)',
+      `got ${rRevoked.status} — ${JSON.stringify(rRevoked.body)}`);
+    assert(typeof rRevoked.body?.error === 'string' && rRevoked.body.error.includes('revoked'),
+      'Error body mentions "revoked"',
+      JSON.stringify(rRevoked.body));
+  } finally {
+    await pool.query(
+      `UPDATE document_issuances SET status='active'
+       WHERE source_id = $1 AND document_type = 'payslip'`,
+      [PROCESSED_ITEM_ID]
+    );
+  }
+
+  // ── S11: Atomic regeneration guard preserves processed run ───────────────────
+  // Uses a far-future period (Jan 2099) to avoid touching the main test data.
+  // Seeds a 'processed' run, then calls POST /generate for the same period.
+  // The ON CONFLICT WHERE guard must block the reset-to-draft without a race window.
+  section('S11 · ON CONFLICT WHERE guard preserves processed run under sequential generate');
+  const S11_MONTH = 1;
+  const S11_YEAR  = 2099;
+  try {
+    await pool.query(`
+      INSERT INTO payroll_runs (school_id, month, year, status, processed_by)
+      VALUES ($1, $2, $3, 'processed', $4)
+      ON CONFLICT (school_id, month, year) DO UPDATE SET status='processed'
+    `, [SCHOOL_ID, S11_MONTH, S11_YEAR, TEST_USER_ID]);
+
+    const s11Before = await pool.query(
+      `SELECT status FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3`,
+      [SCHOOL_ID, S11_MONTH, S11_YEAR]
+    );
+    assert(s11Before.rows[0]?.status === 'processed',
+      'S11 seed: processed run exists for Jan 2099', s11Before.rows[0]?.status);
+
+    const rS11 = await request(app)
+      .post('/api/payroll/generate')
+      .set('Authorization', authHeader)
+      .send({ month: S11_MONTH, year: S11_YEAR });
+
+    assert(rS11.status === 409,
+      'POST /generate → 409 for processed period (atomic guard)',
+      `got ${rS11.status} — ${JSON.stringify(rS11.body)}`);
+
+    const s11After = await pool.query(
+      `SELECT status FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3`,
+      [SCHOOL_ID, S11_MONTH, S11_YEAR]
+    );
+    assert(s11After.rows[0]?.status === 'processed',
+      'payroll_run status stays processed — ON CONFLICT WHERE blocked the draft reset',
+      `got ${s11After.rows[0]?.status}`);
+  } finally {
+    await pool.query(
+      `DELETE FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3`,
+      [SCHOOL_ID, S11_MONTH, S11_YEAR]
+    ).catch(() => {});
+  }
 }
 
 runTests()

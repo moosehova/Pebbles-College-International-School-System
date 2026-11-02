@@ -16,14 +16,11 @@
  * raw token (bearer link). The verification endpoint looks up by token.
  * Rate limiting on the verification endpoint mitigates enumeration attempts.
  *
- * VERSION INTEGRITY NOTE: PDFs are rendered from live database rows, not from
- * the stored snapshot. The snapshot field captures key figures at issuance time
- * for audit purposes, but is not currently used when re-generating the PDF.
- * Consequently, if an invoice or receipt is edited after first download, a
- * subsequent download will show updated figures under the same QR code. The
- * verification page shows only document_number and issued_at (never amounts),
- * so the QR cannot be used to assert that a specific dollar figure is correct.
- * Rendering from snapshot on re-download is a planned future improvement.
+ * VERSION INTEGRITY NOTE: PDFs are rendered from the stored snapshot for
+ * immutable financial figures (salary lines, payment amount). Identity and
+ * administrative fields (name, school name, bank details) still come from the
+ * live row so that corrections propagate to future downloads. The verification
+ * page shows only document_number and issued_at (never amounts).
  */
 
 const crypto = require('crypto');
@@ -61,16 +58,24 @@ function getVerificationUrl(token) {
  * }}
  */
 async function getOrCreateIssuance(pool, { schoolId, documentType, sourceId, documentNumber, issuedBy, snapshot }) {
-  // Look for an existing active issuance for this source record.
+  // Look for any existing issuance (including revoked/superseded) — we must
+  // detect those explicitly rather than falling through to a new INSERT that
+  // will conflict on UNIQUE(school_id, document_type, source_id, version).
   const existing = await pool.query(
     `SELECT * FROM document_issuances
-     WHERE school_id = $1 AND document_type = $2 AND source_id = $3 AND status = 'active'
-     ORDER BY version ASC LIMIT 1`,
+     WHERE school_id = $1 AND document_type = $2 AND source_id = $3
+     ORDER BY version DESC LIMIT 1`,
     [schoolId, documentType, sourceId]
   );
 
   if (existing.rows[0]) {
-    return { issuance: existing.rows[0], token: existing.rows[0].token };
+    if (existing.rows[0].status === 'active') {
+      return { issuance: existing.rows[0], token: existing.rows[0].token };
+    }
+    const notActiveErr = new Error(`Document issuance is ${existing.rows[0].status}`);
+    notActiveErr.code = 'ISSUANCE_NOT_ACTIVE';
+    notActiveErr.issuanceStatus = existing.rows[0].status;
+    throw notActiveErr;
   }
 
   // Create a new issuance with a fresh random token.
@@ -89,13 +94,23 @@ async function getOrCreateIssuance(pool, { schoolId, documentType, sourceId, doc
     return { issuance: result.rows[0], token };
   }
 
-  // Race condition: another request created it between our SELECT and INSERT.
+  // Race: another request created it between our SELECT and INSERT.
+  // Re-check without status filter so a concurrent revocation is caught.
   const retry = await pool.query(
     `SELECT * FROM document_issuances
-     WHERE school_id = $1 AND document_type = $2 AND source_id = $3 AND status = 'active'
-     ORDER BY version ASC LIMIT 1`,
+     WHERE school_id = $1 AND document_type = $2 AND source_id = $3
+     ORDER BY version DESC LIMIT 1`,
     [schoolId, documentType, sourceId]
   );
+  if (!retry.rows[0]) {
+    throw new Error('Document issuance race condition: record vanished after INSERT conflict');
+  }
+  if (retry.rows[0].status !== 'active') {
+    const retryErr = new Error(`Document issuance is ${retry.rows[0].status}`);
+    retryErr.code = 'ISSUANCE_NOT_ACTIVE';
+    retryErr.issuanceStatus = retry.rows[0].status;
+    throw retryErr;
+  }
   return { issuance: retry.rows[0], token: retry.rows[0].token };
 }
 

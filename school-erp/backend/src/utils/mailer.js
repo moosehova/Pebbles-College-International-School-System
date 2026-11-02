@@ -4,7 +4,10 @@ const nodemailer = require('nodemailer');
 const FROM = process.env.MAIL_FROM || 'Pebbles College <no-reply@pebbleseducation.com.au>';
 
 // Priority: Resend → SMTP → console log
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+// Only use Resend if the key looks real (not the placeholder from .env.example)
+const _resendKey = process.env.RESEND_API_KEY;
+const resend = (_resendKey && !_resendKey.includes('your_api_key') && _resendKey !== 're_your_api_key_here')
+  ? new Resend(_resendKey) : null;
 
 function smtpTransport() {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;

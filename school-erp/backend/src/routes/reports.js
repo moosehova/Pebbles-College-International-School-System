@@ -179,8 +179,28 @@ router.get('/academic', async (req, res) => {
 router.get('/fees', async (req, res) => {
   try {
     const school = sid(req);
-    const { grade_level_id = '' } = req.query;
+    const today = new Date().toISOString().split('T')[0];
+    const { grade_level_id = '', from = '', to = today } = req.query;
+    const fromDate = from || '2000-01-01';
 
+    // 1. Period summary: collected in date range + overall outstanding
+    const summary = await pool.query(`
+      SELECT
+        COALESCE(SUM(fp.amount) FILTER (WHERE fp.payment_date BETWEEN $2 AND $3), 0) collected_period,
+        COALESCE(SUM(fi.amount_due - fi.amount_paid), 0) outstanding_total,
+        COUNT(DISTINCT fi.student_id) FILTER (WHERE fi.amount_paid >= fi.amount_due AND fi.amount_due > 0) students_paid,
+        COUNT(DISTINCT fi.student_id) FILTER (WHERE fi.amount_due > fi.amount_paid) students_owing
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      LEFT JOIN fee_payments fp ON fp.invoice_id = fi.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE s.school_id = $1 AND s.is_active = true
+        ${grade_level_id ? 'AND gl.id=$4' : ''}
+    `, [school, fromDate, to, ...(grade_level_id ? [grade_level_id] : [])]);
+
+    // 2. By grade breakdown (all time, for the grade filter)
     const byGrade = await pool.query(`
       SELECT gl.name grade_name, gl.sort_order,
              COUNT(DISTINCT e.student_id) students,
@@ -198,11 +218,56 @@ router.get('/fees', async (req, res) => {
       ORDER BY gl.sort_order
     `, grade_level_id ? [school, grade_level_id] : [school]);
 
-    // Students with outstanding balance
+    // 3. By fee category (using invoice items description, period-filtered payments)
+    const byCategory = await pool.query(`
+      SELECT
+        COALESCE(NULLIF(fii.description,''), fi.fee_type, 'Other') category,
+        COALESCE(SUM(fii.amount), SUM(fi.amount_due)) billed,
+        COALESCE(SUM(fp_period.paid_in_period), 0) collected_period,
+        COALESCE(SUM(fi.amount_paid), 0) collected_total,
+        COALESCE(SUM(fi.amount_due - fi.amount_paid), 0) outstanding
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      LEFT JOIN fee_invoice_items fii ON fii.invoice_id = fi.id
+      LEFT JOIN (
+        SELECT invoice_id, SUM(amount) paid_in_period
+        FROM fee_payments
+        WHERE payment_date BETWEEN $2 AND $3
+        GROUP BY invoice_id
+      ) fp_period ON fp_period.invoice_id = fi.id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE s.school_id = $1 AND s.is_active = true
+        ${grade_level_id ? 'AND gl.id=$4' : ''}
+      GROUP BY COALESCE(NULLIF(fii.description,''), fi.fee_type, 'Other')
+      ORDER BY collected_period DESC, outstanding DESC
+    `, [school, fromDate, to, ...(grade_level_id ? [grade_level_id] : [])]);
+
+    // 4. Payment activity in period
+    const activity = await pool.query(`
+      SELECT fp.payment_date, fp.amount, fp.payment_method,
+             s.first_name, s.last_name, s.student_number,
+             c.name class_name,
+             COALESCE(fi.fee_type, 'Fee') fee_type
+      FROM fee_payments fp
+      JOIN fee_invoices fi ON fi.id = fp.invoice_id
+      JOIN students s ON s.id = fi.student_id
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      WHERE s.school_id = $1 AND fp.payment_date BETWEEN $2 AND $3
+        ${grade_level_id ? 'AND gl.id=$4' : ''}
+      ORDER BY fp.payment_date DESC, fp.id DESC
+      LIMIT 200
+    `, [school, fromDate, to, ...(grade_level_id ? [grade_level_id] : [])]);
+
+    // 5. Students with outstanding balance (full list)
     const outstanding = await pool.query(`
       SELECT s.first_name, s.last_name, s.student_number,
              c.name class_name, gl.name grade_name,
-             COALESCE(SUM(fi.amount_due),0) - COALESCE(SUM(fi.amount_paid),0) balance
+             COALESCE(SUM(fi.amount_due),0) - COALESCE(SUM(fi.amount_paid),0) balance,
+             COALESCE(SUM(fi.amount_due),0) billed
       FROM students s
       JOIN enrollments e ON e.student_id=s.id AND e.status='active'
       JOIN classes c ON c.id=e.class_id
@@ -213,10 +278,17 @@ router.get('/fees', async (req, res) => {
       GROUP BY s.id, s.first_name, s.last_name, s.student_number, c.name, gl.name
       HAVING COALESCE(SUM(fi.amount_due),0) - COALESCE(SUM(fi.amount_paid),0) > 0
       ORDER BY balance DESC
-      LIMIT 20
     `, grade_level_id ? [school, grade_level_id] : [school]);
 
-    res.json({ byGrade: byGrade.rows, outstanding: outstanding.rows });
+    res.json({
+      summary: summary.rows[0],
+      byGrade: byGrade.rows,
+      byCategory: byCategory.rows,
+      activity: activity.rows,
+      outstanding: outstanding.rows,
+      fromDate,
+      toDate: to,
+    });
   } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 

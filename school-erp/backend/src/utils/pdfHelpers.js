@@ -1,27 +1,25 @@
 /**
  * Shared PDF helpers for school-issued documents.
- * Implements the approved Pebbles College document design:
- *   - White A4, generous margins
- *   - Thin blue top strip
- *   - Logo upper-left, document title upper-right
- *   - School identity below a fine divider
- *   - Consistent typography, spacing, and accent colour
+ * Pebbles College International School — approved document design.
+ * A4 portrait, 44pt margins, 150pt logo, 4pt top strip.
  */
 
 const path = require('path');
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'logo.png');
 
+const MARGIN = 44;
+
 const BRAND = {
-  navy:      '#0F172A',
-  blue:      '#476CB2',   // school blue from approved design
-  blueLight: '#EAF0FA',
-  slate:     '#475569',
-  muted:     '#6B7280',
-  border:    '#E2E8F0',
-  green:     '#059669',
-  red:       '#DC2626',
-  amber:     '#D97706',
+  navy:   '#192C46',
+  blue:   '#3D55A2',
+  bg:     '#F5F7FA',
+  slate:  '#64748B',
+  muted:  '#6B7280',
+  border: '#DFE5EC',
+  green:  '#059669',
+  red:    '#DC2626',
+  amber:  '#D97706',
 };
 
 /** Format a number as "K 6,250.00" */
@@ -37,212 +35,176 @@ function fmtDate(d) {
 }
 
 /**
- * Draw the page header matching the approved design:
- *   - 6pt blue top strip
- *   - Logo left (≈70pt wide), document title right (bold, large)
- *   - Reference number in blue below title
- *   - School name + address below a thin rule
- *   - Subtitle right-aligned
+ * Draw the approved page header.
  *
- * Returns the Y cursor after the header.
+ * Layout (all values in pt, matching reference geometry):
+ *   y=0      4pt #3D55A2 top strip
+ *   y=39.53  Logo left:44, width:150 (aspect 2048:771 ≈ 56.5pt tall)
+ *   y=45     Document title right-aligned, 18pt (14pt for long titles)
+ *   y=75     "Reference: docRef" right-aligned, 8pt
+ *   y=119    School name left:44, 10pt bold
+ *   y=138    School address, 8pt
+ *   y=153    School contact (phone/email), 8pt
+ *   y=177    Full-width divider
+ *   doc.y=199 (start of meta field section)
+ *
+ * @param {object} opts
+ *   schoolName    — school name from settings
+ *   schoolAddress — address line only
+ *   schoolContact — phone / email line (optional)
+ *   docTitle      — e.g. 'FEE INVOICE'
+ *   docRef        — document number
+ *   titleSize     — override font size (default auto: 14pt if title > 12 chars else 18pt)
+ *   isDraft       — prefixes title with 'DRAFT — '
  */
-function drawPageHeader(doc, { schoolName, schoolAddress, docTitle, docRef, subtitle, isDraft = false, logoW: logoWParam }) {
-  const pageW   = doc.page.width;
-  const marginX = 50;
+function drawPageHeader(doc, { schoolName, schoolAddress, schoolContact, docTitle, docRef, titleSize, isDraft = false }) {
+  const pageW    = doc.page.width;
+  const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
 
-  // ── Thin blue top strip (6pt) ────────────────────────────
-  doc.rect(0, 0, pageW, 6).fill(BRAND.blue);
+  // 4pt blue top strip
+  doc.rect(0, 0, pageW, 4).fill(BRAND.blue);
 
-  // ── Logo top-left ─────────────────────────────────────────
-  const logoTop = 14;
-  const logoW   = logoWParam || 72;
-  // Scale fit-height proportionally so a larger logoW keeps the logo's aspect ratio
-  const logoFitH = Math.round(logoW * 0.72);
+  // Logo: 150pt wide, natural aspect 2048:771 ≈ 56.5pt tall
+  const logoW = 150;
   try {
-    doc.image(LOGO_PATH, marginX, logoTop, { fit: [logoW, logoFitH] });
-  } catch {
-    // Logo missing — leave space blank, document still renders
-  }
+    doc.image(LOGO_PATH, marginX, 39.53, { width: logoW });
+  } catch { /* logo missing — document still renders */ }
 
-  // ── Document title top-right ──────────────────────────────
-  // Title area starts to the right of the logo to prevent any overlap.
-  const logoRight  = marginX + logoW + 12;
-  const titleAreaW = pageW - marginX - logoRight;
-  const titleY     = 14;
+  // Document title: right-aligned at y=45
+  const tSize = titleSize || (docTitle.length > 12 ? 14 : 18);
+  const displayTitle = isDraft ? `DRAFT — ${docTitle}` : docTitle;
+  doc.font('Helvetica-Bold').fontSize(tSize).fillColor(BRAND.navy)
+    .text(displayTitle, marginX, 45, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
-  let displayTitle = docTitle;
-  if (isDraft) displayTitle = `DRAFT — ${docTitle}`;
+  // Reference line: right-aligned at y=75
+  doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+    .text(`Reference: ${docRef || '—'}`, marginX, 75, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
-  doc.font('Helvetica-Bold').fontSize(22).fillColor(BRAND.navy)
-    .text(displayTitle, logoRight, titleY, { width: titleAreaW, align: 'right', lineBreak: false, characterSpacing: 0 });
+  // School name: left at y=119
+  doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
+    .text(schoolName || 'Pebbles College International School', marginX, 119, { lineBreak: false, characterSpacing: 0 });
 
-  // Reference number in blue below title
-  doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.blue)
-    .text(docRef, logoRight, titleY + 28, { width: titleAreaW, align: 'right', lineBreak: false, characterSpacing: 0 });
-
-  // Divider sits at least 10pt below the logo's bottom edge
-  const headerBottom = Math.max(78, logoTop + logoFitH + 10);
-
-  // ── Divider line ──────────────────────────────────────────
-  doc.moveTo(marginX, headerBottom)
-    .lineTo(pageW - marginX, headerBottom)
-    .lineWidth(0.5)
-    .strokeColor(BRAND.border)
-    .stroke();
-
-  // ── School name + address to the RIGHT of logo, subtitle right ──
-  // School name starts past the logo column so it never sits on top of it.
-  const infoX  = logoRight;
-  const infoW  = contentW * 0.52;  // leaves room for subtitle on far right
-  const infoY  = headerBottom + 8;
-
-  doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', infoX, infoY,
-      { width: infoW, lineBreak: false, characterSpacing: 0 });
-
-  if (subtitle) {
-    doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
-      .text(subtitle, marginX, infoY, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
-  }
-
+  // School address: y=138
   if (schoolAddress) {
-    doc.font('Helvetica').fontSize(8.5).fillColor(BRAND.muted)
-      .text(schoolAddress, infoX, infoY + 14, { width: infoW, lineBreak: false, characterSpacing: 0 });
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+      .text(schoolAddress, marginX, 138, { lineBreak: false, characterSpacing: 0 });
   }
 
-  const afterInfo = infoY + 30;
+  // School contact (phone/email): y=153
+  if (schoolContact) {
+    doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+      .text(schoolContact, marginX, 153, { lineBreak: false, characterSpacing: 0 });
+  }
 
-  // ── Second thin divider ────────────────────────────────────
-  doc.moveTo(marginX, afterInfo)
-    .lineTo(pageW - marginX, afterInfo)
-    .lineWidth(0.5)
-    .strokeColor(BRAND.border)
-    .stroke();
+  // Divider: y=177
+  doc.moveTo(marginX, 177).lineTo(pageW - marginX, 177)
+    .lineWidth(0.5).strokeColor(BRAND.border).stroke();
 
-  doc.y = afterInfo + 18;
+  doc.y = 199;
   return doc.y;
 }
 
 /**
- * Draw a two-column label/value pair.
- * Used for the meta info grid (Student, Invoice Date, etc.)
+ * Draw a label/value pair for the meta info grid.
+ * Row pitch: 46pt (matching reference geometry).
+ * Label:  7.2pt bold slate, uppercase
+ * Value:  10.5pt bold navy
+ * Underline at y+29
  */
 function drawLabelValue(doc, label, value, x, y, w) {
-  doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-    .text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.4, lineBreak: false });
-  // PDFKit skips writing '0 Tc' when characterSpacing is 0; explicit reset needed.
+  doc.font('Helvetica-Bold').fontSize(7.2).fillColor(BRAND.slate)
+    .text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0, lineBreak: false });
   doc.addContent('0 Tc');
   doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
-    .text(value || '—', x, y + 11, { width: w, lineBreak: false });
-  return y + 30;
+    .text(String(value || '—'), x, y + 14, { width: w, lineBreak: false, characterSpacing: 0 });
+  doc.moveTo(x, y + 29).lineTo(x + w, y + 29).lineWidth(0.3).strokeColor(BRAND.border).stroke();
+  return y + 46;
 }
 
 /**
- * Draw the prominent key-figure box with a left blue accent bar.
- * Used for Balance Due / Amount Received / Net Pay.
- *
- * @returns Y cursor after the box
+ * Draw the prominent key-figure box (flat #F5F7FA background).
+ * Box height: 60pt
+ * Label: 7.5pt bold slate at boxY+15
+ * Amount: 18pt bold navy at boxY+36
+ * Currency: right-aligned at boxY+37
+ * Optional note: smaller text at boxY+47 (e.g. draft warning)
  */
-function drawKeyFigureBox(doc, { label, amount, statusLabel, statusColor, note }) {
+function drawKeyFigureBox(doc, { label, amount, note }) {
   const pageW    = doc.page.width;
-  const marginX  = 50;
+  const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
-  const boxH     = 66;
+  const boxH     = 60;
   const boxY     = doc.y;
 
-  // Light background
-  doc.roundedRect(marginX, boxY, contentW, boxH, 4)
-    .fill(BRAND.blueLight);
+  doc.rect(marginX, boxY, contentW, boxH).fill(BRAND.bg);
 
-  // Left accent bar
-  doc.rect(marginX, boxY, 4, boxH).fill(BRAND.blue);
-
-  // Label
-  doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-    .text(label.toUpperCase(), marginX + 16, boxY + 10, { characterSpacing: 0.5, lineBreak: false });
+  doc.font('Helvetica-Bold').fontSize(7.5).fillColor(BRAND.slate)
+    .text(label.toUpperCase(), marginX + 14, boxY + 15, { characterSpacing: 0, lineBreak: false });
   doc.addContent('0 Tc');
 
-  // Amount
-  doc.font('Helvetica-Bold').fontSize(24).fillColor(BRAND.navy)
-    .text(fmtMoney(amount), marginX + 16, boxY + 23, { lineBreak: false });
+  doc.font('Helvetica-Bold').fontSize(18).fillColor(BRAND.navy)
+    .text(fmtMoney(amount), marginX + 14, boxY + 36, { lineBreak: false, characterSpacing: 0 });
 
-  // Status label (right-aligned)
-  if (statusLabel) {
-    const col = statusColor || BRAND.blue;
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(col)
-      .text(statusLabel, marginX + contentW * 0.55, boxY + 20, { width: contentW * 0.4, align: 'right', lineBreak: false, characterSpacing: 0 });
-  }
-
-  // Note below status
   if (note) {
+    doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
+      .text(note, marginX + 14, boxY + 47, { lineBreak: false, characterSpacing: 0 });
+  } else {
     doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
-      .text(note, marginX + contentW * 0.55, boxY + 38, { width: contentW * 0.4, align: 'right', lineBreak: false, characterSpacing: 0 });
+      .text('Currency: ZMW', marginX, boxY + 37, { width: contentW - 4, align: 'right', lineBreak: false, characterSpacing: 0 });
   }
 
-  doc.y = boxY + boxH + 18;
+  doc.y = boxY + boxH + 14;
   return doc.y;
 }
 
 /**
- * Draw a table with a blue-labelled header row and alternating body rows.
- * columns: [{ label, key, width (fraction of contentW), align }]
- * rows: array of objects
+ * Draw a table with a grey header row and white body rows.
+ * Columns: [{ label, key, width (fraction of contentW), align, bold }]
+ * Rows: array of objects
+ * Header: 27pt tall, #F5F7FA bg, 7pt bold slate labels
+ * Body rows: 34pt tall, white bg, 0.3pt DFE5EC bottom borders
  */
 function drawTable(doc, { columns, rows, yStart }) {
   const pageW    = doc.page.width;
-  const marginX  = 50;
+  const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
+  const hdrH     = 27;
+  const rowH     = 34;
   let y = yStart !== undefined ? yStart : doc.y;
 
-  // Header
-  doc.rect(marginX, y, contentW, 22).fill(BRAND.blueLight);
-  doc.moveTo(marginX, y).lineTo(pageW - marginX, y).lineWidth(0.5).strokeColor(BRAND.blue).stroke();
-  doc.moveTo(marginX, y + 22).lineTo(pageW - marginX, y + 22).lineWidth(0.5).strokeColor(BRAND.blue).stroke();
+  const drawHeader = (atY) => {
+    doc.rect(marginX, atY, contentW, hdrH).fill(BRAND.bg);
+    doc.moveTo(marginX, atY).lineTo(pageW - marginX, atY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
+    doc.moveTo(marginX, atY + hdrH).lineTo(pageW - marginX, atY + hdrH).lineWidth(0.4).strokeColor(BRAND.border).stroke();
+    let hx = marginX + 10;
+    for (const col of columns) {
+      const cw = contentW * col.width - 8;
+      doc.font('Helvetica-Bold').fontSize(7).fillColor(BRAND.slate)
+        .text(col.label.toUpperCase(), hx, atY + 10, { width: cw, align: col.align || 'left', characterSpacing: 0, lineBreak: false });
+      hx += contentW * col.width;
+    }
+    doc.addContent('0 Tc');
+    return atY + hdrH;
+  };
 
-  let xCursor = marginX + 8;
-  for (const col of columns) {
-    const colW = contentW * col.width - 8;
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-      .text(col.label.toUpperCase(), xCursor, y + 7, { width: colW, align: col.align || 'left', characterSpacing: 0.4, lineBreak: false });
-    xCursor += contentW * col.width;
-  }
-  y += 22;
-  doc.addContent('0 Tc');  // header set 0.4 Tc; reset before body rows
+  y = drawHeader(y);
 
-  // Body rows
-  rows.forEach((row, idx) => {
-    const rowH = 28;
-
-    // Page break check
+  rows.forEach((row) => {
     if (y + rowH > doc.page.height - 80) {
       doc.addPage();
-      y = 40;
-      // Repeat header
-      doc.rect(marginX, y, contentW, 22).fill(BRAND.blueLight);
-      let hx = marginX + 8;
-      for (const col of columns) {
-        const cw = contentW * col.width - 8;
-        doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-          .text(col.label.toUpperCase(), hx, y + 7, { width: cw, align: col.align || 'left', characterSpacing: 0.4, lineBreak: false });
-        hx += contentW * col.width;
-      }
-      y += 22;
-      doc.addContent('0 Tc');
+      y = drawHeader(40);
     }
 
-    const bg = idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
-    doc.rect(marginX, y, contentW, rowH).fill(bg);
+    doc.rect(marginX, y, contentW, rowH).fill('#FFFFFF');
     doc.moveTo(marginX, y + rowH).lineTo(pageW - marginX, y + rowH).lineWidth(0.3).strokeColor(BRAND.border).stroke();
 
-    let rx = marginX + 8;
+    let rx = marginX + 10;
     for (const col of columns) {
-      const cw   = contentW * col.width - 8;
-      const val  = String(row[col.key] ?? '');
-      const bold = col.bold || false;
-      // Reset characterSpacing — header sets 0.4 and PDFKit persists it
-      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.navy)
-        .text(val, rx, y + 9, { width: cw, align: col.align || 'left', lineBreak: false, characterSpacing: 0 });
+      const cw  = contentW * col.width - 8;
+      const val = String(row[col.key] ?? '');
+      doc.font(col.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+        .text(val, rx, y + 12, { width: cw, align: col.align || 'left', lineBreak: false, characterSpacing: 0 });
       rx += contentW * col.width;
     }
     y += rowH;
@@ -254,11 +216,11 @@ function drawTable(doc, { columns, rows, yStart }) {
 
 /**
  * Draw a right-aligned totals block.
- * rows: [{ label, value, bold, color }]
+ * rows: [{ label, value, bold, color, divider }]
  */
 function drawTotals(doc, rows) {
   const pageW    = doc.page.width;
-  const marginX  = 50;
+  const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
   const totX     = marginX + contentW * 0.5;
   const totW     = contentW * 0.5;
@@ -286,52 +248,49 @@ function drawTotals(doc, rows) {
 }
 
 /**
- * Draw the verification QR block at the bottom-right of the page.
- * @param {object} doc — PDFDocument
- * @param {Buffer} qrPng — PNG buffer from QRCode.toBuffer
- * @param {boolean} isDraft — show DEMO label instead of live URL
+ * Draw the school document verification QR block.
+ * QR: 63×63pt, right edge at page right minus 44pt margin.
+ * Verification text: left-justified to the left of the QR, right-aligned.
  */
-function drawVerificationBlock(doc, qrPng, isDraft = false) {
+function drawVerificationBlock(doc, qrPng) {
   const pageW    = doc.page.width;
-  const marginX  = 50;
+  const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
-  const blockW   = 140;
-  const blockH   = 70;
-  const blockX   = pageW - marginX - blockW;
-  const blockY   = doc.y;
+  const qrSize   = 63;
 
-  // QR image (right-most portion)
-  const qrSize = 58;
-  const qrX    = blockX + blockW - qrSize - 2;
-  const qrY    = blockY + 4;
-  doc.image(qrPng, qrX, qrY, { width: qrSize, height: qrSize });
-
-  // Labels to the left of the QR (reset Tc — previous section may have set tracking > 0)
-  doc.addContent('0 Tc');
-  const lblX = blockX;
-  const lblW = blockW - qrSize - 8;
-  doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-    .text('Scan to verify', lblX, blockY + 8, { width: lblW, align: 'right', lineBreak: false });
-  doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
-    .text('School-issued document', lblX, blockY + 22, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
-  if (isDraft) {
-    doc.font('Helvetica-Bold').fontSize(7).fillColor(BRAND.amber)
-      .text('DEMO / NOT LIVE', lblX, blockY + 35, { width: lblW, align: 'right', lineBreak: false, characterSpacing: 0 });
+  if (doc.y + qrSize + 16 > doc.page.height - 50) {
+    doc.addPage();
+    doc.y = 40;
   }
 
-  doc.y = Math.max(doc.y, blockY + blockH);
+  const blockY = doc.y;
+  const qrX    = pageW - marginX - qrSize;
+
+  doc.image(qrPng, qrX, blockY, { width: qrSize, height: qrSize });
+
+  doc.addContent('0 Tc');
+  const textW = qrX - marginX - 8;
+  doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+    .text('Scan to verify', marginX, blockY + 10, { width: textW, align: 'right', lineBreak: false, characterSpacing: 0 });
+  doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
+    .text(
+      'This is an official school document. Scan the QR code to verify its authenticity and check its status.',
+      marginX, blockY + 24, { width: textW, align: 'right', lineBreak: false, characterSpacing: 0 }
+    );
+
+  doc.y = Math.max(doc.y, blockY + qrSize + 8);
 }
 
 /**
- * Draw the page footer bar.
+ * Draw the page footer.
  * schoolName — left
- * docLabel   — right (e.g. "FEE INVOICE / 01")
+ * docLabel   — right
  * tagLine    — small print below
  */
 function drawFooter(doc, { schoolName, docLabel, tagLine }) {
-  const pageW   = doc.page.width;
-  const pageH   = doc.page.height;
-  const marginX = 50;
+  const pageW    = doc.page.width;
+  const pageH    = doc.page.height;
+  const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
   const footerY  = pageH - 36;
 
@@ -339,7 +298,7 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
   doc.addContent('0 Tc');
 
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false });
+    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false, characterSpacing: 0 });
   doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
     .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
@@ -350,6 +309,7 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
 }
 
 module.exports = {
+  MARGIN,
   BRAND,
   LOGO_PATH,
   fmtMoney,

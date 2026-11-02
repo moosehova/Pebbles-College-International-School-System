@@ -10,7 +10,7 @@ router.use(authenticate, authorize('admin','super_admin','finance'));
 
 const QRCode = require('qrcode');
 const { getOrCreateIssuance } = require('../utils/documentIssuance');
-const { BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
+const { MARGIN, BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
 
 // GET /api/payroll/statutory-config?year=YYYY
 router.get('/statutory-config', async (req, res) => {
@@ -162,7 +162,8 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
              s.bank_name, s.bank_account, s.nrc_number, s.employment_date,
-             sc.name as school_name, sc.address as school_address, pr.status as run_status
+             sc.name as school_name, sc.address as school_address,
+             sc.phone as school_phone, sc.email as school_email, pr.status as run_status
       FROM payroll_items pi
       JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       JOIN staff s ON s.id = pi.staff_id
@@ -229,58 +230,41 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     doc.pipe(res);
 
     const pageW    = doc.page.width;
-    const marginX  = 50;
+    const marginX  = MARGIN;
     const contentW = pageW - marginX * 2;
-    const col2X    = marginX + contentW / 2;
 
     // ── Header ────────────────────────────────────────────────
     drawPageHeader(doc, {
       schoolName:    p.school_name,
       schoolAddress: p.school_address,
-      docTitle:      isDraftPayslip ? 'DRAFT PAYSLIP' : 'PAYSLIP',
-      docRef:        payslipNo,
-      subtitle:      `${monthName} ${p.year} / Confidential`,
-      logoW:         120,
+      schoolContact: [p.school_phone, p.school_email].filter(Boolean).join('  |  '),
+      docTitle: isDraftPayslip ? 'DRAFT PAYSLIP' : 'PAYSLIP',
+      docRef:   payslipNo,
+      isDraft:  isDraftPayslip,
     });
 
-    // ── Employee details: 2 columns × 2 rows ─────────────────
+    // ── Employee meta — 2 columns × 3 rows (drawLabelValue style) ─────────
     {
-      let gy = doc.y;
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-        .text('EMPLOYEE', marginX, gy, { characterSpacing: 0.4, lineBreak: false });
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-        .text('STAFF NUMBER', col2X, gy, { characterSpacing: 0.4, lineBreak: false });
-      doc.addContent('0 Tc');
-      gy += 12;
-      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-        .text(`${p.first_name} ${p.last_name}`, marginX, gy, { lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-        .text(p.staff_number || '—', col2X, gy, { lineBreak: false });
-      gy += 24;
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-        .text('POSITION', marginX, gy, { characterSpacing: 0.4, lineBreak: false });
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-        .text('DEPARTMENT', col2X, gy, { characterSpacing: 0.4, lineBreak: false });
-      doc.addContent('0 Tc');
-      gy += 12;
-      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-        .text(sn.position   ?? p.position   ?? '—', marginX, gy, { lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-        .text(sn.department ?? p.department ?? '—', col2X,   gy, { lineBreak: false });
-      gy += 24;
-      doc.y = gy + 12;
-      doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
-        .lineWidth(0.5).strokeColor(BRAND.border).stroke();
-      doc.y += 16;
+      const metaY    = doc.y;  // 199pt
+      const metaR    = Math.round(pageW * 0.537);
+      const metaLW   = metaR - marginX - 10;
+      const metaRW   = pageW - marginX - metaR - 4;
+      const rowPitch = 46;
+
+      drawLabelValue(doc, 'Employee Name',  `${p.first_name} ${p.last_name}`,         marginX, metaY,              metaLW);
+      drawLabelValue(doc, 'Payroll Period', `${monthName} ${p.year}`,                  metaR,   metaY,              metaRW);
+      drawLabelValue(doc, 'Staff Number',   p.staff_number || '—',                    marginX, metaY + rowPitch,   metaLW);
+      drawLabelValue(doc, 'Department',     sn.department ?? p.department ?? '—',     metaR,   metaY + rowPitch,   metaRW);
+      drawLabelValue(doc, 'Position',       sn.position   ?? p.position   ?? '—',     marginX, metaY + rowPitch * 2, metaLW);
+      drawLabelValue(doc, 'Payment Method', p.bank_name ? 'Bank Transfer' : '—',      metaR,   metaY + rowPitch * 2, metaRW);
+      doc.y = metaY + rowPitch * 3 + 8;
     }
 
     // ── Net Pay box ───────────────────────────────────────────
     drawKeyFigureBox(doc, {
-      label:       'Net Pay',
-      amount:      sn.net_salary ?? p.net_salary,
-      statusLabel: isDraftPayslip ? 'DRAFT' : `${monthName.toUpperCase()} ${p.year}`,
-      statusColor: isDraftPayslip ? BRAND.amber : BRAND.blue,
-      note:        isDraftPayslip ? 'Not yet approved — subject to change' : 'Currency: ZMW',
+      label:  'Net Pay',
+      amount: sn.net_salary ?? p.net_salary,
+      note:   isDraftPayslip ? 'Not yet approved — subject to change' : undefined,
     });
 
     // ── Side-by-side Earnings | Deductions ───────────────────
@@ -356,6 +340,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
         .text('PAYMENT DETAILS', marginX, doc.y, { characterSpacing: 0.5, lineBreak: false });
       doc.y += 14;
+      const col2X = marginX + contentW / 2;
       doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
         .text('PAYMENT METHOD', marginX, doc.y, { characterSpacing: 0.4, lineBreak: false });
       doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
@@ -398,7 +383,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     }
 
     // ── Verification QR — processed runs only ─────────────────
-    if (!isDraftPayslip && psQrPng) drawVerificationBlock(doc, psQrPng, false);
+    if (!isDraftPayslip && psQrPng) drawVerificationBlock(doc, psQrPng);
 
     // ── Footer ────────────────────────────────────────────────
     drawFooter(doc, {

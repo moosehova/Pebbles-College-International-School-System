@@ -10,7 +10,7 @@ const { sendMail } = require('../utils/mailer');
 const { sendWhatsApp } = require('../utils/whatsapp');
 
 const { getOrCreateIssuance } = require('../utils/documentIssuance');
-const { BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
+const { MARGIN, BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
 
 router.use(authenticate);
 
@@ -375,39 +375,38 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     doc.pipe(res);
 
     const pageW = doc.page.width;
-    const marginX = 50;
+    const marginX = MARGIN;
     const contentW = pageW - marginX * 2;
 
     // Header
     const statusLabel = snStatus === 'paid' ? 'PAID' : snStatus === 'partial' ? 'PARTIAL' : 'UNPAID';
     drawPageHeader(doc, {
-      schoolName: inv.school_name,
-      schoolAddress: [inv.school_address, inv.school_phone, inv.school_email].filter(Boolean).join('  ·  '),
+      schoolName:    inv.school_name,
+      schoolAddress: inv.school_address,
+      schoolContact: [inv.school_phone, inv.school_email].filter(Boolean).join('  |  '),
       docTitle: 'FEE INVOICE',
-      docRef: invoiceNo,
-      subtitle: inv.term_name ? `Term: ${inv.term_name}` : undefined,
+      docRef:   invoiceNo,
     });
 
-    // Meta grid — two rows of three
-    const metaY = doc.y;
-    const colW3 = contentW / 3;
-    drawLabelValue(doc, 'Student', `${inv.first_name} ${inv.last_name}`, marginX, metaY, colW3 - 8);
-    drawLabelValue(doc, 'Invoice Date', fmtDate(inv.created_at), marginX + colW3, metaY, colW3 - 8);
-    drawLabelValue(doc, 'Due Date', inv.due_date ? fmtDate(inv.due_date) : 'On receipt', marginX + colW3 * 2, metaY, colW3 - 8);
-    const metaRow2Y = metaY + 34;
-    drawLabelValue(doc, 'Student No.', inv.student_number || '—', marginX, metaRow2Y, colW3 - 8);
-    drawLabelValue(doc, 'Class', inv.class_name ? `${inv.grade_name ? inv.grade_name + ' — ' : ''}${inv.class_name}` : '—', marginX + colW3, metaRow2Y, colW3 - 8);
-    drawLabelValue(doc, 'Status', statusLabel, marginX + colW3 * 2, metaRow2Y, colW3 - 8);
-    doc.y = metaRow2Y + 40;
+    // Meta grid — 2 columns × 3 rows
+    const metaY   = doc.y;  // 199pt
+    const metaR   = Math.round(pageW * 0.537);  // right column start ≈ 320pt
+    const metaLW  = metaR - marginX - 10;
+    const metaRW  = pageW - marginX - metaR - 4;
+    const rowPitch = 46;
+
+    drawLabelValue(doc, 'Student',      `${inv.first_name} ${inv.last_name}`,                                       marginX, metaY,              metaLW);
+    drawLabelValue(doc, 'Invoice Date', fmtDate(inv.created_at),                                                    metaR,   metaY,              metaRW);
+    drawLabelValue(doc, 'Student No.',  inv.student_number || '—',                                                  marginX, metaY + rowPitch,   metaLW);
+    drawLabelValue(doc, 'Due Date',     inv.due_date ? fmtDate(inv.due_date) : 'On receipt',                        metaR,   metaY + rowPitch,   metaRW);
+    drawLabelValue(doc, 'Class / Year', inv.class_name ? `${inv.grade_name ? inv.grade_name + ' — ' : ''}${inv.class_name}` : '—', marginX, metaY + rowPitch * 2, metaLW);
+    drawLabelValue(doc, 'Academic Term', inv.term_name || statusLabel,                                              metaR,   metaY + rowPitch * 2, metaRW);
+    doc.y = metaY + rowPitch * 3 + 8;
 
     // Balance due box — rendered from snapshot so re-downloads show original issued figures
-    const invStatusColor = snStatus === 'paid' ? BRAND.green : snStatus === 'partial' ? BRAND.amber : BRAND.red;
     drawKeyFigureBox(doc, {
-      label: 'Balance Due',
+      label:  'Balance Due',
       amount: snBalance,
-      statusLabel,
-      statusColor: invStatusColor,
-      note: snBalance <= 0 ? 'Invoice settled' : `Of ${fmtMoney(snAmountDue)} invoiced`,
     });
 
     // Line items table
@@ -812,7 +811,8 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
              fi.fee_type, fi.amount_due, fi.amount_paid as invoice_amount_paid,
              fi.status as invoice_status, fi.id as invoice_id, fi.due_date as invoice_due_date,
              t.name as term_name,
-             sc.name as school_name, sc.address as school_address
+             sc.name as school_name, sc.address as school_address,
+             sc.phone as school_phone, sc.email as school_email
       FROM fee_payments fp
       JOIN students s ON s.id = fp.student_id
       JOIN fee_invoices fi ON fi.id = fp.invoice_id
@@ -824,13 +824,8 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payment not found' });
 
-    const receiptItemsRes = await pool.query(
-      'SELECT description, amount FROM fee_invoice_items WHERE invoice_id = $1 ORDER BY sort_order, created_at',
-      [p.invoice_id]
-    );
-    const receiptLineItems = receiptItemsRes.rows.length > 0
-      ? receiptItemsRes.rows
-      : [{ description: p.fee_type, amount: p.amount_due }];
+    // Single truthful allocation row — sums to this payment, not the invoice total.
+    const receiptLineItems = [{ description: p.fee_type || 'School Fees', amount: parseFloat(p.amount) }];
 
     if (!['admin', 'super_admin', 'finance'].includes(req.user.role)) {
       if (req.user.role === 'student') {
@@ -870,19 +865,14 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
         student: `${p.first_name} ${p.last_name}`,
         amount: p.amount,
         invoice_id: p.invoice_id,
-        invoice_total: invoiceTotal,
-        previously_paid: previouslyPaid,
         this_payment: thisPayment,
-        outstanding,
         line_items: receiptLineItems,
       },
     });
     const rsn = rctIssuance.snapshot || {};
-    const snInvoiceTotal   = rsn.invoice_total   ?? invoiceTotal;
-    const snPreviouslyPaid = rsn.previously_paid ?? previouslyPaid;
-    const snThisPayment    = rsn.this_payment    ?? thisPayment;
-    const snOutstanding    = rsn.outstanding     ?? outstanding;
-    const snRctLineItems   = rsn.line_items      ?? receiptLineItems;
+    const snThisPayment  = rsn.this_payment ?? thisPayment;
+    // Always use a single truthful allocation row summing to this payment.
+    const snRctLineItems = [{ description: p.fee_type || 'School Fees', amount: snThisPayment }];
 
     const rctVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${rctToken}`;
     const rctQrPng = await QRCode.toBuffer(rctVerifyUrl, { width: 120, margin: 1 });
@@ -895,31 +885,33 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
 
     const pageW = doc.page.width;
     const pageH = doc.page.height;
-    const marginX = 50;
+    const marginX = MARGIN;
     const contentW = pageW - marginX * 2;
 
     // Header
     drawPageHeader(doc, {
-      schoolName: p.school_name,
+      schoolName:    p.school_name,
       schoolAddress: p.school_address,
+      schoolContact: [p.school_phone, p.school_email].filter(Boolean).join('  |  '),
       docTitle: 'PAYMENT RECEIPT',
-      docRef: receiptNo,
-      subtitle: p.term_name ? `Term: ${p.term_name}` : undefined,
+      docRef:   receiptNo,
     });
 
-    // Meta grid — two rows of four
-    const rctMetaY = doc.y;
-    const colW4 = contentW / 4;
-    drawLabelValue(doc, 'Receipt No', receiptNo, marginX, rctMetaY, colW4 - 8);
-    drawLabelValue(doc, 'Date', fmtDate(p.payment_date), marginX + colW4, rctMetaY, colW4 - 8);
-    drawLabelValue(doc, 'Student', `${p.first_name} ${p.last_name}`, marginX + colW4 * 2, rctMetaY, colW4 - 8);
-    drawLabelValue(doc, 'Payment Method', p.payment_method || '—', marginX + colW4 * 3, rctMetaY, colW4 - 8);
-    const rctRow2Y = rctMetaY + 34;
-    drawLabelValue(doc, 'Invoice No', invoiceNo, marginX, rctRow2Y, colW4 - 8);
-    drawLabelValue(doc, 'Term', p.term_name || '—', marginX + colW4, rctRow2Y, colW4 - 8);
-    drawLabelValue(doc, 'Student No.', p.student_number, marginX + colW4 * 2, rctRow2Y, colW4 - 8);
-    if (p.reference_number) drawLabelValue(doc, 'Bank / Trans. Ref', p.reference_number, marginX + colW4 * 3, rctRow2Y, colW4 - 8);
-    doc.y = rctRow2Y + 40;
+    // Meta grid — 2 columns × 3 rows
+    const rctMetaY  = doc.y;  // 199pt
+    const rctMetaR  = Math.round(pageW * 0.537);
+    const rctMetaLW = rctMetaR - marginX - 10;
+    const rctMetaRW = pageW - marginX - rctMetaR - 4;
+    const rowPitch  = 46;
+
+    const paymentFor = [p.fee_type, p.term_name].filter(Boolean).join(' — ');
+    drawLabelValue(doc, 'Received From',    `${p.first_name} ${p.last_name}`,  marginX,  rctMetaY,              rctMetaLW);
+    drawLabelValue(doc, 'Payment Date',     fmtDate(p.payment_date),           rctMetaR, rctMetaY,              rctMetaRW);
+    drawLabelValue(doc, 'Student Number',   p.student_number || '—',           marginX,  rctMetaY + rowPitch,   rctMetaLW);
+    drawLabelValue(doc, 'Payment Method',   p.payment_method || '—',           rctMetaR, rctMetaY + rowPitch,   rctMetaRW);
+    drawLabelValue(doc, 'Payment For',      paymentFor || '—',                 marginX,  rctMetaY + rowPitch * 2, rctMetaLW);
+    drawLabelValue(doc, 'Trans. Reference', p.reference_number || '—',         rctMetaR, rctMetaY + rowPitch * 2, rctMetaRW);
+    doc.y = rctMetaY + rowPitch * 3 + 8;
 
     // Amount received box — rendered from snapshot so re-downloads show original issued figures
     drawKeyFigureBox(doc, {
@@ -999,7 +991,8 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
     const stuRes = await pool.query(`
       SELECT s.id, s.first_name, s.last_name, s.student_number,
              c.name AS class_name, gl.name AS grade_name,
-             sc.name AS school_name, sc.address AS school_address
+             sc.name AS school_name, sc.address AS school_address,
+             sc.phone AS school_phone, sc.email AS school_email
       FROM students s
       LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
@@ -1098,24 +1091,32 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    const marginX = 50;
+    const marginX = MARGIN;
     const contentW = doc.page.width - marginX * 2;
 
     drawPageHeader(doc, {
-      schoolName: stu.school_name,
+      schoolName:    stu.school_name,
       schoolAddress: stu.school_address,
-      docTitle: 'STUDENT FEE STATEMENT',
-      docRef: statementNo,
-      subtitle: periodLabel,
+      schoolContact: [stu.school_phone, stu.school_email].filter(Boolean).join('  |  '),
+      docTitle:   'STUDENT FEE STATEMENT',
+      titleSize:  14,
+      docRef:     statementNo,
     });
 
-    // Student meta
-    const metaY = doc.y;
-    const colW3 = contentW / 3;
-    drawLabelValue(doc, 'Student', `${stu.first_name} ${stu.last_name}`, marginX, metaY, colW3 - 8);
-    drawLabelValue(doc, 'Student No.', stu.student_number, marginX + colW3, metaY, colW3 - 8);
-    drawLabelValue(doc, 'Class', [stu.grade_name, stu.class_name].filter(Boolean).join(' · ') || '—', marginX + colW3 * 2, metaY, colW3 - 8);
-    doc.y = metaY + 40;
+    // Student meta — 2 columns × 3 rows
+    const metaY   = doc.y;  // 199pt
+    const metaR   = Math.round(doc.page.width * 0.537);
+    const metaLW  = metaR - marginX - 10;
+    const metaRW  = doc.page.width - marginX - metaR - 4;
+    const rowPitch = 46;
+
+    drawLabelValue(doc, 'Student Name',   `${stu.first_name} ${stu.last_name}`,                                metaR,   metaY,              metaRW);
+    drawLabelValue(doc, 'Statement Date', fmtDate(new Date()),                                                  marginX, metaY,              metaLW);
+    drawLabelValue(doc, 'Student Number', stu.student_number || '—',                                           metaR,   metaY + rowPitch,   metaRW);
+    drawLabelValue(doc, 'Period',         periodLabel,                                                          marginX, metaY + rowPitch,   metaLW);
+    drawLabelValue(doc, 'Class / Year',   [stu.grade_name, stu.class_name].filter(Boolean).join(' · ') || '—', metaR, metaY + rowPitch * 2, metaRW);
+    drawLabelValue(doc, 'Reference',      statementNo,                                                          marginX, metaY + rowPitch * 2, metaLW);
+    doc.y = metaY + rowPitch * 3 + 8;
 
     // Opening balance line (only when a from-date is set)
     if (fromDate) {
@@ -1469,23 +1470,33 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    const marginX = 50;
+    const marginX = MARGIN;
     const contentW = doc.page.width - marginX * 2;
 
     drawPageHeader(doc, {
-      schoolName: parent.school_name,
+      schoolName:    parent.school_name,
       schoolAddress: parent.school_address,
-      docTitle: 'FAMILY ACCOUNT STATEMENT',
-      docRef: statementNo,
-      subtitle: periodLabel,
+      schoolContact: [parent.school_phone, parent.school_email].filter(Boolean).join('  |  '),
+      docTitle:  'FAMILY ACCOUNT STATEMENT',
+      titleSize: 14,
+      docRef:    statementNo,
     });
 
-    // Account holder meta
-    const metaY = doc.y;
-    drawLabelValue(doc, 'Account Holder', `${parent.first_name} ${parent.last_name}`, marginX, metaY, contentW / 2 - 8);
-    const contactLine = [parent.email, parent.phone].filter(Boolean).join('  ·  ');
-    if (contactLine) drawLabelValue(doc, 'Contact', contactLine, marginX + contentW / 2, metaY, contentW / 2 - 8);
-    doc.y = metaY + 40;
+    // Account holder meta — 2 columns × 3 rows
+    const metaY    = doc.y;  // 199pt
+    const metaR    = Math.round(doc.page.width * 0.537);
+    const metaLW   = metaR - marginX - 10;
+    const metaRW   = doc.page.width - marginX - metaR - 4;
+    const rowPitch = 46;
+
+    const parentContact = [parent.email, parent.phone].filter(Boolean).join('  ·  ');
+    drawLabelValue(doc, 'Account Holder',   `${parent.first_name} ${parent.last_name}`, marginX, metaY,              metaLW);
+    drawLabelValue(doc, 'Statement Date',   fmtDate(new Date()),                        metaR,   metaY,              metaRW);
+    drawLabelValue(doc, 'Contact',          parentContact || '—',                       marginX, metaY + rowPitch,   metaLW);
+    drawLabelValue(doc, 'Period',           periodLabel,                                metaR,   metaY + rowPitch,   metaRW);
+    drawLabelValue(doc, 'Family Reference', statementNo,                                marginX, metaY + rowPitch * 2, metaLW);
+    drawLabelValue(doc, 'Children',         String(childData.length),                  metaR,   metaY + rowPitch * 2, metaRW);
+    doc.y = metaY + rowPitch * 3 + 8;
 
     // Per-child sections
     for (const child of childData) {

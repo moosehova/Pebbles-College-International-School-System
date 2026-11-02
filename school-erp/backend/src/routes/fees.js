@@ -1118,10 +1118,11 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
     drawLabelValue(doc, 'Reference',      statementNo,                                                          marginX, metaY + rowPitch * 2, metaLW);
     doc.y = metaY + rowPitch * 3 + 8;
 
-    // Opening balance line (only when a from-date is set)
-    if (fromDate) {
+    // Opening balance — always shown; date is the period start when set, else today
+    {
+      const obDate = fromDate || new Date();
       doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-        .text(`Opening balance as at ${fmtDate(fromDate)}: `, marginX, doc.y, { continued: true });
+        .text(`Opening balance as at ${fmtDate(obDate)}: `, marginX, doc.y, { continued: true });
       doc.font('Helvetica-Bold')
         .fillColor(openingBalance < 0 ? BRAND.green : openingBalance > 0 ? BRAND.navy : BRAND.muted)
         .text(openingBalance < 0 ? `${fmtMoney(Math.abs(openingBalance))} CR` : fmtMoney(openingBalance));
@@ -1512,10 +1513,11 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
         .text(childMeta, marginX + contentW * 0.55, childY + 8, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
       doc.y = childY + 36;
 
-      // Opening balance (only when period start is set)
-      if (fromDate) {
+      // Opening balance — always shown; date is the period start when set, else today
+      {
+        const obDate = fromDate || new Date();
         doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-          .text(`Opening balance as at ${fmtDate(fromDate)}: `, marginX, doc.y, { continued: true });
+          .text(`Opening balance as at ${fmtDate(obDate)}: `, marginX, doc.y, { continued: true });
         doc.font('Helvetica-Bold')
           .fillColor(child.openingBalance < 0 ? BRAND.green : child.openingBalance > 0 ? BRAND.navy : BRAND.muted)
           .text(child.openingBalance < 0 ? `${fmtMoney(Math.abs(child.openingBalance))} CR` : fmtMoney(child.openingBalance));

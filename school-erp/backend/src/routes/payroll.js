@@ -302,8 +302,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
         let y = colTopY;
         doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
-          .text(heading, x, y, { characterSpacing: 0.3, lineBreak: false });
-        doc.addContent('0 Tc');
+          .text(heading, x, y, { lineBreak: false });
         y += 18;
         items.forEach(item => {
           doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.slate)
@@ -338,14 +337,13 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     if (p.bank_name) {
       const maskedAcct = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
       doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-        .text('PAYMENT DETAILS', marginX, doc.y, { characterSpacing: 0.5, lineBreak: false });
+        .text('PAYMENT DETAILS', marginX, doc.y, { lineBreak: false });
       doc.y += 14;
       const col2X = marginX + contentW / 2;
       doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-        .text('PAYMENT METHOD', marginX, doc.y, { characterSpacing: 0.4, lineBreak: false });
+        .text('PAYMENT METHOD', marginX, doc.y, { lineBreak: false });
       doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-        .text('ACCOUNT', col2X, doc.y, { characterSpacing: 0.4, lineBreak: false });
-      doc.addContent('0 Tc');
+        .text('ACCOUNT', col2X, doc.y, { lineBreak: false });
       doc.y += 12;
       doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
         .text('Bank transfer', marginX, doc.y, { lineBreak: false });
@@ -365,15 +363,13 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       const ytdValY = ytdY + 29;
       doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
         .text(`YEAR TO DATE  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
-          marginX, ytdY, { characterSpacing: 0.4, lineBreak: false });
+          marginX, ytdY, { lineBreak: false });
       const ytdCols = [['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['PAYE', ytd.paye], ['NET PAY', ytd.net]];
-      // Draw all labels first (tracked), then reset Tc, then draw all values
-      ytdCols.forEach(([lbl,, ], i) => {
+      ytdCols.forEach(([lbl], i) => {
         const x = marginX + ytdColW * i;
         doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
-          .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false, characterSpacing: 0.4 });
+          .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false });
       });
-      doc.addContent('0 Tc');
       ytdCols.forEach(([, val], i) => {
         const x = marginX + ytdColW * i;
         doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy)

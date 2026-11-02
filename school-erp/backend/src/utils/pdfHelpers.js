@@ -114,8 +114,7 @@ function drawPageHeader(doc, { schoolName, schoolAddress, schoolContact, docTitl
  */
 function drawLabelValue(doc, label, value, x, y, w) {
   doc.font('Helvetica-Bold').fontSize(7.2).fillColor(BRAND.slate)
-    .text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0, lineBreak: false });
-  doc.addContent('0 Tc');
+    .text(label.toUpperCase(), x, y, { width: w, lineBreak: false });
   doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
     .text(String(value || '—'), x, y + 14, { width: w, lineBreak: false, characterSpacing: 0 });
   doc.moveTo(x, y + 29).lineTo(x + w, y + 29).lineWidth(0.3).strokeColor(BRAND.border).stroke();
@@ -140,18 +139,17 @@ function drawKeyFigureBox(doc, { label, amount, note }) {
   doc.rect(marginX, boxY, contentW, boxH).fill(BRAND.bg);
 
   doc.font('Helvetica-Bold').fontSize(7.5).fillColor(BRAND.slate)
-    .text(label.toUpperCase(), marginX + 14, boxY + 15, { characterSpacing: 0, lineBreak: false });
-  doc.addContent('0 Tc');
+    .text(label.toUpperCase(), marginX + 14, boxY + 15, { lineBreak: false });
 
   doc.font('Helvetica-Bold').fontSize(18).fillColor(BRAND.navy)
-    .text(fmtMoney(amount), marginX + 14, boxY + 36, { lineBreak: false, characterSpacing: 0 });
+    .text(fmtMoney(amount), marginX + 14, boxY + 36, { lineBreak: false });
 
   if (note) {
     doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
-      .text(note, marginX + 14, boxY + 47, { lineBreak: false, characterSpacing: 0 });
+      .text(note, marginX + 14, boxY + 47, { lineBreak: false });
   } else {
     doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
-      .text('Currency: ZMW', marginX, boxY + 37, { width: contentW - 4, align: 'right', lineBreak: false, characterSpacing: 0 });
+      .text('Currency: ZMW', marginX, boxY + 37, { width: contentW - 4, align: 'right', lineBreak: false });
   }
 
   doc.y = boxY + boxH + 14;
@@ -177,14 +175,13 @@ function drawTable(doc, { columns, rows, yStart }) {
     doc.rect(marginX, atY, contentW, hdrH).fill(BRAND.bg);
     doc.moveTo(marginX, atY).lineTo(pageW - marginX, atY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
     doc.moveTo(marginX, atY + hdrH).lineTo(pageW - marginX, atY + hdrH).lineWidth(0.4).strokeColor(BRAND.border).stroke();
-    let hx = marginX + 10;
+    let hx = marginX;
     for (const col of columns) {
       const cw = contentW * col.width - 8;
       doc.font('Helvetica-Bold').fontSize(7).fillColor(BRAND.slate)
-        .text(col.label.toUpperCase(), hx, atY + 10, { width: cw, align: col.align || 'left', characterSpacing: 0, lineBreak: false });
+        .text(col.label.toUpperCase(), hx + 4, atY + 10, { width: cw, align: col.align || 'left', lineBreak: false });
       hx += contentW * col.width;
     }
-    doc.addContent('0 Tc');
     return atY + hdrH;
   };
 
@@ -199,12 +196,12 @@ function drawTable(doc, { columns, rows, yStart }) {
     doc.rect(marginX, y, contentW, rowH).fill('#FFFFFF');
     doc.moveTo(marginX, y + rowH).lineTo(pageW - marginX, y + rowH).lineWidth(0.3).strokeColor(BRAND.border).stroke();
 
-    let rx = marginX + 10;
+    let rx = marginX;
     for (const col of columns) {
       const cw  = contentW * col.width - 8;
       const val = String(row[col.key] ?? '');
       doc.font(col.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.navy)
-        .text(val, rx, y + 12, { width: cw, align: col.align || 'left', lineBreak: false, characterSpacing: 0 });
+        .text(val, rx + 4, y + 12, { width: cw, align: col.align || 'left', lineBreak: false });
       rx += contentW * col.width;
     }
     y += rowH;
@@ -236,11 +233,11 @@ function drawTotals(doc, rows) {
     doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
       .fontSize(row.bold ? 11 : 10)
       .fillColor(row.color || (row.bold ? BRAND.navy : BRAND.slate))
-      .text(row.label, totX, y, { width: totW * 0.55, lineBreak: false, characterSpacing: 0 });
+      .text(row.label, totX, y, { width: totW * 0.55, lineBreak: false });
     doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
       .fontSize(row.bold ? 11 : 10)
       .fillColor(row.color || (row.bold ? BRAND.navy : BRAND.slate))
-      .text(row.value, totX + totW * 0.55, y, { width: totW * 0.45 - 8, align: 'right', lineBreak: false, characterSpacing: 0 });
+      .text(row.value, totX + totW * 0.55, y, { width: totW * 0.45 - 8, align: 'right', lineBreak: false });
     y += rowH;
   }
 
@@ -268,15 +265,11 @@ function drawVerificationBlock(doc, qrPng) {
 
   doc.image(qrPng, qrX, blockY, { width: qrSize, height: qrSize });
 
-  doc.addContent('0 Tc');
   const textW = qrX - marginX - 8;
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
-    .text('Scan to verify', marginX, blockY + 10, { width: textW, align: 'right', lineBreak: false, characterSpacing: 0 });
+    .text('Scan to verify', marginX, blockY + 10, { width: textW, align: 'right', lineBreak: false });
   doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
-    .text(
-      'This is an official school document. Scan the QR code to verify its authenticity and check its status.',
-      marginX, blockY + 24, { width: textW, align: 'right', lineBreak: false, characterSpacing: 0 }
-    );
+    .text('School-issued document', marginX, blockY + 24, { width: textW, align: 'right', lineBreak: false });
 
   doc.y = Math.max(doc.y, blockY + qrSize + 8);
 }
@@ -295,16 +288,15 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
   const footerY  = pageH - 36;
 
   doc.moveTo(marginX, footerY).lineTo(pageW - marginX, footerY).lineWidth(0.5).strokeColor(BRAND.border).stroke();
-  doc.addContent('0 Tc');
 
   doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false, characterSpacing: 0 });
+    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false });
   doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
-    .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
+    .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false });
 
   if (tagLine) {
     doc.font('Helvetica').fontSize(7).fillColor(BRAND.muted)
-      .text(tagLine, marginX, footerY + 18, { width: contentW, lineBreak: false, characterSpacing: 0 });
+      .text(tagLine, marginX, footerY + 18, { width: contentW, lineBreak: false });
   }
 }
 

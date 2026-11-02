@@ -46,7 +46,7 @@ api.interceptors.request.use(config => {
   return config
 })
 
-const PUBLIC_PATHS = ['/login', '/reset-password', '/forgot-password']
+const PUBLIC_PATHS = ['/login', '/reset-password', '/forgot-password', '/verify/']
 
 api.interceptors.response.use(
   res => res,

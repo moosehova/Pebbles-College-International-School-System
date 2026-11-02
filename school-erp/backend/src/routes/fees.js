@@ -922,14 +922,9 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     doc.y = rctRow2Y + 40;
 
     // Amount received box — rendered from snapshot so re-downloads show original issued figures
-    const rctStatusLabel = snOutstanding <= 0 ? 'FULLY PAID' : `K ${snOutstanding.toLocaleString()} OUTSTANDING`;
-    const rctStatusColor = snOutstanding <= 0 ? BRAND.green : BRAND.red;
     drawKeyFigureBox(doc, {
       label: 'Amount Received',
       amount: snThisPayment,
-      statusLabel: rctStatusLabel,
-      statusColor: rctStatusColor,
-      note: snOutstanding > 0 ? `K ${snInvoiceTotal.toLocaleString()} invoice total` : 'Invoice settled',
     });
 
     // Payment allocation (line items from the invoice)
@@ -941,13 +936,9 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
       rows: snRctLineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
     });
 
-    // Invoice summary (totals)
+    // Receipt summary — single row acknowledging only this payment
     drawTotals(doc, [
-      { label: 'Invoice Total', value: fmtMoney(snInvoiceTotal) },
-      ...(snPreviouslyPaid > 0 ? [{ label: 'Previously Paid', value: fmtMoney(snPreviouslyPaid), color: BRAND.muted }] : []),
-      { label: 'This Payment', value: fmtMoney(snThisPayment), color: BRAND.green, bold: true },
-      { divider: true },
-      { label: snOutstanding > 0 ? 'Outstanding Balance' : 'Balance', value: fmtMoney(Math.abs(snOutstanding)), bold: true, color: snOutstanding > 0 ? BRAND.red : BRAND.green },
+      { label: 'Amount Received', value: fmtMoney(snThisPayment), color: BRAND.green, bold: true },
     ]);
 
     // Thank-you note
@@ -992,6 +983,189 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     if (err.code === 'ISSUANCE_NOT_ACTIVE') {
       return res.status(410).json({ error: `Receipt has been ${err.issuanceStatus} and cannot be downloaded.` });
     }
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/fees/student/:id/statement.pdf — dated ledger for a single student
+// Access: admin/finance/teacher, or the student's own account, or a linked parent
+router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res) => {
+  try {
+    const { from, to } = req.query;
+    const fromDate = from || null;
+    const toDate   = to   || null;
+
+    const stuRes = await pool.query(`
+      SELECT s.id, s.first_name, s.last_name, s.student_number,
+             c.name AS class_name, gl.name AS grade_name,
+             sc.name AS school_name, sc.address AS school_address
+      FROM students s
+      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
+      LEFT JOIN classes c ON c.id = e.class_id
+      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
+      JOIN schools sc ON sc.id = s.school_id
+      WHERE s.id = $1 AND s.school_id = $2
+      LIMIT 1
+    `, [req.params.id, req.user.school_id]);
+
+    const stu = stuRes.rows[0];
+    if (!stu) return res.status(404).json({ error: 'Student not found' });
+
+    // Opening balance: all charges incurred before the period start minus all payments made before it
+    let openingBalance = 0;
+    if (fromDate) {
+      const obRes = await pool.query(`
+        SELECT
+          COALESCE((SELECT SUM(amount_due) FROM fee_invoices WHERE student_id = $1 AND created_at::date < $2::date), 0) AS charges_before,
+          COALESCE((SELECT SUM(amount)     FROM fee_payments WHERE student_id = $1 AND payment_date::date < $2::date), 0) AS paid_before
+      `, [req.params.id, fromDate]);
+      const ob = obRes.rows[0];
+      openingBalance = parseFloat(ob.charges_before) - parseFloat(ob.paid_before);
+    }
+
+    // In-period charges
+    const chParams = [req.params.id];
+    const chWhere = [];
+    if (fromDate) { chParams.push(fromDate); chWhere.push(`fi.created_at::date >= $${chParams.length}::date`); }
+    if (toDate)   { chParams.push(toDate);   chWhere.push(`fi.created_at::date <= $${chParams.length}::date`); }
+    const chFilter = chWhere.length ? ' AND ' + chWhere.join(' AND ') : '';
+
+    const chargesRes = await pool.query(`
+      SELECT fi.id, fi.fee_type, fi.amount_due, fi.created_at, t.name AS term_name
+      FROM fee_invoices fi
+      LEFT JOIN terms t ON t.id = fi.term_id
+      WHERE fi.student_id = $1${chFilter}
+      ORDER BY fi.created_at
+    `, chParams);
+
+    // In-period payments
+    const pyParams = [req.params.id];
+    const pyWhere = [];
+    if (fromDate) { pyParams.push(fromDate); pyWhere.push(`fp.payment_date::date >= $${pyParams.length}::date`); }
+    if (toDate)   { pyParams.push(toDate);   pyWhere.push(`fp.payment_date::date <= $${pyParams.length}::date`); }
+    const pyFilter = pyWhere.length ? ' AND ' + pyWhere.join(' AND ') : '';
+
+    const paymentsRes = await pool.query(`
+      SELECT fp.id, fp.amount, fp.payment_date, fp.payment_method, fp.reference_number
+      FROM fee_payments fp
+      WHERE fp.student_id = $1${pyFilter}
+      ORDER BY fp.payment_date
+    `, pyParams);
+
+    // Merge charges and payments into a date-sorted ledger with running balance
+    const ledgerEntries = [];
+    for (const ch of chargesRes.rows) {
+      ledgerEntries.push({
+        date: ch.created_at,
+        description: [ch.fee_type, ch.term_name].filter(Boolean).join(' — '),
+        debit: parseFloat(ch.amount_due),
+        credit: 0,
+      });
+    }
+    for (const py of paymentsRes.rows) {
+      const desc = ['Payment', py.payment_method].filter(Boolean).join(' · ') +
+                   (py.reference_number ? ` (Ref: ${py.reference_number})` : '');
+      ledgerEntries.push({ date: py.payment_date, description: desc, debit: 0, credit: parseFloat(py.amount) });
+    }
+    ledgerEntries.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+    let runningBalance = openingBalance;
+    const tableRows = ledgerEntries.map(row => {
+      runningBalance += row.debit - row.credit;
+      return {
+        date: fmtDate(row.date),
+        description: row.description,
+        charges:  row.debit  > 0 ? fmtMoney(row.debit)  : '—',
+        payments: row.credit > 0 ? fmtMoney(row.credit) : '—',
+        balance: runningBalance < 0
+          ? `${fmtMoney(Math.abs(runningBalance))} CR`
+          : fmtMoney(runningBalance),
+      };
+    });
+    const closingBalance  = runningBalance;
+    const totalCharges  = chargesRes.rows.reduce((s, r) => s + parseFloat(r.amount_due), 0);
+    const totalPayments = paymentsRes.rows.reduce((s, r) => s + parseFloat(r.amount), 0);
+
+    const statementNo = `STM-${new Date().getFullYear()}-${stu.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    const periodLabel = fromDate || toDate
+      ? [fromDate ? `From ${fmtDate(fromDate)}` : null, toDate ? `To ${fmtDate(toDate)}` : null].filter(Boolean).join(' · ')
+      : 'All time';
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${statementNo}.pdf"`);
+
+    const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    doc.pipe(res);
+
+    const marginX = 50;
+    const contentW = doc.page.width - marginX * 2;
+
+    drawPageHeader(doc, {
+      schoolName: stu.school_name,
+      schoolAddress: stu.school_address,
+      docTitle: 'STUDENT FEE STATEMENT',
+      docRef: statementNo,
+      subtitle: periodLabel,
+    });
+
+    // Student meta
+    const metaY = doc.y;
+    const colW3 = contentW / 3;
+    drawLabelValue(doc, 'Student', `${stu.first_name} ${stu.last_name}`, marginX, metaY, colW3 - 8);
+    drawLabelValue(doc, 'Student No.', stu.student_number, marginX + colW3, metaY, colW3 - 8);
+    drawLabelValue(doc, 'Class', [stu.grade_name, stu.class_name].filter(Boolean).join(' · ') || '—', marginX + colW3 * 2, metaY, colW3 - 8);
+    doc.y = metaY + 40;
+
+    // Opening balance line (only when a from-date is set)
+    if (fromDate) {
+      doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+        .text(`Opening balance as at ${fmtDate(fromDate)}: `, marginX, doc.y, { continued: true });
+      doc.font('Helvetica-Bold')
+        .fillColor(openingBalance < 0 ? BRAND.green : openingBalance > 0 ? BRAND.navy : BRAND.muted)
+        .text(openingBalance < 0 ? `${fmtMoney(Math.abs(openingBalance))} CR` : fmtMoney(openingBalance));
+      doc.moveDown(0.5);
+    }
+
+    // Ledger table
+    if (tableRows.length > 0) {
+      drawTable(doc, {
+        columns: [
+          { label: 'Date',        key: 'date',        width: 0.15 },
+          { label: 'Description', key: 'description', width: 0.42 },
+          { label: 'Charges',     key: 'charges',     width: 0.15, align: 'right' },
+          { label: 'Payments',    key: 'payments',    width: 0.15, align: 'right' },
+          { label: 'Balance',     key: 'balance',     width: 0.13, align: 'right', bold: true },
+        ],
+        rows: tableRows,
+      });
+    } else {
+      doc.font('Helvetica').fontSize(10).fillColor(BRAND.muted)
+        .text('No transactions in the selected period.', marginX, doc.y, { width: contentW, align: 'center' });
+      doc.moveDown(1);
+    }
+
+    // Closing summary
+    drawTotals(doc, [
+      { label: 'Total Charges',  value: fmtMoney(totalCharges) },
+      { label: 'Total Payments', value: fmtMoney(totalPayments), color: BRAND.green },
+      { divider: true },
+      {
+        label: closingBalance < 0 ? 'Credit Balance' : closingBalance === 0 ? 'Balance' : 'Outstanding Balance',
+        value: closingBalance < 0 ? `${fmtMoney(Math.abs(closingBalance))} CR` : fmtMoney(closingBalance),
+        bold: true,
+        color: closingBalance < 0 ? BRAND.green : closingBalance === 0 ? BRAND.muted : BRAND.navy,
+      },
+    ]);
+
+    drawFooter(doc, {
+      schoolName: stu.school_name,
+      docLabel: statementNo,
+      tagLine: `Generated ${fmtDate(new Date())} · Student fee statement`,
+    });
+
+    doc.end();
+  } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
@@ -1163,9 +1337,13 @@ router.get('/parents/search', authorize('admin', 'super_admin', 'finance'), asyn
   }
 });
 
-// GET /api/fees/family/:parentId/pdf — combined outstanding fee statement for all children of a parent
+// GET /api/fees/family/:parentId/pdf — period-based account statement for all children of a parent
 router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
   try {
+    const { from, to } = req.query;
+    const fromDate = from || null;
+    const toDate   = to   || null;
+
     // Parent + school info (join through a child to get school)
     const parentRes = await pool.query(`
       SELECT DISTINCT p.id, p.first_name, p.last_name, p.email, p.phone,
@@ -1182,7 +1360,7 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
     const parent = parentRes.rows[0];
     if (!parent) return res.status(404).json({ error: 'Parent not found' });
 
-    // All children of this parent enrolled in this school
+    // All active children of this parent enrolled in this school
     const childrenRes = await pool.query(`
       SELECT s.id, s.first_name, s.last_name, s.student_number,
              c.name AS class_name, gl.name AS grade_name
@@ -1199,42 +1377,91 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
       return res.status(404).json({ error: 'No children found for this parent' });
     }
 
-    // For each child, fetch outstanding invoices with their line items
+    // Build per-child ledgers
     const childData = [];
     for (const child of childrenRes.rows) {
+      // Opening balance (charges before period - payments before period)
+      let openingBalance = 0;
+      if (fromDate) {
+        const obRes = await pool.query(`
+          SELECT
+            COALESCE((SELECT SUM(amount_due) FROM fee_invoices WHERE student_id = $1 AND created_at::date < $2::date), 0) AS charges_before,
+            COALESCE((SELECT SUM(amount)     FROM fee_payments WHERE student_id = $1 AND payment_date::date < $2::date), 0) AS paid_before
+        `, [child.id, fromDate]);
+        const ob = obRes.rows[0];
+        openingBalance = parseFloat(ob.charges_before) - parseFloat(ob.paid_before);
+      }
+
+      const chParams = [child.id];
+      const chWhere = [];
+      if (fromDate) { chParams.push(fromDate); chWhere.push(`fi.created_at::date >= $${chParams.length}::date`); }
+      if (toDate)   { chParams.push(toDate);   chWhere.push(`fi.created_at::date <= $${chParams.length}::date`); }
+      const chFilter = chWhere.length ? ' AND ' + chWhere.join(' AND ') : '';
+
       const invRes = await pool.query(`
-        SELECT fi.id, fi.fee_type, fi.amount_due, fi.amount_paid, fi.status,
-               fi.due_date, t.name AS term_name,
-               (fi.amount_due - fi.amount_paid) AS balance
+        SELECT fi.id, fi.fee_type, fi.amount_due, fi.created_at, t.name AS term_name
         FROM fee_invoices fi
         LEFT JOIN terms t ON t.id = fi.term_id
-        WHERE fi.student_id = $1 AND fi.status != 'paid'
-        ORDER BY fi.created_at DESC
-      `, [child.id]);
+        WHERE fi.student_id = $1${chFilter}
+        ORDER BY fi.created_at
+      `, chParams);
 
-      const invoices = [];
-      for (const inv of invRes.rows) {
-        const itemsRes = await pool.query(
-          'SELECT description, amount FROM fee_invoice_items WHERE invoice_id = $1 ORDER BY sort_order, created_at',
-          [inv.id]
-        );
-        const items = itemsRes.rows.length > 0
-          ? itemsRes.rows
-          : [{ description: inv.fee_type, amount: inv.amount_due }];
-        invoices.push({ ...inv, items });
+      const pyParams = [child.id];
+      const pyWhere = [];
+      if (fromDate) { pyParams.push(fromDate); pyWhere.push(`fp.payment_date::date >= $${pyParams.length}::date`); }
+      if (toDate)   { pyParams.push(toDate);   pyWhere.push(`fp.payment_date::date <= $${pyParams.length}::date`); }
+      const pyFilter = pyWhere.length ? ' AND ' + pyWhere.join(' AND ') : '';
+
+      const payRes = await pool.query(`
+        SELECT fp.id, fp.amount, fp.payment_date, fp.payment_method, fp.reference_number
+        FROM fee_payments fp
+        WHERE fp.student_id = $1${pyFilter}
+        ORDER BY fp.payment_date
+      `, pyParams);
+
+      const ledgerEntries = [];
+      for (const ch of invRes.rows) {
+        ledgerEntries.push({
+          date: ch.created_at,
+          description: [ch.fee_type, ch.term_name].filter(Boolean).join(' — '),
+          debit: parseFloat(ch.amount_due),
+          credit: 0,
+        });
       }
-      if (invoices.length > 0) childData.push({ ...child, invoices });
+      for (const py of payRes.rows) {
+        const desc = ['Payment', py.payment_method].filter(Boolean).join(' · ') +
+                     (py.reference_number ? ` (${py.reference_number})` : '');
+        ledgerEntries.push({ date: py.payment_date, description: desc, debit: 0, credit: parseFloat(py.amount) });
+      }
+      ledgerEntries.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+      let runningBalance = openingBalance;
+      const tableRows = ledgerEntries.map(row => {
+        runningBalance += row.debit - row.credit;
+        return {
+          date: fmtDate(row.date),
+          description: row.description,
+          charges:  row.debit  > 0 ? fmtMoney(row.debit)  : '—',
+          payments: row.credit > 0 ? fmtMoney(row.credit) : '—',
+          balance: runningBalance < 0
+            ? `${fmtMoney(Math.abs(runningBalance))} CR`
+            : fmtMoney(runningBalance),
+        };
+      });
+
+      childData.push({
+        ...child,
+        openingBalance,
+        tableRows,
+        closingBalance: runningBalance,
+      });
     }
 
-    if (childData.length === 0) {
-      return res.status(404).json({ error: 'No outstanding invoices found for any child of this parent' });
-    }
-
-    const grandTotal = childData.reduce((sum, c) =>
-      sum + c.invoices.reduce((s, inv) => s + parseFloat(inv.balance), 0), 0);
-
-    const totalInvoices = childData.reduce((s, c) => s + c.invoices.length, 0);
+    const grandTotal = childData.reduce((s, c) => s + c.closingBalance, 0);
     const statementNo = `FAM-${new Date().getFullYear()}-${parent.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    const periodLabel = fromDate || toDate
+      ? [fromDate ? `From ${fmtDate(fromDate)}` : null, toDate ? `To ${fmtDate(toDate)}` : null].filter(Boolean).join(' · ')
+      : 'All time';
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${statementNo}.pdf"`);
@@ -1242,136 +1469,96 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     doc.pipe(res);
 
-    const pageW = doc.page.width;
     const marginX = 50;
-    const contentW = pageW - marginX * 2;
+    const contentW = doc.page.width - marginX * 2;
 
-    // ── Header banner ───────────────────────────────────────────
-    const bannerH = 115;
-    doc.rect(0, 0, pageW, bannerH).fill(BRAND.navy);
-    doc.circle(marginX + 28, bannerH / 2, 28).fill('#FFFFFF');
-    try { doc.image(LOGO_PATH, marginX + 4, bannerH / 2 - 24, { width: 48, height: 48 }); } catch { /* logo optional */ }
+    drawPageHeader(doc, {
+      schoolName: parent.school_name,
+      schoolAddress: parent.school_address,
+      docTitle: 'FAMILY ACCOUNT STATEMENT',
+      docRef: statementNo,
+      subtitle: periodLabel,
+    });
 
-    const hTextX = marginX + 68;
-    const hTextW = contentW - 68;
-    doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18)
-      .text(parent.school_name, hTextX, 16, { width: hTextW, lineBreak: false });
-
-    const hSubLine = [parent.school_address, parent.school_phone, parent.school_email].filter(Boolean).join('   ·   ');
-    if (hSubLine) {
-      doc.font('Helvetica').fontSize(9).fillColor('#FFFFFF', 0.7)
-        .text(hSubLine, hTextX, 50, { width: hTextW, lineBreak: false });
-    }
-
-    doc.font('Helvetica-Bold').fontSize(10).fillColor('#93C5FD')
-      .text('FAMILY FEE STATEMENT', hTextX, 80, { width: hTextW, lineBreak: false });
-
-    doc.y = bannerH + 24;
-
-    // ── Statement meta card ─────────────────────────────────────
+    // Account holder meta
     const metaY = doc.y;
-    const metaH = 56;
-    doc.roundedRect(marginX, metaY, contentW, metaH, 8).fillAndStroke(BRAND.blueLight, BRAND.border);
-    const mf = (label, value, x, y, w) => {
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted).text(label.toUpperCase(), x, y, { width: w, characterSpacing: 0.5, lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy).text(value || '—', x, y + 12, { width: w, lineBreak: false });
-    };
-    const mCol1 = marginX + 16, mCol2 = marginX + contentW / 3 + 8, mCol3 = marginX + (contentW / 3) * 2 + 8;
-    const mColW = contentW / 3 - 24;
-    mf('Statement No', statementNo, mCol1, metaY + 12, mColW);
-    mf('Date Issued', new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), mCol2, metaY + 12, mColW);
-    mf('Children', `${childData.length} of ${childrenRes.rows.length} with balance`, mCol3, metaY + 12, mColW);
+    drawLabelValue(doc, 'Account Holder', `${parent.first_name} ${parent.last_name}`, marginX, metaY, contentW / 2 - 8);
+    const contactLine = [parent.email, parent.phone].filter(Boolean).join('  ·  ');
+    if (contactLine) drawLabelValue(doc, 'Contact', contactLine, marginX + contentW / 2, metaY, contentW / 2 - 8);
+    doc.y = metaY + 40;
 
-    doc.y = metaY + metaH + 16;
-
-    // ── Billed to ───────────────────────────────────────────────
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
-      .text('BILLED TO', marginX, doc.y, { characterSpacing: 0.5, lineBreak: false });
-    doc.moveDown(0.3);
-    doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND.navy)
-      .text(`${parent.first_name} ${parent.last_name}`);
-    const contactParts = [parent.email, parent.phone].filter(Boolean);
-    if (contactParts.length) {
-      doc.font('Helvetica').fontSize(10).fillColor(BRAND.slate)
-        .text(contactParts.join('   ·   '));
-    }
-    doc.moveDown(0.8);
-
-    // ── Per-child sections ──────────────────────────────────────
+    // Per-child sections
     for (const child of childData) {
-      // Page break guard (leave 160pt for child header + at least one row + footer)
-      if (doc.y > doc.page.height - 180) { doc.addPage(); doc.y = 40; }
+      if (doc.y > doc.page.height - 200) { doc.addPage(); doc.y = 40; }
 
+      // Child header bar
       const childY = doc.y;
-      // Child header bar (light indigo)
       doc.rect(marginX, childY, contentW, 26).fill('#E0E7FF');
       doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
         .text(`${child.first_name} ${child.last_name}`, marginX + 12, childY + 7, { width: contentW * 0.55, lineBreak: false });
       const childMeta = [child.student_number, child.grade_name, child.class_name].filter(Boolean).join(' · ');
       doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
         .text(childMeta, marginX + contentW * 0.55, childY + 8, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
+      doc.y = childY + 36;
 
-      let rc = childY + 26;
-
-      for (const inv of child.invoices) {
-        // Invoice sub-header
-        const invLabel = [inv.term_name, inv.fee_type].filter(Boolean).join(' — ');
-        doc.rect(marginX, rc, contentW, 20).fill(BRAND.navy);
-        doc.font('Helvetica-Bold').fontSize(8).fillColor('#FFFFFF')
-          .text(invLabel.toUpperCase(), marginX + 12, rc + 6, { width: contentW * 0.65, lineBreak: false });
-        const statusColor = inv.status === 'partial' ? '#FCD34D' : '#FCA5A5';
-        doc.font('Helvetica-Bold').fontSize(8).fillColor(statusColor)
-          .text(inv.status.toUpperCase(), marginX + contentW * 0.65, rc + 6, { width: contentW * 0.35 - 12, align: 'right', lineBreak: false });
-        rc += 20;
-
-        // Line items
-        inv.items.forEach((item, idx) => {
-          const rowH = 26;
-          const bg = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
-          doc.rect(marginX, rc, contentW, rowH).fillAndStroke(bg, BRAND.border);
-          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.navy)
-            .text(item.description, marginX + 12, rc + 7, { width: contentW * 0.65, lineBreak: false });
-          doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
-            .text(`K ${parseFloat(item.amount).toLocaleString()}`, marginX + contentW * 0.65, rc + 7, { width: contentW * 0.35 - 12, align: 'right', lineBreak: false });
-          rc += rowH;
-        });
-
-        // Invoice balance row
-        const invBalance = parseFloat(inv.balance);
-        doc.rect(marginX, rc, contentW, 22).fill('#EEF2FF');
-        doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
-          .text(`Paid: K ${parseFloat(inv.amount_paid).toLocaleString()}`, marginX + 12, rc + 6, { lineBreak: false });
-        doc.font('Helvetica-Bold').fontSize(10).fillColor(invBalance > 0 ? BRAND.red : BRAND.green)
-          .text(`Balance: K ${invBalance.toLocaleString()}`, marginX + contentW * 0.55, rc + 6, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
-        rc += 22;
+      // Opening balance (only when period start is set)
+      if (fromDate) {
+        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+          .text(`Opening balance as at ${fmtDate(fromDate)}: `, marginX, doc.y, { continued: true });
+        doc.font('Helvetica-Bold')
+          .fillColor(child.openingBalance < 0 ? BRAND.green : child.openingBalance > 0 ? BRAND.navy : BRAND.muted)
+          .text(child.openingBalance < 0 ? `${fmtMoney(Math.abs(child.openingBalance))} CR` : fmtMoney(child.openingBalance));
+        doc.moveDown(0.4);
       }
 
-      doc.y = rc + 14;
+      if (child.tableRows.length > 0) {
+        drawTable(doc, {
+          columns: [
+            { label: 'Date',        key: 'date',        width: 0.13 },
+            { label: 'Description', key: 'description', width: 0.44 },
+            { label: 'Charges',     key: 'charges',     width: 0.15, align: 'right' },
+            { label: 'Payments',    key: 'payments',    width: 0.15, align: 'right' },
+            { label: 'Balance',     key: 'balance',     width: 0.13, align: 'right', bold: true },
+          ],
+          rows: child.tableRows,
+        });
+      } else {
+        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+          .text('No transactions in the selected period.', marginX, doc.y, { width: contentW });
+        doc.moveDown(0.5);
+      }
+
+      // Child closing balance
+      const bal = child.closingBalance;
+      doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+        .text('Closing balance: ', marginX, doc.y, { continued: true });
+      doc.font('Helvetica-Bold')
+        .fillColor(bal < 0 ? BRAND.green : bal === 0 ? BRAND.muted : BRAND.navy)
+        .text(bal < 0 ? `${fmtMoney(Math.abs(bal))} CR` : fmtMoney(bal));
+      doc.moveDown(1.2);
     }
 
-    // ── Grand total banner ──────────────────────────────────────
+    // Grand total banner
     if (doc.y > doc.page.height - 100) { doc.addPage(); doc.y = 40; }
     const gtY = doc.y;
     doc.roundedRect(marginX, gtY, contentW, 56, 8).fill(BRAND.navy);
     doc.font('Helvetica').fontSize(8.5).fillColor('#FFFFFF').opacity(0.6)
-      .text('TOTAL OUTSTANDING — ALL CHILDREN', marginX + 20, gtY + 11, { lineBreak: false });
+      .text(grandTotal < 0 ? 'TOTAL CREDIT — ALL CHILDREN' : 'TOTAL OUTSTANDING — ALL CHILDREN',
+            marginX + 20, gtY + 11, { lineBreak: false });
     doc.opacity(1).font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF')
-      .text(`K ${grandTotal.toLocaleString()}`, marginX + 20, gtY + 24, { lineBreak: false });
+      .text(grandTotal < 0 ? `K ${Math.abs(grandTotal).toLocaleString()} CR` : `K ${grandTotal.toLocaleString()}`,
+            marginX + 20, gtY + 24, { lineBreak: false });
     doc.font('Helvetica').fontSize(10).fillColor('#93C5FD')
-      .text(
-        `${childData.length} student${childData.length !== 1 ? 's' : ''} · ${totalInvoices} invoice${totalInvoices !== 1 ? 's' : ''}`,
-        marginX + contentW * 0.55, gtY + 28,
-        { width: contentW * 0.45 - 16, align: 'right', lineBreak: false }
-      );
-
+      .text(`${childData.length} student${childData.length !== 1 ? 's' : ''}`,
+            marginX + contentW * 0.55, gtY + 28,
+            { width: contentW * 0.45 - 16, align: 'right', lineBreak: false });
     doc.y = gtY + 56 + 20;
 
-    // ── Footer ──────────────────────────────────────────────────
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
-      .text(
-        `Generated ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} · Family fee statement · ${statementNo}`,
-        marginX, doc.y, { width: contentW, align: 'center', lineBreak: false }
-      );
+    drawFooter(doc, {
+      schoolName: parent.school_name,
+      docLabel: statementNo,
+      tagLine: `Generated ${fmtDate(new Date())} · Family account statement`,
+    });
 
     doc.end();
   } catch (err) {

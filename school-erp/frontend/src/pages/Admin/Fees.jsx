@@ -241,6 +241,7 @@ export default function Fees() {
 
   const handleExportCsv = () => downloadBlob('/fees/payments/export.csv', `fee-payments-${new Date().toISOString().split('T')[0]}.csv`)
   const handleReceipt = (p) => previewPdf(`/fees/payments/${p.id}/receipt.pdf`, `receipt-${p.reference_number || p.id}.pdf`)
+  const handleStudentStatement = (studentId) => previewPdf(`/fees/student/${studentId}/statement.pdf`, `statement-${studentId}.pdf`)
 
   const handleNotifyParent = async () => {
     if (!form.invoice_id) return
@@ -635,6 +636,7 @@ export default function Fees() {
                     <div className="flex gap-1">
                       <button className="btn btn-ghost btn-sm" title="Edit invoice" onClick={() => openEditModal(inv)}><Pencil size={12} strokeWidth={2} /></button>
                       <button className="btn btn-ghost btn-sm" title="View PDF" onClick={() => handleViewInvoicePdf(inv)}><Eye size={12} strokeWidth={2} /></button>
+                      <button className="btn btn-ghost btn-sm" title="Student fee statement" onClick={() => handleStudentStatement(inv.student_id)}>Stmt</button>
                       <button className="btn btn-ghost btn-sm" title="Send to parent" onClick={() => handleSendInvoice(inv)}><Send size={12} strokeWidth={2} /></button>
                       {inv.status !== 'paid' && (
                         <button className="btn btn-ghost btn-sm" onClick={() => selectInvoiceForPayment(inv)}>Pay</button>

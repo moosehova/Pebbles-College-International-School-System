@@ -84,7 +84,19 @@ router.post('/generate', async (req, res) => {
     await client.query('BEGIN');
     const { month, year, allowances = {} } = req.body;
 
-    // Create run
+    // Reject if a processed run already exists — regenerating would silently
+    // destroy approved salary data. The run must be reversed before a new draft
+    // can be created for the same period.
+    const existingRun = await client.query(
+      `SELECT status FROM payroll_runs WHERE school_id = $1 AND month = $2 AND year = $3`,
+      [req.user.school_id, month, year]
+    );
+    if (existingRun.rows[0]?.status === 'processed') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A processed payroll run already exists for this period. Reverse the approved run before regenerating.' });
+    }
+
+    // Create or reclaim a draft run for this period
     const runRes = await client.query(`
       INSERT INTO payroll_runs (school_id, month, year, status, processed_by)
       VALUES ($1,$2,$3,'draft',$4)
@@ -95,7 +107,7 @@ router.post('/generate', async (req, res) => {
     const run = runRes.rows[0];
     const statutoryConfig = await getStatutoryConfig(req.user.school_id, year);
 
-    // Delete existing draft items
+    // Delete existing draft items before re-generating
     await client.query('DELETE FROM payroll_items WHERE payroll_run_id = $1', [run.id]);
 
     // Get all active staff
@@ -177,7 +189,10 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const monthName = new Date(p.year, p.month - 1, 1).toLocaleString('en-US', { month: 'long' });
     const fmt = (n) => parseFloat(n || 0).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2, '0')}-${p.staff_number}`;
+    // Opaque reference: last 8 hex digits of the payroll item UUID.
+    // The payslip itself shows the staff name and number; the document_number
+    // in the verification response must not independently identify the staff member.
+    const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2, '0')}-${p.id.replace(/-/g, '').slice(-8).toUpperCase()}`;
     // Draft runs get a watermarked PDF but no issuance token — the verification
     // endpoint returns 'not_found' for any token that was never issued.
     const isDraftPayslip = p.run_status !== 'processed';
@@ -190,7 +205,19 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
         sourceId: p.id,
         documentNumber: payslipNo,
         issuedBy: req.user.id,
-        snapshot: { staff_number: p.staff_number, month: p.month, year: p.year },
+        snapshot: {
+          staff_number: p.staff_number, month: p.month, year: p.year,
+          basic_salary: p.basic_salary,
+          housing_allowance: p.housing_allowance,
+          transport_allowance: p.transport_allowance,
+          responsibility_allowance: p.responsibility_allowance,
+          gross_salary: p.gross_salary,
+          napsa_employee: p.napsa_employee,
+          paye_tax: p.paye_tax,
+          net_salary: p.net_salary,
+          position: p.position,
+          department: p.department,
+        },
       });
       const psVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${psToken}`;
       psQrPng = await QRCode.toBuffer(psVerifyUrl, { width: 120, margin: 1 });
@@ -400,6 +427,33 @@ router.put('/:id/approve', async (req, res) => {
     });
     res.json(result.rows[0]);
   } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/payroll/items/:id/revoke — revoke the QR issuance for a processed payslip
+// The verification endpoint will return { status: 'revoked' } for any QR on this payslip.
+router.post('/items/:id/revoke', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+  try {
+    const itemCheck = await pool.query(`
+      SELECT pi.id FROM payroll_items pi
+      JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
+      WHERE pi.id = $1 AND pr.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+    if (!itemCheck.rows[0]) return res.status(404).json({ error: 'Payroll item not found' });
+
+    const result = await pool.query(
+      `UPDATE document_issuances SET status = 'revoked'
+       WHERE document_type = 'payslip' AND source_id = $1 AND status = 'active'
+       RETURNING id`,
+      [req.params.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'No active issuance found for this payslip' });
+
+    logAudit(req, { action: 'revoke', entityType: 'payslip_issuance', entityId: req.params.id });
+    res.json({ ok: true, revoked: result.rowCount });
+  } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });

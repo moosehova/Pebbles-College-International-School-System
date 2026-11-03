@@ -124,9 +124,14 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
       blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
     } = req.body;
 
-    // Generate student number
-    const countRes = await client.query('SELECT COUNT(*) FROM students WHERE school_id = $1', [req.user.school_id]);
-    const num = String(parseInt(countRes.rows[0].count) + 1).padStart(4, '0');
+    // Generate student number — use MAX of the trailing sequence so gaps from
+    // permanent deletes never produce a duplicate.
+    const seqRes = await client.query(
+      `SELECT COALESCE(MAX((regexp_match(student_number, E'-(\\\\d+)$'))[1]::int), 0) + 1 AS next_seq
+       FROM students WHERE school_id = $1`,
+      [req.user.school_id]
+    );
+    const num = String(seqRes.rows[0].next_seq).padStart(4, '0');
     const student_number = `STU-${new Date().getFullYear()}-${num}`;
 
     let user_id = null;
@@ -182,7 +187,15 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
-    if (err.code === '23505') return res.status(409).json({ error: 'That email is already in use. Leave the Portal Email blank to skip portal setup, or use a different email.' });
+    if (err.code === '23505') {
+      if (err.detail?.includes('email') || err.constraint?.includes('email')) {
+        return res.status(409).json({ error: 'That email is already in use. Leave the Portal Email blank to skip portal setup, or use a different email.' });
+      }
+      if (err.detail?.includes('student_number') || err.constraint?.includes('student_number')) {
+        return res.status(409).json({ error: 'Student number conflict — please try submitting again.' });
+      }
+      return res.status(409).json({ error: 'A duplicate record was detected. Please try again.' });
+    }
     res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();

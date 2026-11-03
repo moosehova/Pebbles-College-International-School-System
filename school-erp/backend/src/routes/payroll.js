@@ -1,18 +1,26 @@
 const router = require('express').Router();
-const path = require('path');
 const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorizeFinance } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 const { getStatutoryConfig, computePayrollItem } = require('../utils/payrollEngine');
 
-router.use(authenticate, authorize('admin','super_admin','finance'));
+// All payroll endpoints require exact financial role slugs — no base_portal fallback.
+router.use(authenticate, authorizeFinance);
 
 const QRCode = require('qrcode');
 const { getOrCreateIssuance } = require('../utils/documentIssuance');
-const { MARGIN, BRAND, LOGO_PATH, FONT_REG, FONT_BOLD, registerFonts, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
+const {
+  MARGIN, BRAND, LOGO_PATH, FONT_REG, FONT_BOLD,
+  registerFonts, fmtDate,
+  drawPageHeader, drawLabelValue, drawKeyFigureBox, drawVerificationBlock, drawFooter,
+} = require('../utils/pdfHelpers');
 
-// GET /api/payroll/statutory-config?year=YYYY
+const MONTH_NAMES = ['January','February','March','April','May','June',
+                     'July','August','September','October','November','December'];
+
+// ── Statutory config ──────────────────────────────────────────────────────────
+
 router.get('/statutory-config', async (req, res) => {
   try {
     const year = parseInt(req.query.year) || new Date().getFullYear();
@@ -21,25 +29,28 @@ router.get('/statutory-config', async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-// PUT /api/payroll/statutory-config — admin corrects NAPSA/PAYE rates for a tax year
 router.put('/statutory-config', async (req, res) => {
   try {
-    const { year, napsa_rate, napsa_ceiling, paye_bands, notes } = req.body;
+    const { year, napsa_rate, napsa_ceiling, nhima_rate, paye_bands, notes } = req.body;
     if (!year || !napsa_rate || !napsa_ceiling || !Array.isArray(paye_bands)) {
       return res.status(400).json({ error: 'year, napsa_rate, napsa_ceiling and paye_bands[] are required' });
     }
     const result = await pool.query(`
-      INSERT INTO payroll_statutory_config (school_id, year, napsa_rate, napsa_ceiling, paye_bands, notes, updated_by, updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
+      INSERT INTO payroll_statutory_config
+        (school_id, year, napsa_rate, napsa_ceiling, nhima_rate, paye_bands, notes, updated_by, updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())
       ON CONFLICT (school_id, year) DO UPDATE SET
-        napsa_rate = $3, napsa_ceiling = $4, paye_bands = $5, notes = $6, updated_by = $7, updated_at = NOW()
+        napsa_rate=$3, napsa_ceiling=$4, nhima_rate=$5, paye_bands=$6,
+        notes=$7, updated_by=$8, updated_at=NOW()
       RETURNING *
-    `, [req.user.school_id, year, napsa_rate, napsa_ceiling, JSON.stringify(paye_bands), notes || null, req.user.id]);
+    `, [req.user.school_id, year, napsa_rate, napsa_ceiling,
+        nhima_rate ?? 0.01, JSON.stringify(paye_bands), notes || null, req.user.id]);
     res.json(result.rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 
-// GET /api/payroll — list runs
+// ── List runs ─────────────────────────────────────────────────────────────────
+
 router.get('/', async (req, res) => {
   try {
     const result = await pool.query(`
@@ -55,12 +66,11 @@ router.get('/', async (req, res) => {
       ORDER BY pr.year DESC, pr.month DESC
     `, [req.user.school_id]);
     res.json(result.rows);
-  } catch (err) {
-    res.status(500).json({ error: 'Server error' });
-  }
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-// GET /api/payroll/:id/items
+// ── Items for a run ───────────────────────────────────────────────────────────
+
 router.get('/:id/items', async (req, res) => {
   try {
     const result = await pool.query(`
@@ -72,21 +82,20 @@ router.get('/:id/items', async (req, res) => {
       ORDER BY s.last_name
     `, [req.params.id]);
     res.json(result.rows);
-  } catch (err) {
-    res.status(500).json({ error: 'Server error' });
-  }
+  } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-// POST /api/payroll/generate — generate payroll for month/year
+// ── Generate payroll ──────────────────────────────────────────────────────────
+
 router.post('/generate', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { month, year, allowances = {} } = req.body;
+    const { month, year } = req.body;
 
-    // Atomically create or reclaim a draft run. The WHERE clause on DO UPDATE
-    // prevents the INSERT from overwriting a processed run — no race window
-    // between a separate pre-check SELECT and this write.
+    // Atomically create or reclaim a draft run. WHERE clause on DO UPDATE
+    // prevents overwriting a processed run — no race window between a
+    // separate pre-check and this write.
     const runRes = await client.query(`
       INSERT INTO payroll_runs (school_id, month, year, status, processed_by)
       VALUES ($1,$2,$3,'draft',$4)
@@ -102,12 +111,10 @@ router.post('/generate', async (req, res) => {
     }
 
     const run = runRes.rows[0];
-    const statutoryConfig = await getStatutoryConfig(req.user.school_id, year);
+    const config = await getStatutoryConfig(req.user.school_id, year);
 
-    // Delete existing draft items before re-generating
     await client.query('DELETE FROM payroll_items WHERE payroll_run_id = $1', [run.id]);
 
-    // Get all active staff
     const staffRes = await client.query(
       'SELECT * FROM staff WHERE school_id = $1 AND is_active = true',
       [req.user.school_id]
@@ -115,31 +122,65 @@ router.post('/generate', async (req, res) => {
 
     const items = [];
     for (const staff of staffRes.rows) {
-      const basic = parseFloat(staff.basic_salary || 0);
+      const basic   = parseFloat(staff.basic_salary || 0);
       const housing = parseFloat(staff.housing_allowance || 0);
-      const transport = parseFloat(staff.transport_allowance || 0);
-      const responsibility = parseFloat(staff.responsibility_allowance || 0);
-      const totalAllowances = housing + transport + responsibility;
-      const gross = basic + totalAllowances;
-      const { napsa_employee, napsa_employer, paye_tax, net_salary } = computePayrollItem(gross, statutoryConfig);
+      const transp  = parseFloat(staff.transport_allowance || 0);
+      const resp    = parseFloat(staff.responsibility_allowance || 0);
+      const allowances = housing + transp + resp;
+      const gross      = basic + allowances;
+
+      // Sum installments for active loans whose repayment period has started
+      const loansRes = await client.query(`
+        SELECT installment_amount, outstanding_balance
+        FROM staff_loans
+        WHERE staff_id=$1 AND school_id=$2 AND status='active'
+          AND (repayment_start_year IS NULL
+               OR repayment_start_year < $3
+               OR (repayment_start_year=$3 AND repayment_start_month<=$4))
+        ORDER BY created_at ASC
+      `, [staff.id, req.user.school_id, year, month]);
+
+      let loanDeduction = 0;
+      for (const loan of loansRes.rows) {
+        loanDeduction += Math.min(
+          parseFloat(loan.installment_amount),
+          parseFloat(loan.outstanding_balance)
+        );
+      }
+
+      const calc = computePayrollItem(gross, config, { loanDeduction });
 
       const itemRes = await client.query(`
         INSERT INTO payroll_items
           (payroll_run_id, staff_id, basic_salary, allowances,
            housing_allowance, transport_allowance, responsibility_allowance,
-           gross_salary, napsa_employee, napsa_employer, paye_tax, net_salary)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *
-      `, [run.id, staff.id, basic, totalAllowances, housing, transport, responsibility, gross, napsa_employee, napsa_employer, paye_tax, net_salary]);
+           gross_salary, napsa_employee, napsa_employer,
+           nhima_employee, nhima_employer,
+           paye_tax, net_salary,
+           loan_deduction, other_deductions, insufficient_pay)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16)
+        RETURNING *
+      `, [
+        run.id, staff.id, basic, allowances,
+        housing, transp, resp, gross,
+        calc.napsa_employee, calc.napsa_employer,
+        calc.nhima_employee, calc.nhima_employer,
+        calc.paye_tax, calc.net_salary,
+        calc.loan_deduction, calc.insufficient_pay,
+      ]);
       items.push(itemRes.rows[0]);
     }
 
     await client.query('COMMIT');
     const summary = {
-      staff_count: items.length,
-      total_gross: items.reduce((s,i)=>s+parseFloat(i.gross_salary),0).toFixed(2),
-      total_napsa: items.reduce((s,i)=>s+parseFloat(i.napsa_employee),0).toFixed(2),
-      total_paye: items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
-      total_net: items.reduce((s,i)=>s+parseFloat(i.net_salary),0).toFixed(2),
+      staff_count:        items.length,
+      total_gross:        items.reduce((s,i)=>s+parseFloat(i.gross_salary),0).toFixed(2),
+      total_napsa:        items.reduce((s,i)=>s+parseFloat(i.napsa_employee||0),0).toFixed(2),
+      total_nhima:        items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0).toFixed(2),
+      total_paye:         items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
+      total_loans:        items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0).toFixed(2),
+      total_net:          items.reduce((s,i)=>s+parseFloat(i.net_salary),0).toFixed(2),
+      insufficient_count: items.filter(i=>i.insufficient_pay).length,
     };
     logAudit(req, {
       action: 'generate', entityType: 'payroll_run', entityId: run.id,
@@ -156,7 +197,8 @@ router.post('/generate', async (req, res) => {
   }
 });
 
-// GET /api/payroll/items/:id/payslip.pdf
+// ── Payslip PDF ───────────────────────────────────────────────────────────────
+
 router.get('/items/:id/payslip.pdf', async (req, res) => {
   try {
     const result = await pool.query(`
@@ -173,30 +215,40 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payslip not found' });
 
-    // Year-to-date totals: every payroll item for this staff member in the
-    // same tax year, up to and including this payslip's month — standard on
-    // a Zambian payslip alongside the current period's figures.
+    const isDraftPayslip = p.run_status !== 'processed';
+
+    // Fetch loan repayments from ledger for processed runs
+    let liveLoanRepayments = [];
+    if (!isDraftPayslip) {
+      const lrRes = await pool.query(`
+        SELECT sl.purpose, sl.loan_type, sll.amount, sll.balance_before, sll.balance_after
+        FROM staff_loan_ledger sll
+        JOIN staff_loans sl ON sl.id = sll.loan_id
+        WHERE sll.payroll_item_id=$1 AND sll.entry_type='repayment'
+        ORDER BY sll.created_at ASC
+      `, [p.id]);
+      liveLoanRepayments = lrRes.rows;
+    }
+
+    // Year-to-date totals including NHIMA
     const ytdRes = await pool.query(`
-      SELECT COALESCE(SUM(pi.gross_salary),0) as gross, COALESCE(SUM(pi.napsa_employee),0) as napsa,
-             COALESCE(SUM(pi.paye_tax),0) as paye, COALESCE(SUM(pi.net_salary),0) as net
+      SELECT COALESCE(SUM(pi.gross_salary),0) as gross,
+             COALESCE(SUM(pi.napsa_employee),0) as napsa,
+             COALESCE(SUM(pi.nhima_employee),0) as nhima,
+             COALESCE(SUM(pi.paye_tax),0) as paye,
+             COALESCE(SUM(pi.net_salary),0) as net
       FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
-      WHERE pi.staff_id = $1 AND pr.year = $2 AND pr.month <= $3
+      WHERE pi.staff_id=$1 AND pr.year=$2 AND pr.month<=$3
     `, [p.staff_id, p.year, p.month]);
     const ytd = ytdRes.rows[0];
 
     const monthName = new Date(p.year, p.month - 1, 1).toLocaleString('en-US', { month: 'long' });
     const fmt = (n) => parseFloat(n || 0).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    // Opaque reference: last 8 hex digits of the payroll item UUID.
-    // The payslip itself shows the staff name and number; the document_number
-    // in the verification response must not independently identify the staff member.
-    const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2, '0')}-${p.id.replace(/-/g, '').slice(-8).toUpperCase()}`;
-    // Draft runs get a watermarked PDF but no issuance token — the verification
-    // endpoint returns 'not_found' for any token that was never issued.
-    const isDraftPayslip = p.run_status !== 'processed';
+    const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2,'0')}-${p.id.replace(/-/g,'').slice(-8).toUpperCase()}`;
 
     let psQrPng = null;
-    let sn = {}; // snapshot financial figures; populated for processed payslips
+    let sn = {};
     if (!isDraftPayslip) {
       const { issuance: psIssuance, token: psToken } = await getOrCreateIssuance(pool, {
         schoolId: req.user.school_id,
@@ -212,10 +264,14 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
           responsibility_allowance: p.responsibility_allowance,
           gross_salary: p.gross_salary,
           napsa_employee: p.napsa_employee,
+          nhima_employee: p.nhima_employee,
           paye_tax: p.paye_tax,
+          loan_deduction: p.loan_deduction,
+          other_deductions: p.other_deductions,
           net_salary: p.net_salary,
           position: p.position,
           department: p.department,
+          loan_repayments: liveLoanRepayments,
         },
       });
       sn = psIssuance.snapshot || {};
@@ -234,7 +290,6 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     const marginX  = MARGIN;
     const contentW = pageW - marginX * 2;
 
-    // ── Header ────────────────────────────────────────────────
     drawPageHeader(doc, {
       schoolName:    p.school_name,
       schoolAddress: p.school_address,
@@ -244,87 +299,95 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       isDraft:  isDraftPayslip,
     });
 
-    // ── Employee meta — 2 columns × 3 rows (drawLabelValue style) ─────────
+    // ── Employee meta ─────────────────────────────────────────
     {
-      const metaY    = doc.y;  // 199pt
+      const metaY    = doc.y;
       const metaR    = Math.round(pageW * 0.537);
       const metaLW   = metaR - marginX - 10;
       const metaRW   = pageW - marginX - metaR - 4;
       const rowPitch = 46;
-
       drawLabelValue(doc, 'Employee Name',  `${p.first_name} ${p.last_name}`,         marginX, metaY,              metaLW);
       drawLabelValue(doc, 'Payroll Period', `${monthName} ${p.year}`,                  metaR,   metaY,              metaRW);
       drawLabelValue(doc, 'Staff Number',   p.staff_number || '—',                    marginX, metaY + rowPitch,   metaLW);
       drawLabelValue(doc, 'Department',     sn.department ?? p.department ?? '—',     metaR,   metaY + rowPitch,   metaRW);
-      drawLabelValue(doc, 'Position',       sn.position   ?? p.position   ?? '—',     marginX, metaY + rowPitch * 2, metaLW);
-      drawLabelValue(doc, 'Payment Method', p.bank_name ? 'Bank Transfer' : '—',      metaR,   metaY + rowPitch * 2, metaRW);
+      drawLabelValue(doc, 'Position',       sn.position   ?? p.position   ?? '—',     marginX, metaY + rowPitch*2, metaLW);
+      drawLabelValue(doc, 'Payment Method', p.bank_name ? 'Bank Transfer' : '—',      metaR,   metaY + rowPitch*2, metaRW);
       doc.y = metaY + rowPitch * 3 + 8;
     }
 
-    // ── Net Pay box ───────────────────────────────────────────
     drawKeyFigureBox(doc, {
       label:  'Net Pay',
       amount: sn.net_salary ?? p.net_salary,
       note:   isDraftPayslip ? 'Not yet approved — subject to change' : undefined,
     });
 
-    // ── Side-by-side Earnings | Deductions ───────────────────
-    // Clean list style: no alternating row backgrounds; divider rule
-    // separates items from the total row in each column.
+    // ── Earnings | Deductions ─────────────────────────────────
     {
-      const halfW  = (contentW - 16) / 2;
-      const leftX  = marginX;
-      const rightX = marginX + halfW + 16;
+      const halfW   = (contentW - 16) / 2;
+      const leftX   = marginX;
+      const rightX  = marginX + halfW + 16;
       const colTopY = doc.y;
 
       const housing        = parseFloat(sn.housing_allowance        ?? p.housing_allowance        ?? 0);
       const transport      = parseFloat(sn.transport_allowance      ?? p.transport_allowance      ?? 0);
       const responsibility = parseFloat(sn.responsibility_allowance ?? p.responsibility_allowance ?? 0);
       const basicSalary    = sn.basic_salary ?? p.basic_salary;
-      const earningsItems = [{ label: 'Basic salary', value: fmt(basicSalary) }];
+      const earningsItems  = [{ label: 'Basic salary', value: fmt(basicSalary) }];
       if (housing > 0)        earningsItems.push({ label: 'Housing allowance',     value: fmt(housing) });
       if (transport > 0)      earningsItems.push({ label: 'Transport allowance',   value: fmt(transport) });
       if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
 
-      const napsaEmployee = sn.napsa_employee ?? p.napsa_employee;
-      const payeTax       = sn.paye_tax       ?? p.paye_tax;
-      const totalDed = parseFloat(napsaEmployee || 0) + parseFloat(payeTax || 0);
-      const deductionItems = [
-        { label: 'NAPSA - employee', value: fmt(napsaEmployee) },
-        { label: 'PAYE',             value: fmt(payeTax) },
-      ];
+      const napsaEmployee      = sn.napsa_employee    ?? p.napsa_employee;
+      const payeTax            = sn.paye_tax          ?? p.paye_tax;
+      const nhimaEmployee      = parseFloat(sn.nhima_employee   ?? p.nhima_employee   ?? 0);
+      const loanDeductionAmt   = parseFloat(sn.loan_deduction   ?? p.loan_deduction   ?? 0);
+      const otherDeductionsAmt = parseFloat(sn.other_deductions ?? p.other_deductions ?? 0);
+      const loanRepayments     = sn.loan_repayments ?? liveLoanRepayments;
 
-      // Both columns must share the same divider/total Y so "Gross pay" and
-      // "Total deductions" sit on the same baseline regardless of item count.
+      const totalDed = parseFloat(napsaEmployee||0) + nhimaEmployee + parseFloat(payeTax||0)
+                     + loanDeductionAmt + otherDeductionsAmt;
+
+      const deductionItems = [{ label: 'NAPSA - employee', value: fmt(napsaEmployee) }];
+      if (nhimaEmployee > 0) deductionItems.push({ label: 'NHIMA - employee', value: fmt(nhimaEmployee) });
+      deductionItems.push({ label: 'PAYE', value: fmt(payeTax) });
+      if (loanDeductionAmt > 0) {
+        if (!isDraftPayslip && loanRepayments && loanRepayments.length > 0) {
+          loanRepayments.forEach(lr => {
+            const lbl = lr.purpose || (lr.loan_type === 'salary_advance' ? 'Salary advance' : 'Loan repayment');
+            deductionItems.push({ label: lbl, value: fmt(lr.amount) });
+          });
+        } else {
+          deductionItems.push({ label: 'Loan deductions', value: fmt(loanDeductionAmt) });
+        }
+      }
+      if (otherDeductionsAmt > 0) deductionItems.push({ label: 'Other deductions', value: fmt(otherDeductionsAmt) });
+
       const maxItems  = Math.max(earningsItems.length, deductionItems.length);
-      const totalRowY = colTopY + 18 + maxItems * 22;  // heading + rows
+      const totalRowY = colTopY + 18 + maxItems * 22;
 
-      // Draws one column at a fixed totalRowY. Returns bottom Y.
-      const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
+      const drawCol = (x, w, heading, colItems, totalLabel, totalValue) => {
         let y = colTopY;
         doc.font(FONT_BOLD).fontSize(8.5).fillColor(BRAND.blue)
           .text(heading, x, y, { lineBreak: false });
         y += 18;
-        items.forEach(item => {
+        colItems.forEach(item => {
           doc.font(FONT_REG).fontSize(9.5).fillColor(BRAND.slate)
-            .text(item.label, x, y, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+            .text(item.label, x, y, { width: w*0.62, lineBreak: false, characterSpacing: 0 });
           doc.font(FONT_REG).fontSize(9.5).fillColor(BRAND.navy)
-            .text(item.value, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+            .text(item.value, x+w*0.62, y, { width: w*0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
           y += 22;
         });
-        // Draw divider and total at the shared totalRowY so both columns align
-        doc.moveTo(x, totalRowY).lineTo(x + w, totalRowY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
+        doc.moveTo(x, totalRowY).lineTo(x+w, totalRowY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
         const tY = totalRowY + 6;
         doc.font(FONT_BOLD).fontSize(9.5).fillColor(BRAND.navy)
-          .text(totalLabel, x, tY, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
+          .text(totalLabel, x, tY, { width: w*0.62, lineBreak: false, characterSpacing: 0 });
         doc.font(FONT_BOLD).fontSize(9.5).fillColor(BRAND.navy)
-          .text(totalValue, x + w * 0.62, tY, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
+          .text(totalValue, x+w*0.62, tY, { width: w*0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
         return tY + 22;
       };
 
-      // Draw left column, reset cursor to colTopY, draw right column
       const savedY = doc.y;
-      const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,   'Gross pay',        fmt(sn.gross_salary ?? p.gross_salary));
+      const afterL = drawCol(leftX,  halfW, 'EARNINGS',   earningsItems,  'Gross pay',        fmt(sn.gross_salary ?? p.gross_salary));
       doc.y = savedY;
       const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
       doc.y = Math.max(afterL, afterR) + 12;
@@ -334,7 +397,53 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       .lineWidth(0.5).strokeColor(BRAND.border).stroke();
     doc.y += 14;
 
-    // ── Payment Details — only when bank is recorded ──────────
+    // ── Loan summary block — processed runs only ──────────────
+    {
+      const loanRepayments   = sn.loan_repayments ?? liveLoanRepayments;
+      const loanDeductionAmt = parseFloat(sn.loan_deduction ?? p.loan_deduction ?? 0);
+      if (!isDraftPayslip && loanDeductionAmt > 0 && loanRepayments && loanRepayments.length > 0) {
+        doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
+          .text('LOAN DEDUCTION SUMMARY', marginX, doc.y, { lineBreak: false });
+        doc.y += 14;
+
+        const lsLblX  = marginX;
+        const lsBalBX = marginX + contentW * 0.38;
+        const lsRepX  = marginX + contentW * 0.62;
+        const lsBalAX = marginX + contentW * 0.78;
+        const lsColW  = contentW * 0.22;
+
+        doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted);
+        doc.text('LOAN / PURPOSE',   lsLblX,  doc.y, { width: contentW * 0.37, lineBreak: false });
+        doc.text('BALANCE BEFORE',  lsBalBX, doc.y, { width: lsColW, align: 'right', lineBreak: false });
+        doc.text('REPAYMENT',       lsRepX,  doc.y, { width: contentW * 0.15, align: 'right', lineBreak: false });
+        doc.text('CLOSING BALANCE', lsBalAX, doc.y, { width: contentW * 0.22, align: 'right', lineBreak: false });
+        doc.y += 13;
+
+        const fmt2 = (n) => `K ${parseFloat(n||0).toLocaleString('en-ZM',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+        loanRepayments.forEach(lr => {
+          const lbl = lr.purpose || (lr.loan_type === 'salary_advance' ? 'Salary Advance' : 'Staff Loan');
+          doc.font(FONT_REG).fontSize(9).fillColor(BRAND.navy);
+          doc.text(lbl,                    lsLblX,  doc.y, { width: contentW * 0.37, lineBreak: false });
+          doc.text(fmt2(lr.balance_before), lsBalBX, doc.y, { width: lsColW, align: 'right', lineBreak: false });
+          doc.text(fmt2(lr.amount),         lsRepX,  doc.y, { width: contentW * 0.15, align: 'right', lineBreak: false });
+          doc.text(fmt2(lr.balance_after),  lsBalAX, doc.y, { width: contentW * 0.22, align: 'right', lineBreak: false });
+          doc.y += 16;
+        });
+
+        if (p.insufficient_pay) {
+          doc.font(FONT_REG).fontSize(8).fillColor(BRAND.amber)
+            .text('Insufficient net pay to cover full loan installment — flagged for accounts review.',
+                  marginX, doc.y, { width: contentW });
+          doc.y += 14;
+        }
+
+        doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+          .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+        doc.y += 14;
+      }
+    }
+
+    // ── Payment details ───────────────────────────────────────
     if (p.bank_name) {
       const maskedAcct = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
@@ -356,16 +465,19 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       doc.y += 14;
     }
 
-    // ── Year-to-date ──────────────────────────────────────────
+    // ── Year-to-date (5 columns: Gross, NAPSA, NHIMA, PAYE, Net) ─
     {
       const ytdY    = doc.y;
-      const ytdColW = contentW / 4;
+      const ytdColW = contentW / 5;
       const ytdLblY = ytdY + 16;
       const ytdValY = ytdY + 29;
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
         .text(`YEAR TO DATE  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
           marginX, ytdY, { lineBreak: false });
-      const ytdCols = [['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['PAYE', ytd.paye], ['NET PAY', ytd.net]];
+      const ytdCols = [
+        ['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['NHIMA', ytd.nhima],
+        ['PAYE', ytd.paye],       ['NET PAY', ytd.net],
+      ];
       ytdCols.forEach(([lbl], i) => {
         const x = marginX + ytdColW * i;
         doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
@@ -374,15 +486,14 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       ytdCols.forEach(([, val], i) => {
         const x = marginX + ytdColW * i;
         doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
-          .text(`K ${fmt(val)}`, x, ytdValY, { width: ytdColW - 8, lineBreak: false });
+          .text(`K ${parseFloat(val||0).toLocaleString('en-ZM',{minimumFractionDigits:2,maximumFractionDigits:2})}`,
+            x, ytdValY, { width: ytdColW - 8, lineBreak: false });
       });
       doc.y = ytdValY + 26;
     }
 
-    // ── Verification QR — processed runs only ─────────────────
     if (!isDraftPayslip && psQrPng) drawVerificationBlock(doc, psQrPng);
 
-    // ── Footer ────────────────────────────────────────────────
     drawFooter(doc, {
       schoolName: p.school_name,
       docLabel:   isDraftPayslip ? 'DRAFT PAYSLIP' : 'CONFIDENTIAL PAYSLIP',
@@ -399,39 +510,464 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
   }
 });
 
-// PUT /api/payroll/:id/approve
+// ── Approve run — atomically commits loan repayments ─────────────────────────
+
 router.put('/:id/approve', async (req, res) => {
+  const client = await pool.connect();
   try {
-    const result = await pool.query(`
+    await client.query('BEGIN');
+
+    const runRes = await client.query(`
       UPDATE payroll_runs SET status='processed', processed_by=$1, processed_at=NOW()
-      WHERE id=$2 AND school_id=$3 RETURNING *
+      WHERE id=$2 AND school_id=$3 AND status='draft'
+      RETURNING *
     `, [req.user.id, req.params.id, req.user.school_id]);
-    if (!result.rows[0]) return res.status(404).json({ error: 'Payroll run not found' });
+
+    if (!runRes.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Run not found, not a draft, or wrong school' });
+    }
+    const run = runRes.rows[0];
+
+    const itemsRes = await client.query(`
+      SELECT id, staff_id, loan_deduction
+      FROM payroll_items WHERE payroll_run_id=$1 AND COALESCE(loan_deduction,0) > 0
+    `, [run.id]);
+
+    for (const item of itemsRes.rows) {
+      let remaining = parseFloat(item.loan_deduction);
+
+      const loansRes = await client.query(`
+        SELECT id, installment_amount, outstanding_balance
+        FROM staff_loans
+        WHERE staff_id=$1 AND school_id=$2 AND status='active'
+        ORDER BY created_at ASC
+      `, [item.staff_id, req.user.school_id]);
+
+      for (const loan of loansRes.rows) {
+        if (remaining <= 0.005) break;
+
+        const allocation = parseFloat(Math.min(
+          parseFloat(loan.installment_amount),
+          parseFloat(loan.outstanding_balance),
+          remaining
+        ).toFixed(2));
+
+        if (allocation <= 0.005) continue;
+
+        const balBefore = parseFloat(loan.outstanding_balance);
+        const balAfter  = parseFloat((balBefore - allocation).toFixed(2));
+
+        // ON CONFLICT DO NOTHING — idempotent: retries cannot double-deduct
+        const ledgerRes = await client.query(`
+          INSERT INTO staff_loan_ledger
+            (loan_id, school_id, payroll_run_id, payroll_item_id,
+             entry_type, amount, balance_before, balance_after, created_by)
+          VALUES ($1,$2,$3,$4,'repayment',$5,$6,$7,$8)
+          ON CONFLICT (payroll_item_id, loan_id) DO NOTHING
+          RETURNING id
+        `, [loan.id, req.user.school_id, run.id, item.id,
+            allocation, balBefore, balAfter, req.user.id]);
+
+        if (ledgerRes.rowCount > 0) {
+          await client.query(`
+            UPDATE staff_loans SET
+              outstanding_balance = outstanding_balance - $1,
+              total_repaid = total_repaid + $1,
+              status = CASE WHEN outstanding_balance - $1 <= 0.005 THEN 'completed' ELSE status END,
+              updated_at = NOW()
+            WHERE id=$2
+          `, [allocation, loan.id]);
+        }
+
+        remaining = parseFloat((remaining - allocation).toFixed(2));
+      }
+    }
+
+    await client.query('COMMIT');
     logAudit(req, {
-      action: 'approve', entityType: 'payroll_run', entityId: req.params.id,
-      entityLabel: `${result.rows[0].month}/${result.rows[0].year}`,
-      after: result.rows[0],
+      action: 'approve', entityType: 'payroll_run', entityId: run.id,
+      entityLabel: `${run.month}/${run.year}`,
+      after: run,
     });
-    res.json(result.rows[0]);
+    res.json(run);
   } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ── Reverse approved run ──────────────────────────────────────────────────────
+
+router.post('/:id/reverse', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const runRes = await client.query(`
+      SELECT * FROM payroll_runs
+      WHERE id=$1 AND school_id=$2 AND status='processed' FOR UPDATE
+    `, [req.params.id, req.user.school_id]);
+    const run = runRes.rows[0];
+    if (!run) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Processed payroll run not found' });
+    }
+
+    const ledgerRes = await client.query(`
+      SELECT sll.*, sl.outstanding_balance as current_balance
+      FROM staff_loan_ledger sll
+      JOIN staff_loans sl ON sl.id = sll.loan_id
+      WHERE sll.payroll_run_id=$1 AND sll.entry_type='repayment'
+      ORDER BY sll.created_at DESC
+    `, [run.id]);
+
+    for (const entry of ledgerRes.rows) {
+      const currentBal  = parseFloat(entry.current_balance);
+      const amount      = parseFloat(entry.amount);
+      const reversalBal = parseFloat((currentBal + amount).toFixed(2));
+
+      await client.query(`
+        INSERT INTO staff_loan_ledger
+          (loan_id, school_id, payroll_run_id, entry_type, amount,
+           balance_before, balance_after, notes, created_by)
+        VALUES ($1,$2,$3,'reversal',$4,$5,$6,$7,$8)
+      `, [entry.loan_id, req.user.school_id, run.id,
+          amount, currentBal, reversalBal,
+          `Reversal of payroll ${run.month}/${run.year}`, req.user.id]);
+
+      await client.query(`
+        UPDATE staff_loans SET
+          outstanding_balance = outstanding_balance + $1,
+          total_repaid        = GREATEST(0, total_repaid - $1),
+          status = CASE WHEN status='completed' THEN 'active' ELSE status END,
+          updated_at = NOW()
+        WHERE id=$2
+      `, [amount, entry.loan_id]);
+    }
+
+    await client.query(`
+      UPDATE payroll_runs
+      SET status='draft', processed_by=NULL, processed_at=NULL, updated_at=NOW()
+      WHERE id=$1
+    `, [run.id]);
+
+    await client.query('COMMIT');
+    logAudit(req, {
+      action: 'reverse', entityType: 'payroll_run', entityId: run.id,
+      entityLabel: `${run.month}/${run.year} — ${ledgerRes.rows.length} loan entries reversed`,
+    });
+    res.json({ ok: true, reversed_entries: ledgerRes.rows.length, run_id: run.id });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ── Payroll Register PDF (landscape A4) ───────────────────────────────────────
+
+// Register columns: key from item row, header label, width fraction, alignment
+const REG_COLS = [
+  { key: 'staff_number',     hdr: 'EMP NO',    w: 0.07, align: 'left' },
+  { key: 'staff_name',       hdr: 'NAME',       w: 0.13, align: 'left', bold: true },
+  { key: 'basic_salary',     hdr: 'BASIC',      w: 0.08, align: 'right' },
+  { key: 'allowances',       hdr: 'ALLOW.',     w: 0.07, align: 'right' },
+  { key: 'gross_salary',     hdr: 'GROSS',      w: 0.08, align: 'right', bold: true },
+  { key: 'napsa_employee',   hdr: 'NAPSA',      w: 0.07, align: 'right' },
+  { key: 'nhima_employee',   hdr: 'NHIMA',      w: 0.06, align: 'right' },
+  { key: 'paye_tax',         hdr: 'PAYE',       w: 0.07, align: 'right' },
+  { key: 'loan_deduction',   hdr: 'LOANS',      w: 0.07, align: 'right' },
+  { key: 'other_deductions', hdr: 'OTHER',      w: 0.06, align: 'right' },
+  { key: '_total_ded',       hdr: 'TOTAL DED.', w: 0.10, align: 'right', bold: true },
+  { key: 'net_salary',       hdr: 'NET PAY',    w: 0.14, align: 'right', bold: true },
+];
+
+const fmtAmt = (n) => {
+  const v = parseFloat(n) || 0;
+  return v === 0 ? '—' : v.toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
+router.get('/:id/register.pdf', async (req, res) => {
+  try {
+    const runRes = await pool.query(`
+      SELECT pr.*, sc.name as school_name, sc.address as school_address
+      FROM payroll_runs pr JOIN schools sc ON sc.id=pr.school_id
+      WHERE pr.id=$1 AND pr.school_id=$2
+    `, [req.params.id, req.user.school_id]);
+    const run = runRes.rows[0];
+    if (!run) return res.status(404).json({ error: 'Payroll run not found' });
+
+    const itemsRes = await pool.query(`
+      SELECT pi.*, s.first_name || ' ' || s.last_name as staff_name,
+             s.staff_number, s.position, s.department
+      FROM payroll_items pi
+      JOIN staff s ON s.id = pi.staff_id
+      WHERE pi.payroll_run_id=$1
+      ORDER BY s.last_name, s.first_name
+    `, [run.id]);
+    const items = itemsRes.rows;
+
+    const isDraft   = run.status !== 'processed';
+    const monthName = MONTH_NAMES[(run.month || 1) - 1];
+    const title     = `PAYROLL REGISTER — ${monthName.toUpperCase()} ${run.year}`;
+    const runRef    = `REG-${run.year}-${String(run.month).padStart(2,'0')}-${run.id.replace(/-/g,'').slice(-6).toUpperCase()}`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="payroll-register-${run.month}-${run.year}.pdf"`);
+
+    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0, bufferPages: true });
+    registerFonts(doc);
+    doc.pipe(res);
+
+    const MX = MARGIN;
+
+    // Compact landscape page header (~45pt tall)
+    const drawRegHeader = () => {
+      const pw = doc.page.width;
+      const cw = pw - MX * 2;
+      doc.rect(0, 0, pw, 4).fill(BRAND.blue);
+      try { doc.image(LOGO_PATH, MX, 10, { width: 85 }); } catch (_) {}
+      doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
+        .text(isDraft ? `DRAFT — ${title}` : title, MX, 10, { width: cw, align: 'right', lineBreak: false });
+      doc.font(FONT_REG).fontSize(7).fillColor(BRAND.slate)
+        .text(`Ref: ${runRef}  ·  ${isDraft ? 'DRAFT' : 'APPROVED'}  ·  Generated ${fmtDate(new Date())}`,
+              MX, 26, { width: cw, align: 'right', lineBreak: false });
+      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.navy)
+        .text(run.school_name || '', MX + 95, 13, { lineBreak: false });
+      if (run.school_address) {
+        doc.font(FONT_REG).fontSize(6.5).fillColor(BRAND.slate)
+          .text(run.school_address, MX + 95, 25, { lineBreak: false });
+      }
+      doc.moveTo(MX, 42).lineTo(pw - MX, 42).lineWidth(0.5).strokeColor(BRAND.border).stroke();
+    };
+
+    const drawColHdr = (atY) => {
+      const pw  = doc.page.width;
+      const cw  = pw - MX * 2;
+      const HDR = 22;
+      doc.rect(MX, atY, cw, HDR).fill(BRAND.bg);
+      doc.moveTo(MX, atY).lineTo(pw-MX, atY).lineWidth(0.35).strokeColor(BRAND.border).stroke();
+      doc.moveTo(MX, atY+HDR).lineTo(pw-MX, atY+HDR).lineWidth(0.35).strokeColor(BRAND.border).stroke();
+      let x = MX;
+      for (const col of REG_COLS) {
+        const colPx = Math.floor(cw * col.w);
+        doc.font(FONT_BOLD).fontSize(6).fillColor(BRAND.slate)
+          .text(col.hdr, x+2, atY+8, { width: colPx-4, align: col.align, lineBreak: false });
+        x += colPx;
+      }
+      return atY + HDR;
+    };
+
+    drawRegHeader();
+    let y = drawColHdr(50);
+    const ROW_H = 17;
+
+    items.forEach((item, idx) => {
+      if (y + ROW_H > doc.page.height - 55) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin: 0 });
+        drawRegHeader();
+        y = drawColHdr(50);
+      }
+
+      const pw = doc.page.width;
+      const cw = pw - MX * 2;
+      const totalDed = ['napsa_employee','nhima_employee','paye_tax','loan_deduction','other_deductions']
+        .reduce((s,k) => s + parseFloat(item[k]||0), 0);
+      const rowData  = { ...item, _total_ded: totalDed };
+
+      doc.rect(MX, y, cw, ROW_H).fill(idx % 2 === 1 ? BRAND.bg : '#FFFFFF');
+      doc.moveTo(MX, y+ROW_H).lineTo(pw-MX, y+ROW_H).lineWidth(0.2).strokeColor(BRAND.border).stroke();
+
+      let x = MX;
+      for (const col of REG_COLS) {
+        const colPx = Math.floor(cw * col.w);
+        const raw   = rowData[col.key];
+        const val   = (col.key === 'staff_number' || col.key === 'staff_name') ? (raw ?? '') : fmtAmt(raw);
+        doc.font(col.bold ? FONT_BOLD : FONT_REG).fontSize(7.5).fillColor(BRAND.navy)
+          .text(String(val), x+2, y+5, { width: colPx-4, align: col.align, lineBreak: false });
+        x += colPx;
+      }
+      y += ROW_H;
+    });
+
+    // Totals row
+    if (y + 24 > doc.page.height - 55) {
+      doc.addPage({ size: 'A4', layout: 'landscape', margin: 0 });
+      drawRegHeader();
+      y = 50;
+    }
+    {
+      const pw = doc.page.width;
+      const cw = pw - MX * 2;
+      const totals = {
+        basic_salary:     items.reduce((s,i)=>s+parseFloat(i.basic_salary||0),0),
+        allowances:       items.reduce((s,i)=>s+parseFloat(i.allowances||0),0),
+        gross_salary:     items.reduce((s,i)=>s+parseFloat(i.gross_salary||0),0),
+        napsa_employee:   items.reduce((s,i)=>s+parseFloat(i.napsa_employee||0),0),
+        nhima_employee:   items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0),
+        paye_tax:         items.reduce((s,i)=>s+parseFloat(i.paye_tax||0),0),
+        loan_deduction:   items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0),
+        other_deductions: items.reduce((s,i)=>s+parseFloat(i.other_deductions||0),0),
+        net_salary:       items.reduce((s,i)=>s+parseFloat(i.net_salary||0),0),
+      };
+      totals._total_ded = totals.napsa_employee + totals.nhima_employee + totals.paye_tax
+                        + totals.loan_deduction + totals.other_deductions;
+
+      doc.rect(MX, y, cw, 22).fill(BRAND.blue);
+      let tx = MX;
+      for (const col of REG_COLS) {
+        const colPx = Math.floor(cw * col.w);
+        const val = col.key === 'staff_number' ? `${items.length} employees`
+                  : col.key === 'staff_name'   ? 'TOTALS'
+                  : fmtAmt(totals[col.key]);
+        doc.font(FONT_BOLD).fontSize(7.5).fillColor('#FFFFFF')
+          .text(String(val), tx+2, y+7, { width: colPx-4, align: col.align, lineBreak: false });
+        tx += colPx;
+      }
+      y += 34;
+
+      // Employer contributions note
+      doc.font(FONT_BOLD).fontSize(7.5).fillColor(BRAND.navy)
+        .text('EMPLOYER CONTRIBUTIONS (not deducted from employees):', MX, y, { lineBreak: false });
+      y += 13;
+      const emplNAPSA = items.reduce((s,i)=>s+parseFloat(i.napsa_employer||0),0);
+      const emplNHIMA = items.reduce((s,i)=>s+parseFloat(i.nhima_employer||0),0);
+      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
+        .text(`NAPSA Employer: K ${fmtAmt(emplNAPSA)}   ·   NHIMA Employer: K ${fmtAmt(emplNHIMA)}   ·   Total: K ${fmtAmt(emplNAPSA+emplNHIMA)}`,
+              MX, y, { lineBreak: false });
+      y += 14;
+    }
+
+    // Signature block
+    {
+      const ph  = doc.page.height;
+      const pw  = doc.page.width;
+      const cw  = pw - MX * 2;
+      const sigY = Math.max(y + 8, ph - 78);
+      const sigW = (cw - 40) / 3;
+      ['PREPARED BY', 'REVIEWED BY', 'APPROVED BY'].forEach((lbl, i) => {
+        const sx = MX + i * (sigW + 20);
+        doc.font(FONT_BOLD).fontSize(7).fillColor(BRAND.slate)
+          .text(lbl, sx, sigY, { width: sigW, lineBreak: false });
+        doc.moveTo(sx, sigY+22).lineTo(sx+sigW-4, sigY+22)
+          .lineWidth(0.4).strokeColor(BRAND.border).stroke();
+        doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted)
+          .text('Name: ___________________________', sx, sigY+27, { lineBreak: false });
+        doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted)
+          .text('Date: ___________________________', sx, sigY+39, { lineBreak: false });
+      });
+
+      doc.font(FONT_REG).fontSize(6.5).fillColor(BRAND.muted)
+        .text(`${run.school_name || ''}  ·  Monthly Payroll Register  ·  ${monthName} ${run.year}  ·  CONFIDENTIAL`,
+              MX, ph - 20, { width: cw, align: 'center', lineBreak: false });
+    }
+
+    // Watermark on every page for draft registers
+    if (isDraft) {
+      const range = doc.bufferedPageRange();
+      for (let pg = 0; pg < range.count; pg++) {
+        doc.switchToPage(range.start + pg);
+        const pgW = doc.page.width;
+        const pgH = doc.page.height;
+        doc.save();
+        doc.rotate(-30, { origin: [pgW / 2, pgH / 2] });
+        doc.font(FONT_BOLD).fontSize(50).fillColor('#DFE5EC')
+          .text('DRAFT — NOT FOR PAYMENT', pgW / 2 - 260, pgH / 2 - 25,
+                { lineBreak: false, characterSpacing: 2 });
+        doc.restore();
+      }
+    }
+
+    doc.flushPages();
+    doc.end();
+  } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'Server error' });
   }
 });
 
-// POST /api/payroll/items/:id/revoke — revoke the QR issuance for a processed payslip
-// The verification endpoint will return { status: 'revoked' } for any QR on this payslip.
-router.post('/items/:id/revoke', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+// ── Payroll Register CSV ──────────────────────────────────────────────────────
+
+router.get('/:id/register.csv', async (req, res) => {
+  try {
+    const runRes = await pool.query(
+      'SELECT * FROM payroll_runs WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    const run = runRes.rows[0];
+    if (!run) return res.status(404).json({ error: 'Payroll run not found' });
+
+    const itemsRes = await pool.query(`
+      SELECT pi.*, s.first_name, s.last_name, s.staff_number, s.position, s.department,
+             s.bank_name, s.bank_account
+      FROM payroll_items pi
+      JOIN staff s ON s.id = pi.staff_id
+      WHERE pi.payroll_run_id=$1
+      ORDER BY s.last_name, s.first_name
+    `, [run.id]);
+
+    const monthName = MONTH_NAMES[(run.month || 1) - 1];
+    const headers = [
+      'Staff No','Surname','First Name','Position','Department',
+      'Basic Pay','Allowances','Gross Pay',
+      'NAPSA (Employee)','NAPSA (Employer)',
+      'NHIMA (Employee)','NHIMA (Employer)',
+      'PAYE','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
+      'Bank','Account','Insufficient Pay',
+    ];
+
+    const esc    = (v) => `"${String(v == null ? '' : v).replace(/"/g,'""')}"`;
+    const fmtNum = (n) => (parseFloat(n)||0).toFixed(2);
+
+    const dataRows = itemsRes.rows.map(item => {
+      const totalDed = [item.napsa_employee, item.nhima_employee, item.paye_tax,
+                        item.loan_deduction, item.other_deductions]
+        .reduce((s,v) => s + (parseFloat(v)||0), 0);
+      return [
+        item.staff_number, item.last_name, item.first_name, item.position, item.department,
+        fmtNum(item.basic_salary), fmtNum(item.allowances), fmtNum(item.gross_salary),
+        fmtNum(item.napsa_employee), fmtNum(item.napsa_employer),
+        fmtNum(item.nhima_employee), fmtNum(item.nhima_employer),
+        fmtNum(item.paye_tax),
+        fmtNum(item.loan_deduction), fmtNum(item.other_deductions), fmtNum(totalDed),
+        fmtNum(item.net_salary),
+        item.bank_name, item.bank_account,
+        item.insufficient_pay ? 'Yes' : 'No',
+      ].map(esc).join(',');
+    });
+
+    const csv = [headers.map(esc).join(','), ...dataRows].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition',
+      `attachment; filename="payroll-register-${monthName}-${run.year}.csv"`);
+    res.send('﻿' + csv); // UTF-8 BOM for Excel compatibility
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── Revoke payslip issuance ───────────────────────────────────────────────────
+
+router.post('/items/:id/revoke', async (req, res) => {
   try {
     const itemCheck = await pool.query(`
       SELECT pi.id FROM payroll_items pi
       JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
-      WHERE pi.id = $1 AND pr.school_id = $2
+      WHERE pi.id=$1 AND pr.school_id=$2
     `, [req.params.id, req.user.school_id]);
     if (!itemCheck.rows[0]) return res.status(404).json({ error: 'Payroll item not found' });
 
     const result = await pool.query(
-      `UPDATE document_issuances SET status = 'revoked'
-       WHERE document_type = 'payslip' AND source_id = $1 AND status = 'active'
+      `UPDATE document_issuances SET status='revoked'
+       WHERE document_type='payslip' AND source_id=$1 AND status='active'
        RETURNING id`,
       [req.params.id]
     );

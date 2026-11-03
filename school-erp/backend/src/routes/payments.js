@@ -1,6 +1,13 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorizeFinance } = require('../middleware/auth');
+const { authenticate, authorizeFinance, FINANCIAL_ROLES } = require('../middleware/auth');
+
+// Deny staff who are not financial roles or parents — teachers, librarians,
+// admin_officers must never be able to trigger or view payment flows.
+function requirePaymentAccess(req, res, next) {
+  if (FINANCIAL_ROLES.includes(req.user.role) || req.user.role === 'parent') return next();
+  return res.status(403).json({ error: 'Not permitted' });
+}
 const lencoSandbox = require('../services/payments/lencoSandbox');
 
 router.use(authenticate);
@@ -51,8 +58,8 @@ lencoSandbox.onComplete(async ({ external_id, status, failure_reason }) => {
   }
 });
 
-// POST /api/payments/lenco/initiate — student/parent-initiated fee payment
-router.post('/lenco/initiate', async (req, res) => {
+// POST /api/payments/lenco/initiate — parent-initiated or finance-assisted fee payment
+router.post('/lenco/initiate', requirePaymentAccess, async (req, res) => {
   try {
     const { invoice_id, phone, amount } = req.body;
     if (!invoice_id || !phone || !amount) {
@@ -91,14 +98,19 @@ router.post('/lenco/initiate', async (req, res) => {
 });
 
 // GET /api/payments/lenco/status/:id — poll a transaction (frontend calls this every couple seconds)
-router.get('/lenco/status/:id', async (req, res) => {
+// Finance roles see all; parents see only their own transactions.
+router.get('/lenco/status/:id', requirePaymentAccess, async (req, res) => {
   try {
     const result = await pool.query(
       'SELECT * FROM payment_transactions WHERE id = $1 AND school_id = $2',
       [req.params.id, req.user.school_id]
     );
-    if (!result.rows[0]) return res.status(404).json({ error: 'Transaction not found' });
-    res.json(result.rows[0]);
+    const tx = result.rows[0];
+    if (!tx) return res.status(404).json({ error: 'Transaction not found' });
+    if (!FINANCIAL_ROLES.includes(req.user.role) && tx.initiated_by !== req.user.id) {
+      return res.status(403).json({ error: 'Not permitted' });
+    }
+    res.json(tx);
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
   }
@@ -161,7 +173,7 @@ async function recordCardPayment(client, tx, invoiceId, studentId, amount, lenco
 }
 
 // POST /api/payments/lenco/card/initiate
-router.post('/lenco/card/initiate', async (req, res) => {
+router.post('/lenco/card/initiate', requirePaymentAccess, async (req, res) => {
   const { invoice_id, email, firstName, lastName,
           cardNumber, cvv, expiryMonth, expiryYear,
           billingStreet, billingCity, billingPostal } = req.body;
@@ -270,7 +282,7 @@ router.post('/lenco/card/initiate', async (req, res) => {
 
 // POST /api/payments/lenco/card/verify
 // Called when the customer returns from 3DS. Checks Lenco for the final status.
-router.post('/lenco/card/verify', async (req, res) => {
+router.post('/lenco/card/verify', requirePaymentAccess, async (req, res) => {
   const { reference } = req.body;
   if (!reference) return res.status(400).json({ error: 'reference required' });
 

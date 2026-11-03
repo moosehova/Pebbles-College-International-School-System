@@ -1,8 +1,8 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorize, authorizeFinance } = require('../middleware/auth');
 
-router.use(authenticate, authorize('admin', 'super_admin', 'finance'));
+router.use(authenticate, authorizeFinance);
 
 const sid = (req) => req.user.school_id;
 

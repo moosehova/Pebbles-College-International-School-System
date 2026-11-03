@@ -1,12 +1,12 @@
 const pool = require('../config/database');
 
-// Statutory rates (NAPSA ceiling, PAYE bands) live in payroll_statutory_config
-// so they can be corrected as ZRA updates them without a code deploy — see
-// GET/PUT /api/payroll/statutory-config. This is only a last-resort fallback
-// if a school somehow has no config row for the requested year.
+// Statutory rates live in payroll_statutory_config so they can be corrected as
+// ZRA/NHIMA update them without a code deploy. This is only a last-resort
+// fallback if a school has no config row for the requested year.
 const FALLBACK_CONFIG = {
-  napsa_rate: 0.05,
+  napsa_rate:   0.05,
   napsa_ceiling: 1861.80,
+  nhima_rate:   0.01,
   paye_bands: [{ upTo: 5100, rate: 0 }, { upTo: 7100, rate: 0.20 }, { upTo: 9200, rate: 0.30 }, { upTo: null, rate: 0.37 }],
 };
 
@@ -36,15 +36,37 @@ function calculateNAPSA(gross, config) {
   return Math.min(contribution, parseFloat(config.napsa_ceiling));
 }
 
-// Runs one staff member's full payroll calculation for a given gross salary.
-// Shared by the /payroll/generate route and the demo seed script so payslip
-// numbers are never hand-typed in two places.
-function computePayrollItem(gross, config) {
-  const napsa_employee = calculateNAPSA(gross, config);
-  const napsa_employer = calculateNAPSA(gross, config);
-  const paye_tax = calculatePAYE(gross - napsa_employee, config.paye_bands);
-  const net_salary = gross - napsa_employee - paye_tax;
-  return { napsa_employee, napsa_employer, paye_tax, net_salary };
+function calculateNHIMA(gross, config) {
+  const rate = parseFloat(config.nhima_rate ?? 0.01);
+  return parseFloat((gross * rate).toFixed(2));
 }
 
-module.exports = { FALLBACK_CONFIG, getStatutoryConfig, calculatePAYE, calculateNAPSA, computePayrollItem };
+// Runs one staff member's full payroll calculation for a given gross salary.
+// loanDeduction is capped at remaining net after statutory deductions so net
+// pay never goes negative; insufficient_pay is set true when the cap kicked in.
+function computePayrollItem(gross, config, { loanDeduction = 0 } = {}) {
+  const napsa_employee = calculateNAPSA(gross, config);
+  const napsa_employer = calculateNAPSA(gross, config);
+  const nhima_employee = calculateNHIMA(gross, config);
+  const nhima_employer = calculateNHIMA(gross, config);
+  const paye_tax = calculatePAYE(gross - napsa_employee, config.paye_bands);
+  const availableAfterStatutory = gross - napsa_employee - nhima_employee - paye_tax;
+  const actualLoan = parseFloat(Math.min(
+    parseFloat(loanDeduction.toFixed(2)),
+    Math.max(0, parseFloat(availableAfterStatutory.toFixed(2)))
+  ).toFixed(2));
+  const insufficient_pay = loanDeduction > 0 && actualLoan < loanDeduction - 0.005;
+  const net_salary = parseFloat((availableAfterStatutory - actualLoan).toFixed(2));
+  return {
+    napsa_employee: parseFloat(napsa_employee.toFixed(2)),
+    napsa_employer: parseFloat(napsa_employer.toFixed(2)),
+    nhima_employee,
+    nhima_employer,
+    paye_tax:       parseFloat(paye_tax.toFixed(2)),
+    net_salary,
+    loan_deduction: actualLoan,
+    insufficient_pay,
+  };
+}
+
+module.exports = { FALLBACK_CONFIG, getStatutoryConfig, calculatePAYE, calculateNAPSA, calculateNHIMA, computePayrollItem };

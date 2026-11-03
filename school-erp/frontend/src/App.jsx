@@ -38,6 +38,7 @@ const Students = lazyWithRetry(() => import('./pages/Admin/Students'))
 const Staff = lazyWithRetry(() => import('./pages/Admin/Staff'))
 const Fees = lazyWithRetry(() => import('./pages/Admin/Fees'))
 const Payroll = lazyWithRetry(() => import('./pages/Admin/Payroll'))
+const Loans = lazyWithRetry(() => import('./pages/Admin/Loans'))
 const Admissions = lazyWithRetry(() => import('./pages/Admin/Admissions'))
 const Attendance = lazyWithRetry(() => import('./pages/Admin/Attendance'))
 const Grades = lazyWithRetry(() => import('./pages/Admin/Grades'))
@@ -126,10 +127,10 @@ function ProtectedRoute({ children, roles }) {
 const FINANCE_ROLES = ['finance', 'admin', 'super_admin']
 
 function FinanceRoute({ children }) {
-  const { user } = useAuth()
-  if (!user || !FINANCE_ROLES.includes(user.role)) {
-    return <Navigate to="/admin" replace />
-  }
+  const { user, loading } = useAuth()
+  if (loading) return null
+  if (!user) return <Navigate to="/login" replace />
+  if (!FINANCE_ROLES.includes(user.role)) return <Navigate to="/admin" replace />
   return children
 }
 
@@ -170,6 +171,7 @@ function AllRoutes() {
         <Route path="staff/:id" element={<StaffProfile />} />
         <Route path="fees"               element={<FinanceRoute><Fees /></FinanceRoute>} />
         <Route path="payroll"            element={<FinanceRoute><Payroll /></FinanceRoute>} />
+        <Route path="loans"              element={<FinanceRoute><Loans /></FinanceRoute>} />
         <Route path="admissions" element={<Admissions />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="grades" element={<Grades />} />
@@ -243,6 +245,7 @@ function AllRoutes() {
         <Route index element={<Navigate to="/finance/fees" replace />} />
         <Route path="fees" element={<Fees />} />
         <Route path="payroll" element={<Payroll />} />
+        <Route path="loans" element={<Loans />} />
         <Route path="expenses" element={<Expenses />} />
         <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
         <Route path="journal-entries" element={<JournalEntries />} />

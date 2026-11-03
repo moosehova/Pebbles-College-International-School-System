@@ -2,11 +2,11 @@ const router = require('express').Router();
 const path = require('path');
 const multer = require('multer');
 const pool = require('../config/database');
-const { authenticate, authorize } = require('../middleware/auth');
+const { authenticate, authorize, authorizeFinance } = require('../middleware/auth');
 const { saveUploadedFile } = require('../utils/storage');
 
 router.use(authenticate);
-router.use(authorize('admin', 'super_admin', 'finance'));
+router.use(authorizeFinance);
 
 // ═══════════════════ EXPENSES ═══════════════════
 

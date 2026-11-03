@@ -101,13 +101,11 @@ router.get('/my-students', authorize('teacher', 'admin', 'super_admin'), async (
     if (!staffId) return res.json([]);
 
     const result = await pool.query(`
-      SELECT s.*, c.name as class_name, c.id as class_id, gl.name as grade_name,
-             fi.amount_due - fi.amount_paid as balance
+      SELECT s.*, c.name as class_name, c.id as class_id, gl.name as grade_name
       FROM classes c
       JOIN enrollments e ON e.class_id = c.id
       JOIN students s ON s.id = e.student_id
       JOIN grade_levels gl ON gl.id = c.grade_level_id
-      LEFT JOIN fee_invoices fi ON fi.student_id = s.id AND fi.status != 'paid'
       WHERE c.form_teacher_id = $1 AND s.is_active = true
       ORDER BY s.last_name, s.first_name
     `, [staffId]);

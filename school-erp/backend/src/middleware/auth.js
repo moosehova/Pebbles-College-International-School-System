@@ -53,6 +53,42 @@ const authorize = (...roles) => (req, res, next) => {
   next();
 };
 
+// Financial access: ONLY the three canonical financial role slugs.
+// base_portal is intentionally NOT checked — custom roles with base_portal='admin'
+// must not gain access to financial data merely because of their portal type.
+const FINANCIAL_ROLES = ['finance', 'admin', 'super_admin'];
+
+const authorizeFinance = (req, res, next) => {
+  if (!FINANCIAL_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
+  }
+  next();
+};
+
+// Like requireStudentAccess but restricts to financial roles OR parent/student ownership.
+// Teachers, librarians, and other staff are explicitly excluded from financial data.
+const requireFinancialStudentAccess = (paramName = 'id') => async (req, res, next) => {
+  const { role } = req.user;
+  if (FINANCIAL_ROLES.includes(role)) return next();
+
+  const studentId = req.params[paramName];
+  try {
+    if (role === 'student') {
+      const result = await pool.query('SELECT 1 FROM students WHERE id = $1 AND user_id = $2', [studentId, req.user.id]);
+      if (result.rows[0]) return next();
+    } else if (role === 'parent') {
+      const result = await pool.query(`
+        SELECT 1 FROM parents p JOIN parent_student_links psl ON psl.parent_id = p.id
+        WHERE p.user_id = $1 AND psl.student_id = $2
+      `, [req.user.id, studentId]);
+      if (result.rows[0]) return next();
+    }
+    return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
+  } catch (err) {
+    return res.status(500).json({ error: 'Server error' });
+  }
+};
+
 // Gate access to a :studentId-scoped route to staff, or to the parent/student
 // account linked to that specific student.
 const requireStudentAccess = (paramName = 'id') => async (req, res, next) => {
@@ -78,4 +114,4 @@ const requireStudentAccess = (paramName = 'id') => async (req, res, next) => {
   }
 };
 
-module.exports = { authenticate, authorize, requireStudentAccess };
+module.exports = { authenticate, authorize, requireStudentAccess, authorizeFinance, requireFinancialStudentAccess, FINANCIAL_ROLES };

@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+const { authenticate, authorize, requireStudentAccess, FINANCIAL_ROLES } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 
 router.use(authenticate);
@@ -10,11 +10,11 @@ router.get('/', async (req, res) => {
   try {
     const { search, grade, status, class_id, page = 1, limit = 20 } = req.query;
     const offset = (page - 1) * limit;
+    const canSeeBalance = FINANCIAL_ROLES.includes(req.user.role);
     let query = `
       SELECT s.*, gl.name as grade_name, c.name as class_name,
-             u.email, u.is_active as portal_active,
-             (SELECT SUM(fi.amount_due - fi.amount_paid)
-              FROM fee_invoices fi WHERE fi.student_id = s.id) AS balance
+             u.email, u.is_active as portal_active
+             ${canSeeBalance ? `, (SELECT SUM(fi.amount_due - fi.amount_paid) FROM fee_invoices fi WHERE fi.student_id = s.id) AS balance` : ''}
       FROM students s
       LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
@@ -372,7 +372,9 @@ router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
     const student = studentRes.rows[0];
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    const [parents, attendance, grades, invoices, payments, transport] = await Promise.all([
+    const canSeeFees = FINANCIAL_ROLES.includes(req.user.role);
+
+    const [parents, attendance, grades, transport, feesData] = await Promise.all([
       pool.query(`SELECT p.*, psl.relationship, psl.is_primary FROM parents p JOIN parent_student_links psl ON psl.parent_id = p.id WHERE psl.student_id = $1`, [id]),
       pool.query(`
         SELECT COUNT(*) FILTER (WHERE status = 'present') as present, COUNT(*) FILTER (WHERE status = 'absent') as absent,
@@ -385,8 +387,6 @@ router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
         FROM grades g JOIN assessments a ON a.id = g.assessment_id JOIN subjects sub ON sub.id = a.subject_id
         WHERE g.student_id = $1 GROUP BY sub.name ORDER BY sub.name
       `, [id]),
-      pool.query(`SELECT fi.*, t.name as term_name FROM fee_invoices fi LEFT JOIN terms t ON t.id = fi.term_id WHERE fi.student_id = $1 ORDER BY fi.created_at DESC`, [id]),
-      pool.query(`SELECT fp.* FROM fee_payments fp WHERE fp.student_id = $1 ORDER BY fp.payment_date DESC LIMIT 10`, [id]),
       pool.query(`
         SELECT st.route_id, br.name as route_name, rs.name as stop_name, v.plate_number
         FROM student_transport st
@@ -395,18 +395,29 @@ router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
         LEFT JOIN vehicles v ON v.id = br.vehicle_id
         WHERE st.student_id = $1
       `, [id]),
+      canSeeFees
+        ? Promise.all([
+            pool.query(`SELECT fi.*, t.name as term_name FROM fee_invoices fi LEFT JOIN terms t ON t.id = fi.term_id WHERE fi.student_id = $1 ORDER BY fi.created_at DESC`, [id]),
+            pool.query(`SELECT fp.* FROM fee_payments fp WHERE fp.student_id = $1 ORDER BY fp.payment_date DESC LIMIT 10`, [id]),
+          ])
+        : Promise.resolve(null),
     ]);
 
-    const balance = invoices.rows.reduce((sum, inv) => sum + (parseFloat(inv.amount_due) - parseFloat(inv.amount_paid)), 0);
-
-    res.json({
+    const responseBody = {
       student,
       parents: parents.rows,
       attendance: attendance.rows[0],
       grades: grades.rows,
-      fees: { invoices: invoices.rows, payments: payments.rows, balance },
       transport: transport.rows[0] || null,
-    });
+    };
+
+    if (canSeeFees && feesData) {
+      const [invoices, payments] = feesData;
+      const balance = invoices.rows.reduce((sum, inv) => sum + (parseFloat(inv.amount_due) - parseFloat(inv.amount_paid)), 0);
+      responseBody.fees = { invoices: invoices.rows, payments: payments.rows, balance };
+    }
+
+    res.json(responseBody);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });

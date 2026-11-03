@@ -121,6 +121,18 @@ function ProtectedRoute({ children, roles }) {
   return children
 }
 
+// Only the three canonical financial roles — no base_portal fallback.
+// Custom roles with base_portal='admin' are redirected to the admin dashboard.
+const FINANCE_ROLES = ['finance', 'admin', 'super_admin']
+
+function FinanceRoute({ children }) {
+  const { user } = useAuth()
+  if (!user || !FINANCE_ROLES.includes(user.role)) {
+    return <Navigate to="/admin" replace />
+  }
+  return children
+}
+
 const PORTAL_ROUTES = {
   admin: '/admin', super_admin: '/admin', admin_officer: '/admin',
   receptionist: '/receptionist',
@@ -156,8 +168,8 @@ function AllRoutes() {
         <Route path="students/:id" element={<StudentProfile />} />
         <Route path="staff" element={<Staff />} />
         <Route path="staff/:id" element={<StaffProfile />} />
-        <Route path="fees" element={<Fees />} />
-        <Route path="payroll" element={<Payroll />} />
+        <Route path="fees"               element={<FinanceRoute><Fees /></FinanceRoute>} />
+        <Route path="payroll"            element={<FinanceRoute><Payroll /></FinanceRoute>} />
         <Route path="admissions" element={<Admissions />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="grades" element={<Grades />} />
@@ -173,11 +185,11 @@ function AllRoutes() {
         <Route path="leave" element={<Leave />} />
         <Route path="staff-documents" element={<StaffDocuments />} />
         <Route path="staff-records" element={<StaffRecords />} />
-        <Route path="expenses" element={<Expenses />} />
-        <Route path="chart-of-accounts" element={<ChartOfAccounts />} />
-        <Route path="journal-entries" element={<JournalEntries />} />
-        <Route path="income-expenditure" element={<IncomeExpenditure />} />
-        <Route path="zra-smart-invoice" element={<ZraSmartInvoice />} />
+        <Route path="expenses"           element={<FinanceRoute><Expenses /></FinanceRoute>} />
+        <Route path="chart-of-accounts"  element={<FinanceRoute><ChartOfAccounts /></FinanceRoute>} />
+        <Route path="journal-entries"    element={<FinanceRoute><JournalEntries /></FinanceRoute>} />
+        <Route path="income-expenditure" element={<FinanceRoute><IncomeExpenditure /></FinanceRoute>} />
+        <Route path="zra-smart-invoice"  element={<FinanceRoute><ZraSmartInvoice /></FinanceRoute>} />
         <Route path="kiosk-setup" element={<KioskSetup />} />
         <Route path="oshc" element={<AdminOshc />} />
         <Route path="audit-log" element={<AuditLog />} />

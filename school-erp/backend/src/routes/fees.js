@@ -3,7 +3,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const pool = require('../config/database');
-const { authenticate, authorize, requireStudentAccess } = require('../middleware/auth');
+const { authenticate, authorize, requireStudentAccess, authorizeFinance, requireFinancialStudentAccess } = require('../middleware/auth');
 const zra = require('../services/zraService');
 const { logAudit } = require('../utils/auditLog');
 const { sendMail } = require('../utils/mailer');
@@ -171,7 +171,7 @@ router.get('/invoices', authorize('admin','super_admin','finance'), async (req, 
 });
 
 // GET /api/fees/student/:id
-router.get('/student/:id', requireStudentAccess(), async (req, res) => {
+router.get('/student/:id', requireFinancialStudentAccess(), async (req, res) => {
   try {
     const invoices = await pool.query(`
       SELECT fi.*, t.name as term_name
@@ -307,7 +307,8 @@ router.put('/invoice/:id', authorize('admin','super_admin','finance'), async (re
 });
 
 // GET /api/fees/invoice/:id/pdf — generate professional invoice PDF
-router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
+// Finance/admin/super_admin only — no parent/student self-service for invoice PDFs.
+router.get('/invoice/:id/pdf', authorizeFinance, async (req, res) => {
   try {
     const invRes = await pool.query(`
       SELECT fi.*, s.first_name, s.last_name, s.student_number,
@@ -1012,8 +1013,8 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
 });
 
 // GET /api/fees/student/:id/statement.pdf — dated ledger for a single student
-// Access: admin/finance/teacher, or the student's own account, or a linked parent
-router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res) => {
+// Access: finance/admin/super_admin, or the student's own account, or a linked parent
+router.get('/student/:id/statement.pdf', requireFinancialStudentAccess(), async (req, res) => {
   try {
     const { from, to } = req.query;
     const fromDate = from || null;
@@ -1210,7 +1211,7 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
 });
 
 // GET /api/fees/structures
-router.get('/structures', async (req, res) => {
+router.get('/structures', authorizeFinance, async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fs.*, gl.name as grade_name, t.name as term_name

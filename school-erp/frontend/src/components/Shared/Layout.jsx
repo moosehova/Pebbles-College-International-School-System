@@ -63,6 +63,9 @@ const adminNav = [
   ]},
 ]
 
+// admin_officer gets the full admin nav minus the Accounts section (financial data).
+const adminOfficerNav = adminNav.filter(section => section.label !== 'Accounts')
+
 const navConfig = {
   admin:        adminNav,
   super_admin: [
@@ -85,8 +88,7 @@ const navConfig = {
       { to: '/admin/settings/school',     label: 'School Settings',  icon: School },
     ]},
   ],
-  // College Manager uses the full admin nav; permissions system controls which modules they see
-  admin_officer: adminNav,
+  admin_officer: adminOfficerNav,
   teacher: [
     { label: 'Classroom', items: [
       { to: '/teacher',               label: 'Dashboard',      icon: LayoutDashboard, end: true },

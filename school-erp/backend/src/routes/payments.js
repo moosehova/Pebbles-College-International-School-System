@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, authorizeFinance } = require('../middleware/auth');
 const lencoSandbox = require('../services/payments/lencoSandbox');
 
 router.use(authenticate);
@@ -322,7 +322,7 @@ router.post('/lenco/card/verify', async (req, res) => {
 });
 
 // GET /api/payments/lenco/collections — proxy to Lenco API for admin reconciliation
-router.get('/lenco/collections', async (req, res) => {
+router.get('/lenco/collections', authorizeFinance, async (req, res) => {
   try {
     const apiKey = process.env.LENCO_API_KEY;
     if (!apiKey) return res.status(503).json({ error: 'Lenco API key not configured' });

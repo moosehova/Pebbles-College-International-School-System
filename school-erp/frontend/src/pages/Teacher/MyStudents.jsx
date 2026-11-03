@@ -41,7 +41,7 @@ export default function MyStudents() {
             </div>
             <div className="table-wrap">
               <table style={{ minWidth: 480 }}>
-                <thead><tr><th>Student</th><th>ID</th><th>Grade</th><th>Gender</th><th>Fee Balance</th></tr></thead>
+                <thead><tr><th>Student</th><th>ID</th><th>Grade</th><th>Gender</th></tr></thead>
                 <tbody>
                   {list.map(s => (
                     <tr key={s.id}>
@@ -56,11 +56,6 @@ export default function MyStudents() {
                       <td style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{s.student_number}</td>
                       <td>{s.grade_name}</td>
                       <td style={{ textTransform: 'capitalize' }}>{s.gender}</td>
-                      <td>
-                        {s.balance > 0
-                          ? <span className="badge badge-red">K {parseFloat(s.balance).toLocaleString()}</span>
-                          : <span className="badge badge-green">Paid up</span>}
-                      </td>
                     </tr>
                   ))}
                 </tbody>

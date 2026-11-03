@@ -55,8 +55,8 @@ router.get('/', requirePermission('payroll.view'), async (req, res) => {
     const result = await pool.query(`
       SELECT pr.*, u.email as processed_by_email,
              COUNT(pi.id) as staff_count,
-             SUM(pi.net_salary) as total_net,
-             SUM(pi.gross_salary) as total_gross
+             SUM(pi.net_salary::NUMERIC) as total_net,
+             SUM(pi.gross_salary::NUMERIC) as total_gross
       FROM payroll_runs pr
       LEFT JOIN users u ON u.id = pr.processed_by
       LEFT JOIN payroll_items pi ON pi.payroll_run_id = pr.id
@@ -229,13 +229,15 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       liveLoanRepayments = lrRes.rows;
     }
 
-    // Year-to-date totals including NHIMA
+    // Year-to-date totals including NHIMA.
+    // Explicit ::NUMERIC casts guard against columns that were accidentally
+    // created as character varying before the correct migration was applied.
     const ytdRes = await pool.query(`
-      SELECT COALESCE(SUM(pi.gross_salary),0) as gross,
-             COALESCE(SUM(pi.napsa_employee),0) as napsa,
-             COALESCE(SUM(pi.nhima_employee),0) as nhima,
-             COALESCE(SUM(pi.paye_tax),0) as paye,
-             COALESCE(SUM(pi.net_salary),0) as net
+      SELECT COALESCE(SUM(pi.gross_salary::NUMERIC),0)     as gross,
+             COALESCE(SUM(pi.napsa_employee::NUMERIC),0)   as napsa,
+             COALESCE(SUM(pi.nhima_employee::NUMERIC),0)   as nhima,
+             COALESCE(SUM(pi.paye_tax::NUMERIC),0)         as paye,
+             COALESCE(SUM(pi.net_salary::NUMERIC),0)       as net
       FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       WHERE pi.staff_id=$1 AND pr.year=$2 AND pr.month<=$3
     `, [p.staff_id, p.year, p.month]);

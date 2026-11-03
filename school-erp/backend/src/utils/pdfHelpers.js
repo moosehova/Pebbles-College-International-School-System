@@ -22,15 +22,12 @@ const BRAND = {
   amber:  '#D97706',
 };
 
-const FONT_PATH_REG  = path.join(__dirname, '..', 'assets', 'fonts', 'Inter-Regular.woff2');
-const FONT_PATH_BOLD = path.join(__dirname, '..', 'assets', 'fonts', 'Inter-Bold.woff2');
-const FONT_REG  = 'Inter';
-const FONT_BOLD = 'Inter-Bold';
+// PDFKit's built-in fonts (no external files required — embedded in every PDF viewer).
+// WOFF2 files are not supported by PDFKit/Fontkit; Helvetica is reliable cross-platform.
+const FONT_REG  = 'Helvetica';
+const FONT_BOLD = 'Helvetica-Bold';
 
-function registerFonts(doc) {
-  doc.registerFont(FONT_REG,  FONT_PATH_REG);
-  doc.registerFont(FONT_BOLD, FONT_PATH_BOLD);
-}
+function registerFonts(_doc) { /* built-in fonts need no registration */ }
 
 /** Format a number as "K 6,250.00" */
 function fmtMoney(n) {

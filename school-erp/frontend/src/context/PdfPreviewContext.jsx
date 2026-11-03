@@ -52,13 +52,29 @@ export function PdfPreviewProvider({ children }) {
       // rather than flashing the wrong document or clobbering the new one.
       if (myRequestId !== requestId.current) return
 
-      const binary = atob(res.data.data)
+      // Validate the response shape before attempting base64 decode
+      const raw = res.data?.data
+      if (typeof raw !== 'string' || raw.length === 0) {
+        throw Object.assign(new Error('Empty or malformed response from server'), { kind: 'malformed' })
+      }
+
+      let binary
+      try { binary = atob(raw) }
+      catch { throw Object.assign(new Error('Response is not valid base64'), { kind: 'malformed' }) }
+
       const bytes = new Uint8Array(binary.length)
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
 
+      if (bytes.length < 5 || String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') {
+        throw Object.assign(
+          new Error(`Response is not a PDF (got ${bytes.length} bytes, head="${String.fromCharCode(...bytes.slice(0, 5))}")`),
+          { kind: 'malformed' }
+        )
+      }
+
       // Surfaced in the modal when rendering fails, so a broken preview always
       // says where the bytes went missing instead of just "it's empty".
-      setDiag(`bytes=${bytes.length} head=${String.fromCharCode(...bytes.slice(0, 5))}`)
+      setDiag(`bytes=${bytes.length} head=%PDF-`)
 
       // Built locally from bytes we already hold — this blob never travels over
       // the network, so nothing can intercept it. Download/"open in new tab"
@@ -69,11 +85,27 @@ export function PdfPreviewProvider({ children }) {
       setBlobUrl(url)
       setPdfData(bytes)
     } catch (err) {
-      if (myRequestId === requestId.current) {
-        toast.error('Failed to generate PDF preview')
-        setDiag(`v5 fetch failed: ${err?.message || String(err)}`)
-        setOpen(false)
+      if (myRequestId !== requestId.current) return
+      const status = err?.response?.status
+      const serverMsg = err?.response?.data?.error
+      let userMsg = 'Failed to generate PDF preview'
+      let diagMsg = err?.message || String(err)
+      if (err.kind === 'malformed') {
+        userMsg = 'Preview unavailable — invalid PDF response'
+      } else if (status === 403) {
+        userMsg = 'Access denied — you do not have permission to view this document'
+      } else if (status === 404) {
+        userMsg = 'Document not found'
+      } else if (status >= 500) {
+        userMsg = serverMsg
+          ? `PDF generation failed: ${serverMsg}`
+          : 'PDF generation failed (server error)'
+      } else if (!status) {
+        userMsg = 'Connection error — could not reach the server'
       }
+      toast.error(userMsg)
+      setDiag(diagMsg)
+      setOpen(false)
     } finally {
       if (myRequestId === requestId.current) setLoading(false)
     }

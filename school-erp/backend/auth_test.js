@@ -10,6 +10,8 @@ const pool = require('./src/config/database');
 
 const TEST_SCHOOL_ID = '00000000-dead-beef-0000-000000000001';
 const TEST_PW = 'AuthTest@9999';
+// Note: token minting uses jwt directly (see mintToken) to avoid the HTTP
+// auth rate limiter after repeated test runs.
 
 async function httpReq(method, urlPath, body, token) {
   return new Promise((resolve) => {
@@ -37,9 +39,19 @@ async function httpReq(method, urlPath, body, token) {
   });
 }
 
-async function login(email) {
-  const r = await httpReq('POST', '/auth/login', { email, password: TEST_PW });
-  return r.body?.token || null;
+// Sign a token directly — bypasses HTTP login and the rate limiter.
+// The HTTP login endpoint is not what we're testing here; authorization
+// middleware is. Signing directly also removes the bcrypt round-trip cost.
+const jwt = require('jsonwebtoken');
+async function mintToken(role) {
+  const email = `authtest.${role}@authtest.internal`;
+  const r = await pool.query(
+    'SELECT id, school_id FROM users WHERE email = $1',
+    [email]
+  );
+  if (!r.rows[0]) return null;
+  const { id, school_id } = r.rows[0];
+  return jwt.sign({ id, role, school_id }, process.env.JWT_SECRET, { expiresIn: '1h' });
 }
 
 async function setup() {
@@ -158,13 +170,12 @@ async function run() {
   await setup();
   console.log('Test users created.\n');
 
-  // Log in as each role
+  // Mint tokens directly — avoids rate-limiter on the HTTP login endpoint.
   const roleList = ['super_admin', 'admin', 'finance', 'teacher', 'parent', 'librarian', 'admin_officer'];
   const tk = {};
   for (const role of roleList) {
-    const email = `authtest.${role}@authtest.internal`;
-    tk[role] = await login(email);
-    console.log(`  ${role}: token ${tk[role] ? 'OK' : 'FAILED (login rejected)'}`);
+    tk[role] = await mintToken(role);
+    console.log(`  ${role}: token ${tk[role] ? 'OK' : 'FAILED (user not found)'}`);
   }
   console.log();
 
@@ -232,16 +243,17 @@ async function run() {
     check('GET /payroll',         role, 403, r.status, 'payroll restricted');
   }
 
-  // ── 6. GET /accounts (CoA list) ──────────────────────────────────────────
+  // ── 6. GET /accounts/accounts (CoA list) ─────────────────────────────────
+  // Router mounted at /api/accounts; inner route is /accounts → /api/accounts/accounts
   for (const role of ['finance', 'admin']) {
     if (!tk[role]) continue;
-    const r = await httpReq('GET', '/accounts', null, tk[role]);
-    check('GET /accounts',        role, 200, r.status);
+    const r = await httpReq('GET', '/accounts/accounts', null, tk[role]);
+    check('GET /accounts/accounts', role, 200, r.status);
   }
   for (const role of ['teacher', 'parent', 'admin_officer']) {
     if (!tk[role]) continue;
-    const r = await httpReq('GET', '/accounts', null, tk[role]);
-    check('GET /accounts',        role, 403, r.status);
+    const r = await httpReq('GET', '/accounts/accounts', null, tk[role]);
+    check('GET /accounts/accounts', role, 403, r.status);
   }
 
   // ── 7. GET /reports/overview ──────────────────────────────────────────────

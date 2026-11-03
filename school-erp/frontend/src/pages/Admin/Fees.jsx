@@ -15,7 +15,7 @@ export default function Fees() {
   const [gradeLevels, setGradeLevels] = useState([])
   const [showStructureForm, setShowStructureForm] = useState(false)
   const [structureForm, setStructureForm] = useState({ grade_level_id: '', fee_type: 'Tuition Fee', amount: '', is_mandatory: true })
-  const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
+  const [form, setForm] = useState({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '', notes: '' })
   const [allStudents, setAllStudents] = useState([])
   const [studentInvoices, setStudentInvoices] = useState([])
   const [studentSearch, setStudentSearch] = useState('')
@@ -212,7 +212,7 @@ export default function Fees() {
     try {
       await api.post('/fees/payment', form)
       toast.success('Payment recorded successfully')
-      setForm({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '' })
+      setForm({ student_id: '', invoice_id: '', amount: '', payment_method: 'Lenco', reference_number: '', notes: '' })
       setStudentInvoices([])
       setStudentSearch('')
       load()
@@ -736,6 +736,10 @@ export default function Fees() {
                   </select>
                 </div>
                 <div className="form-group"><label className="form-label">Reference / Receipt No.</label><input className="form-control" placeholder="Transaction ref..." value={form.reference_number} onChange={e => setForm({...form, reference_number: e.target.value})} /></div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Payment Notes <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(optional)</span></label>
+                <textarea className="form-control" rows={2} placeholder="Internal note e.g. 'partial term payment, balance deferred'" value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} style={{ resize: 'vertical' }} />
               </div>
               {form.invoice_id && (
                 <button

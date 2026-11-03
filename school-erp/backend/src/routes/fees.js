@@ -825,9 +825,6 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payment not found' });
 
-    // Single truthful allocation row — sums to this payment, not the invoice total.
-    const receiptLineItems = [{ description: p.fee_type || 'School Fees', amount: parseFloat(p.amount) }];
-
     if (!['admin', 'super_admin', 'finance'].includes(req.user.role)) {
       if (req.user.role === 'student') {
         if (p.student_user_id !== req.user.id) return res.status(403).json({ error: 'Not permitted' });
@@ -854,6 +851,25 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const previouslyPaid = totalPaid - thisPayment;
     const outstanding    = invoiceTotal - totalPaid;
 
+    // Fetch stored invoice line items — these are the actual fee descriptions.
+    // Only itemise amounts when the payment fully settles the invoice (otherwise
+    // we cannot truthfully allocate a partial amount across items).
+    const invoiceItemsRes = await pool.query(
+      'SELECT description, amount FROM fee_invoice_items WHERE invoice_id = $1 ORDER BY sort_order, created_at',
+      [p.invoice_id]
+    );
+    const isFullPayment = Math.abs(thisPayment - invoiceTotal) < 0.005;
+    let receiptLineItems;
+    if (invoiceItemsRes.rows.length > 0) {
+      if (isFullPayment) {
+        receiptLineItems = invoiceItemsRes.rows.map(it => ({ description: it.description, amount: parseFloat(it.amount) }));
+      } else {
+        receiptLineItems = invoiceItemsRes.rows.map(it => ({ description: it.description, amount: null }));
+      }
+    } else {
+      receiptLineItems = [{ description: p.fee_type || 'School Fees', amount: thisPayment }];
+    }
+
     // Stable issuance record for this payment.
     // Snapshot captures all financial figures so re-downloads render the original issued values.
     const { issuance: rctIssuance, token: rctToken } = await getOrCreateIssuance(pool, {
@@ -872,8 +888,8 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     });
     const rsn = rctIssuance.snapshot || {};
     const snThisPayment  = rsn.this_payment ?? thisPayment;
-    // Always use a single truthful allocation row summing to this payment.
-    const snRctLineItems = [{ description: p.fee_type || 'School Fees', amount: snThisPayment }];
+    // Use snapshot line items on re-download; fall back to live items on first issue.
+    const snRctLineItems = rsn.line_items ?? receiptLineItems;
 
     const rctVerifyUrl = `${(process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/verify/${rctToken}`;
     const rctQrPng = await QRCode.toBuffer(rctVerifyUrl, { width: 120, margin: 1 });
@@ -912,8 +928,21 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     drawLabelValue(doc, 'Student Number',   p.student_number || '—',           marginX,  rctMetaY + rowPitch,   rctMetaLW);
     drawLabelValue(doc, 'Payment Method',   p.payment_method || '—',           rctMetaR, rctMetaY + rowPitch,   rctMetaRW);
     drawLabelValue(doc, 'Payment For',      paymentFor || '—',                 marginX,  rctMetaY + rowPitch * 2, rctMetaLW);
-    drawLabelValue(doc, 'Trans. Reference', p.reference_number || '—',         rctMetaR, rctMetaY + rowPitch * 2, rctMetaRW);
+    drawLabelValue(doc, 'Trans. Reference', p.reference_number || 'Not provided', rctMetaR, rctMetaY + rowPitch * 2, rctMetaRW);
     doc.y = rctMetaY + rowPitch * 3 + 8;
+
+    // Payment notes — free-text admin note, shown only when present
+    if (p.notes) {
+      const notesY = doc.y;
+      doc.roundedRect(marginX, notesY, contentW, 1, 0).fillColor(BRAND.border).fill();
+      doc.y = notesY + 8;
+      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.slate)
+        .text('PAYMENT NOTES', marginX, doc.y);
+      doc.moveDown(0.3);
+      doc.font(FONT_REG).fontSize(9).fillColor(BRAND.navy)
+        .text(p.notes, marginX, doc.y, { width: contentW });
+      doc.moveDown(0.6);
+    }
 
     // Amount received box — rendered from snapshot so re-downloads show original issued figures
     drawKeyFigureBox(doc, {
@@ -927,7 +956,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
         { label: 'Description', key: 'description', width: 0.7 },
         { label: 'Amount (ZMW)', key: '_amt', width: 0.3, align: 'right', bold: true },
       ],
-      rows: snRctLineItems.map(it => ({ ...it, _amt: fmtMoney(it.amount) })),
+      rows: snRctLineItems.map(it => ({ ...it, _amt: it.amount != null ? fmtMoney(it.amount) : '—' })),
     });
 
     // Receipt summary — single row acknowledging only this payment

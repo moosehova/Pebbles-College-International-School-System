@@ -300,7 +300,7 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
   doc.moveTo(marginX, footerY).lineTo(pageW - marginX, footerY).lineWidth(0.5).strokeColor(BRAND.border).stroke();
 
   doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.navy)
-    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false });
+    .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { width: Math.round(contentW * 0.6), lineBreak: false });
   doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
     .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false });
 

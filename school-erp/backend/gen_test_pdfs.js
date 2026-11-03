@@ -108,10 +108,12 @@ async function genInvoice() {
 }
 
 // ── 2. PAYMENT RECEIPT ───────────────────────────────────────────────────────
+// Demonstrates: multiple line items (full payment), payment notes, no bank ref
 async function genReceipt() {
   const qr  = await qrPng('https://pebblescollege.edu.zm/verify/REC-2026-ABCDEF12');
   const doc = newDoc();
   const marginX = MARGIN;
+  const contentW = doc.page.width - marginX * 2;
 
   drawPageHeader(doc, {
     schoolName: SCHOOL.name, schoolAddress: SCHOOL.address, schoolContact: SCHOOL.contact,
@@ -124,39 +126,54 @@ async function genReceipt() {
   const metaRW = doc.page.width - marginX - metaR - 4;
   const rowPitch = 46;
 
-  drawLabelValue(doc, 'Received From',  'Mrs. Chanda Mwansa',   marginX, metaY,              metaLW);
-  drawLabelValue(doc, 'Receipt No.',    'REC-2026-0017',        metaR,   metaY,              metaRW);
-  drawLabelValue(doc, 'Student Name',   'Amara Mwansa',         marginX, metaY + rowPitch,   metaLW);
-  drawLabelValue(doc, 'Payment Date',   fmtDate(new Date()),    metaR,   metaY + rowPitch,   metaRW);
-  drawLabelValue(doc, 'Reference',      'ZNBS/MTN/7834290',     marginX, metaY + rowPitch*2, metaLW);
-  drawLabelValue(doc, 'Method',         'Mobile Money (MTN)',   metaR,   metaY + rowPitch*2, metaRW);
+  drawLabelValue(doc, 'Received From',    'Mrs. Chanda Mwansa',     marginX, metaY,                metaLW);
+  drawLabelValue(doc, 'Payment Date',     fmtDate(new Date()),       metaR,   metaY,                metaRW);
+  drawLabelValue(doc, 'Student Number',   'STU-2026-0001',           marginX, metaY + rowPitch,     metaLW);
+  drawLabelValue(doc, 'Payment Method',   'Bank Transfer',           metaR,   metaY + rowPitch,     metaRW);
+  drawLabelValue(doc, 'Payment For',      'Tuition — Term 1 2026',  marginX, metaY + rowPitch * 2, metaLW);
+  drawLabelValue(doc, 'Trans. Reference', 'Not provided',            metaR,   metaY + rowPitch * 2, metaRW);
   doc.y = metaY + rowPitch * 3 + 8;
+
+  // Payment notes block
+  const notesY = doc.y;
+  doc.roundedRect(marginX, notesY, contentW, 1, 0).fillColor(BRAND.border).fill();
+  doc.y = notesY + 8;
+  doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.slate).text('PAYMENT NOTES', marginX, doc.y);
+  doc.moveDown(0.3);
+  doc.font(FONT_REG).fontSize(9).fillColor(BRAND.navy)
+    .text('Partial term payment — balance of K 3,500 deferred to end of February per parent agreement.', marginX, doc.y, { width: contentW });
+  doc.moveDown(0.6);
 
   drawKeyFigureBox(doc, { label: 'Amount Received', amount: 9000 });
 
+  // Full payment — all line items shown with actual amounts
+  const receiptLineItems = [
+    { description: 'Tuition Fee — Term 1 2026',    amount: 7500 },
+    { description: 'Development Levy — Term 1 2026', amount: 1000 },
+    { description: 'Computer Lab Fee',              amount: 500 },
+  ];
   drawTable(doc, {
     columns: [
-      { label: 'Invoice Reference', key: 'inv',    width: 0.35 },
-      { label: 'Description',       key: 'desc',   width: 0.40 },
-      { label: 'Allocated',         key: 'amount', width: 0.25, align: 'right', bold: true },
+      { label: 'Description',   key: 'description', width: 0.7 },
+      { label: 'Amount (ZMW)', key: '_amt',        width: 0.3, align: 'right', bold: true },
     ],
-    rows: [
-      { inv: 'INV-2026-0042', desc: 'Tuition Fee — Term 1 2026',   amount: 'K 9,000.00' },
-    ],
+    rows: receiptLineItems.map(it => ({ ...it, _amt: it.amount != null ? fmtMoney(it.amount) : '—' })),
   });
 
   drawTotals(doc, [
-    { label: 'Amount Received',   value: fmtMoney(9000) },
-    { label: 'Previously Paid',   value: fmtMoney(0) },
-    { divider: true },
-    { label: 'Remaining Balance', value: fmtMoney(3500), bold: true, color: BRAND.navy },
+    { label: 'Amount Received', value: fmtMoney(9000), color: BRAND.green, bold: true },
   ]);
+
+  doc.moveDown(0.5);
+  doc.font(FONT_REG).fontSize(10).fillColor(BRAND.slate)
+    .text('Thank you for your payment.', marginX, doc.y, { width: contentW });
+  doc.moveDown(1);
 
   if (qr) drawVerificationBlock(doc, qr);
   drawFooter(doc, {
     schoolName: SCHOOL.name,
     docLabel: 'REC-2026-0017',
-    tagLine: `Generated ${fmtDate(new Date())} · Official payment receipt — please retain for your records`,
+    tagLine: `Generated ${fmtDate(new Date())} · System-generated receipt`,
   });
   return save(doc, 'test_receipt.pdf');
 }

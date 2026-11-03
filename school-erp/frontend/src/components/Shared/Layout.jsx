@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse, MessageSquare, HandCoins,
+  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse, MessageSquare, Coins,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
@@ -39,7 +39,7 @@ const adminNav = [
   { label: 'Accounts', items: [
     { to: '/admin/fees',               label: 'Fee Management',       icon: CreditCard,   module: 'fees' },
     { to: '/admin/payroll',            label: 'Payroll',              icon: Wallet,       module: 'payroll' },
-    { to: '/admin/loans',              label: 'Staff Loans',          icon: HandCoins,    module: 'payroll' },
+    { to: '/admin/loans',              label: 'Staff Loans',          icon: Coins,        module: 'payroll' },
     { to: '/admin/expenses',           label: 'Expenses',             icon: Receipt,      module: 'expenses' },
     { to: '/admin/chart-of-accounts',  label: 'Chart of Accounts',   icon: Landmark,     module: 'accounts' },
     { to: '/admin/journal-entries',    label: 'Journal Entries',      icon: BookOpenCheck, module: 'accounts' },
@@ -128,7 +128,7 @@ const navConfig = {
     { label: 'Finance', items: [
       { to: '/finance/fees',               label: 'Fee Management',       icon: CreditCard },
       { to: '/finance/payroll',            label: 'Payroll',              icon: Wallet },
-      { to: '/finance/loans',             label: 'Staff Loans',          icon: HandCoins },
+      { to: '/finance/loans',             label: 'Staff Loans',          icon: Coins },
       { to: '/finance/expenses',           label: 'Expenses',             icon: Receipt },
       { to: '/finance/chart-of-accounts',  label: 'Chart of Accounts',   icon: Landmark },
       { to: '/finance/journal-entries',    label: 'Journal Entries',      icon: BookOpenCheck },

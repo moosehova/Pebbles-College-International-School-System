@@ -10,7 +10,7 @@ const { sendMail } = require('../utils/mailer');
 const { sendWhatsApp } = require('../utils/whatsapp');
 
 const { getOrCreateIssuance } = require('../utils/documentIssuance');
-const { MARGIN, BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
+const { MARGIN, BRAND, LOGO_PATH, FONT_REG, FONT_BOLD, registerFonts, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
 
 router.use(authenticate);
 
@@ -372,6 +372,7 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     res.setHeader('Content-Disposition', `inline; filename="${invoiceNo}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    registerFonts(doc);
     doc.pipe(res);
 
     const pageW = doc.page.width;
@@ -430,8 +431,8 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
     const hasBank = inv.bank_name || inv.bank_account || inv.mobile_money || inv.payment_instructions;
     if (hasBank) {
       doc.moveDown(0.5);
-      doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
-        .text('PAYMENT INFORMATION', marginX, doc.y, { characterSpacing: 0.5 });
+      doc.font(FONT_BOLD).fontSize(8.5).fillColor(BRAND.blue)
+        .text('PAYMENT INFORMATION', marginX, doc.y, { lineBreak: false });
       doc.moveDown(0.4);
       const pdItems = [];
       if (inv.bank_name)    pdItems.push(['Bank', inv.bank_name]);
@@ -441,20 +442,20 @@ router.get('/invoice/:id/pdf', authenticate, async (req, res) => {
       if (inv.mobile_money) pdItems.push(['Mobile Money', inv.mobile_money]);
       for (const [lbl, val] of pdItems) {
         const rowY = doc.y;
-        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+        doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
           .text(lbl + ':', marginX, rowY, { width: contentW * 0.35, lineBreak: false });
-        doc.font('Helvetica-Bold').fontSize(9).fillColor(BRAND.navy)
+        doc.font(FONT_BOLD).fontSize(9).fillColor(BRAND.navy)
           .text(val, marginX + contentW * 0.37, rowY, { width: contentW * 0.6, lineBreak: false });
         doc.y = rowY + 16;
       }
       if (inv.payment_instructions) {
         doc.moveDown(0.3);
-        doc.font('Helvetica').fontSize(8.5).fillColor(BRAND.slate)
+        doc.font(FONT_REG).fontSize(8.5).fillColor(BRAND.slate)
           .text(inv.payment_instructions, marginX, doc.y, { width: contentW * 0.7 });
       }
       doc.moveDown(1);
     } else {
-      doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+      doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
         .text('Please contact the school finance office for payment methods and bank details.', marginX, doc.y, { width: contentW, align: 'center' });
       doc.moveDown(1);
     }
@@ -881,6 +882,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     res.setHeader('Content-Disposition', `inline; filename="receipt-${receiptNo}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    registerFonts(doc);
     doc.pipe(res);
 
     const pageW = doc.page.width;
@@ -935,7 +937,7 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
 
     // Thank-you note
     doc.moveDown(0.5);
-    doc.font('Helvetica').fontSize(10).fillColor(BRAND.slate)
+    doc.font(FONT_REG).fontSize(10).fillColor(BRAND.slate)
       .text('Thank you for your payment.', marginX, doc.y, { width: contentW });
     doc.moveDown(1);
 
@@ -948,14 +950,14 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
       doc.image(qrPng, marginX + 10, boxTop + 10, { width: 80, height: 80 });
 
       const textX = marginX + 105;
-      doc.fillColor(BRAND.navy).font('Helvetica-Bold').fontSize(10).text('ZRA Smart Invoice — Fiscal Receipt', textX, boxTop + 10);
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate);
+      doc.fillColor(BRAND.navy).font(FONT_BOLD).fontSize(10).text('ZRA Smart Invoice — Fiscal Receipt', textX, boxTop + 10);
+      doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate);
       doc.text(`SDC ID: ${p.zra_sdc_id}   MRC No: ${p.zra_mrc_no || '—'}`, textX, boxTop + 28);
       doc.text(`Receipt No: ${p.zra_rcpt_no}`, textX, boxTop + 42);
       doc.text(`Signature: ${p.zra_rcpt_sign || '—'}`, textX, boxTop + 56, { width: pageW - textX - marginX });
       doc.y = boxTop + 116;
     } else if (zraSettings?.vsdc_base_url) {
-      doc.font('Helvetica').fontSize(8).fillColor(BRAND.muted)
+      doc.font(FONT_REG).fontSize(8).fillColor(BRAND.muted)
         .text('ZRA fiscalisation pending — this receipt has not yet been confirmed by Smart Invoice.', marginX, doc.y, { width: contentW, align: 'center' });
       doc.moveDown(1);
     }
@@ -1089,6 +1091,7 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
     res.setHeader('Content-Disposition', `inline; filename="${statementNo}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    registerFonts(doc);
     doc.pipe(res);
 
     const marginX = MARGIN;
@@ -1118,12 +1121,16 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
     drawLabelValue(doc, 'Reference',      statementNo,                                                          marginX, metaY + rowPitch * 2, metaLW);
     doc.y = metaY + rowPitch * 3 + 8;
 
-    // Opening balance — always shown; date is the period start when set, else today
+    // Opening balance — date is period start when set, else "before first transaction"
     {
-      const obDate = fromDate || new Date();
-      doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-        .text(`Opening balance as at ${fmtDate(obDate)}: `, marginX, doc.y, { continued: true });
-      doc.font('Helvetica-Bold')
+      if (fromDate) {
+        doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+          .text(`Opening balance as at ${fmtDate(fromDate)}: `, marginX, doc.y, { continued: true });
+      } else {
+        doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+          .text('Opening balance before first transaction: ', marginX, doc.y, { continued: true });
+      }
+      doc.font(FONT_BOLD)
         .fillColor(openingBalance < 0 ? BRAND.green : openingBalance > 0 ? BRAND.navy : BRAND.muted)
         .text(openingBalance < 0 ? `${fmtMoney(Math.abs(openingBalance))} CR` : fmtMoney(openingBalance));
       doc.moveDown(0.5);
@@ -1142,7 +1149,7 @@ router.get('/student/:id/statement.pdf', requireStudentAccess(), async (req, res
         rows: tableRows,
       });
     } else {
-      doc.font('Helvetica').fontSize(10).fillColor(BRAND.muted)
+      doc.font(FONT_REG).fontSize(10).fillColor(BRAND.muted)
         .text('No transactions in the selected period.', marginX, doc.y, { width: contentW, align: 'center' });
       doc.moveDown(1);
     }
@@ -1469,6 +1476,7 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
     res.setHeader('Content-Disposition', `inline; filename="${statementNo}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    registerFonts(doc);
     doc.pipe(res);
 
     const marginX = MARGIN;
@@ -1506,19 +1514,23 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
       // Child header bar
       const childY = doc.y;
       doc.rect(marginX, childY, contentW, 26).fill('#E0E7FF');
-      doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
+      doc.font(FONT_BOLD).fontSize(10).fillColor(BRAND.navy)
         .text(`${child.first_name} ${child.last_name}`, marginX + 12, childY + 7, { width: contentW * 0.55, lineBreak: false });
       const childMeta = [child.student_number, child.grade_name, child.class_name].filter(Boolean).join(' · ');
-      doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+      doc.font(FONT_REG).fontSize(9).fillColor(BRAND.slate)
         .text(childMeta, marginX + contentW * 0.55, childY + 8, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
       doc.y = childY + 36;
 
-      // Opening balance — always shown; date is the period start when set, else today
+      // Opening balance — date is period start when set, else "before first transaction"
       {
-        const obDate = fromDate || new Date();
-        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-          .text(`Opening balance as at ${fmtDate(obDate)}: `, marginX, doc.y, { continued: true });
-        doc.font('Helvetica-Bold')
+        if (fromDate) {
+          doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+            .text(`Opening balance as at ${fmtDate(fromDate)}: `, marginX, doc.y, { continued: true });
+        } else {
+          doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+            .text('Opening balance before first transaction: ', marginX, doc.y, { continued: true });
+        }
+        doc.font(FONT_BOLD)
           .fillColor(child.openingBalance < 0 ? BRAND.green : child.openingBalance > 0 ? BRAND.navy : BRAND.muted)
           .text(child.openingBalance < 0 ? `${fmtMoney(Math.abs(child.openingBalance))} CR` : fmtMoney(child.openingBalance));
         doc.moveDown(0.4);
@@ -1536,32 +1548,32 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
           rows: child.tableRows,
         });
       } else {
-        doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
+        doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
           .text('No transactions in the selected period.', marginX, doc.y, { width: contentW });
         doc.moveDown(0.5);
       }
 
       // Child closing balance
       const bal = child.closingBalance;
-      doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+      doc.font(FONT_REG).fontSize(9).fillColor(BRAND.slate)
         .text('Closing balance: ', marginX, doc.y, { continued: true });
-      doc.font('Helvetica-Bold')
+      doc.font(FONT_BOLD)
         .fillColor(bal < 0 ? BRAND.green : bal === 0 ? BRAND.muted : BRAND.navy)
         .text(bal < 0 ? `${fmtMoney(Math.abs(bal))} CR` : fmtMoney(bal));
       doc.moveDown(1.2);
     }
 
-    // Grand total banner
-    if (doc.y > doc.page.height - 100) { doc.addPage(); doc.y = 40; }
+    // Grand total banner — ensure it plus QR/footer (~130pt) fit on the current page
+    if (doc.y + 130 > doc.page.height - 36) { doc.addPage(); doc.y = 40; }
     const gtY = doc.y;
     doc.roundedRect(marginX, gtY, contentW, 56, 8).fill(BRAND.navy);
-    doc.font('Helvetica').fontSize(8.5).fillColor('#FFFFFF').opacity(0.6)
+    doc.font(FONT_REG).fontSize(8.5).fillColor('#FFFFFF').opacity(0.6)
       .text(grandTotal < 0 ? 'TOTAL CREDIT — ALL CHILDREN' : 'TOTAL OUTSTANDING — ALL CHILDREN',
             marginX + 20, gtY + 11, { lineBreak: false });
-    doc.opacity(1).font('Helvetica-Bold').fontSize(22).fillColor('#FFFFFF')
+    doc.opacity(1).font(FONT_BOLD).fontSize(22).fillColor('#FFFFFF')
       .text(grandTotal < 0 ? `K ${Math.abs(grandTotal).toLocaleString()} CR` : `K ${grandTotal.toLocaleString()}`,
             marginX + 20, gtY + 24, { lineBreak: false });
-    doc.font('Helvetica').fontSize(10).fillColor('#93C5FD')
+    doc.font(FONT_REG).fontSize(10).fillColor('#93C5FD')
       .text(`${childData.length} student${childData.length !== 1 ? 's' : ''}`,
             marginX + contentW * 0.55, gtY + 28,
             { width: contentW * 0.45 - 16, align: 'right', lineBreak: false });

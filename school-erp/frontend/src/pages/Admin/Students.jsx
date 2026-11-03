@@ -176,8 +176,8 @@ export default function Students() {
                 <div className="form-group"><label className="form-label">House <span style={{ color:'var(--muted)', fontWeight:400 }}>(optional)</span></label><input className="form-control" value={form.house} onChange={e => setForm({...form, house: e.target.value})} placeholder="e.g. Red, Blue, Eagles" /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Portal Email</label><input className="form-control" type="email" placeholder="student@school.edu.zm" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
-                <div className="form-group"><label className="form-label">Portal Password</label><input className="form-control" type="password" placeholder="Min 8 characters" value={form.password} onChange={e => setForm({...form, password: e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Portal Email <span style={{ color:'var(--muted)', fontWeight:400 }}>(optional — for student login)</span></label><input className="form-control" type="email" placeholder="Leave blank to skip portal setup" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Portal Password <span style={{ color:'var(--muted)', fontWeight:400 }}>(required if email set)</span></label><input className="form-control" type="password" placeholder="Min 8 characters" value={form.password} onChange={e => setForm({...form, password: e.target.value})} /></div>
               </div>
               <div className="form-row">
                 <div className="form-group">

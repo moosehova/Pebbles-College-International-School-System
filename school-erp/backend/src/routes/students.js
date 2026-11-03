@@ -132,18 +132,24 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
     let user_id = null;
     if (email && password) {
       const bcrypt = require('bcryptjs');
+      const normalEmail = email.toLowerCase().trim();
       const hash = await bcrypt.hash(password, 10);
       const existingUser = await client.query(
-        'SELECT id FROM users WHERE email = $1 AND school_id = $2',
-        [email, req.user.school_id]
+        'SELECT u.id, u.role, s.first_name, s.last_name, s.is_active FROM users u LEFT JOIN students s ON s.user_id = u.id WHERE LOWER(u.email) = $1 AND u.school_id = $2',
+        [normalEmail, req.user.school_id]
       );
       if (existingUser.rows[0]) {
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'That email is already registered to another account (e.g. a parent portal). Use a different email for this student, or leave the portal fields blank.' });
+        const existing = existingUser.rows[0];
+        if (existing.role === 'student' && existing.first_name) {
+          const status = existing.is_active === false ? 'archived' : 'active';
+          return res.status(409).json({ error: `That email already belongs to ${status} student ${existing.first_name} ${existing.last_name}. Leave the Portal Email blank to skip portal setup, or use a different email.` });
+        }
+        return res.status(409).json({ error: `That email is already registered (as ${existing.role}). Leave the Portal Email blank to skip portal setup, or use a different email.` });
       }
       const userRes = await client.query(
         'INSERT INTO users (school_id, email, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING id',
-        [req.user.school_id, email, hash, 'student']
+        [req.user.school_id, normalEmail, hash, 'student']
       );
       user_id = userRes.rows[0].id;
     }
@@ -176,7 +182,7 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
-    if (err.code === '23505') return res.status(409).json({ error: 'That email is already registered. Use a different email or leave the portal fields blank.' });
+    if (err.code === '23505') return res.status(409).json({ error: 'That email is already in use. Leave the Portal Email blank to skip portal setup, or use a different email.' });
     res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();

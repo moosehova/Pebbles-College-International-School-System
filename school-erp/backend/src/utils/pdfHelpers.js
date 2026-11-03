@@ -22,6 +22,16 @@ const BRAND = {
   amber:  '#D97706',
 };
 
+const FONT_PATH_REG  = path.join(__dirname, '..', 'assets', 'fonts', 'Inter-Regular.woff2');
+const FONT_PATH_BOLD = path.join(__dirname, '..', 'assets', 'fonts', 'Inter-Bold.woff2');
+const FONT_REG  = 'Inter';
+const FONT_BOLD = 'Inter-Bold';
+
+function registerFonts(doc) {
+  doc.registerFont(FONT_REG,  FONT_PATH_REG);
+  doc.registerFont(FONT_BOLD, FONT_PATH_BOLD);
+}
+
 /** Format a number as "K 6,250.00" */
 function fmtMoney(n) {
   const v = parseFloat(n) || 0;
@@ -74,26 +84,26 @@ function drawPageHeader(doc, { schoolName, schoolAddress, schoolContact, docTitl
   // Document title: right-aligned at y=45
   const tSize = titleSize || (docTitle.length > 12 ? 14 : 18);
   const displayTitle = isDraft ? `DRAFT — ${docTitle}` : docTitle;
-  doc.font('Helvetica-Bold').fontSize(tSize).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(tSize).fillColor(BRAND.navy)
     .text(displayTitle, marginX, 45, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
   // Reference line: right-aligned at y=75
-  doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+  doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
     .text(`Reference: ${docRef || '—'}`, marginX, 75, { width: contentW, align: 'right', lineBreak: false, characterSpacing: 0 });
 
   // School name: left at y=119
-  doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(10).fillColor(BRAND.navy)
     .text(schoolName || 'Pebbles College International School', marginX, 119, { lineBreak: false, characterSpacing: 0 });
 
   // School address: y=138
   if (schoolAddress) {
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+    doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
       .text(schoolAddress, marginX, 138, { lineBreak: false, characterSpacing: 0 });
   }
 
   // School contact (phone/email): y=153
   if (schoolContact) {
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+    doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
       .text(schoolContact, marginX, 153, { lineBreak: false, characterSpacing: 0 });
   }
 
@@ -113,9 +123,9 @@ function drawPageHeader(doc, { schoolName, schoolAddress, schoolContact, docTitl
  * Underline at y+29
  */
 function drawLabelValue(doc, label, value, x, y, w) {
-  doc.font('Helvetica-Bold').fontSize(7.2).fillColor(BRAND.slate)
+  doc.font(FONT_BOLD).fontSize(7.2).fillColor(BRAND.slate)
     .text(label.toUpperCase(), x, y, { width: w, lineBreak: false });
-  doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
     .text(String(value || '—'), x, y + 14, { width: w, lineBreak: false, characterSpacing: 0 });
   doc.moveTo(x, y + 29).lineTo(x + w, y + 29).lineWidth(0.3).strokeColor(BRAND.border).stroke();
   return y + 46;
@@ -138,17 +148,17 @@ function drawKeyFigureBox(doc, { label, amount, note }) {
 
   doc.rect(marginX, boxY, contentW, boxH).fill(BRAND.bg);
 
-  doc.font('Helvetica-Bold').fontSize(7.5).fillColor(BRAND.slate)
+  doc.font(FONT_BOLD).fontSize(7.5).fillColor(BRAND.slate)
     .text(label.toUpperCase(), marginX + 14, boxY + 15, { lineBreak: false });
 
-  doc.font('Helvetica-Bold').fontSize(18).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(18).fillColor(BRAND.navy)
     .text(fmtMoney(amount), marginX + 14, boxY + 36, { lineBreak: false });
 
   if (note) {
-    doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
+    doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
       .text(note, marginX + 14, boxY + 47, { lineBreak: false });
   } else {
-    doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+    doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
       .text('Currency: ZMW', marginX, boxY + 37, { width: contentW - 4, align: 'right', lineBreak: false });
   }
 
@@ -163,12 +173,12 @@ function drawKeyFigureBox(doc, { label, amount, note }) {
  * Header: 27pt tall, #F5F7FA bg, 7pt bold slate labels
  * Body rows: 34pt tall, white bg, 0.3pt DFE5EC bottom borders
  */
-function drawTable(doc, { columns, rows, yStart }) {
+function drawTable(doc, { columns, rows, yStart, rowHeight, headerHeight }) {
   const pageW    = doc.page.width;
   const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
-  const hdrH     = 27;
-  const rowH     = 34;
+  const hdrH     = headerHeight || 27;
+  const rowH     = rowHeight    || 34;
   let y = yStart !== undefined ? yStart : doc.y;
 
   const drawHeader = (atY) => {
@@ -178,7 +188,7 @@ function drawTable(doc, { columns, rows, yStart }) {
     let hx = marginX;
     for (const col of columns) {
       const cw = contentW * col.width - 8;
-      doc.font('Helvetica-Bold').fontSize(7).fillColor(BRAND.slate)
+      doc.font(FONT_BOLD).fontSize(7).fillColor(BRAND.slate)
         .text(col.label.toUpperCase(), hx + 4, atY + 10, { width: cw, align: col.align || 'left', lineBreak: false });
       hx += contentW * col.width;
     }
@@ -200,7 +210,7 @@ function drawTable(doc, { columns, rows, yStart }) {
     for (const col of columns) {
       const cw  = contentW * col.width - 8;
       const val = String(row[col.key] ?? '');
-      doc.font(col.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+      doc.font(col.bold ? FONT_BOLD : FONT_REG).fontSize(9.5).fillColor(BRAND.navy)
         .text(val, rx + 4, y + 12, { width: cw, align: col.align || 'left', lineBreak: false });
       rx += contentW * col.width;
     }
@@ -230,11 +240,11 @@ function drawTotals(doc, rows) {
       continue;
     }
     const rowH = 20;
-    doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
+    doc.font(row.bold ? FONT_BOLD : FONT_REG)
       .fontSize(row.bold ? 11 : 10)
       .fillColor(row.color || (row.bold ? BRAND.navy : BRAND.slate))
       .text(row.label, totX, y, { width: totW * 0.55, lineBreak: false });
-    doc.font(row.bold ? 'Helvetica-Bold' : 'Helvetica')
+    doc.font(row.bold ? FONT_BOLD : FONT_REG)
       .fontSize(row.bold ? 11 : 10)
       .fillColor(row.color || (row.bold ? BRAND.navy : BRAND.slate))
       .text(row.value, totX + totW * 0.55, y, { width: totW * 0.45 - 8, align: 'right', lineBreak: false });
@@ -266,9 +276,9 @@ function drawVerificationBlock(doc, qrPng) {
   doc.image(qrPng, qrX, blockY, { width: qrSize, height: qrSize });
 
   const textW = qrX - marginX - 8;
-  doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+  doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
     .text('Scan to verify', marginX, blockY + 10, { width: textW, align: 'right', lineBreak: false });
-  doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.slate)
+  doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
     .text('School-issued document', marginX, blockY + 24, { width: textW, align: 'right', lineBreak: false });
 
   doc.y = Math.max(doc.y, blockY + qrSize + 8);
@@ -289,13 +299,13 @@ function drawFooter(doc, { schoolName, docLabel, tagLine }) {
 
   doc.moveTo(marginX, footerY).lineTo(pageW - marginX, footerY).lineWidth(0.5).strokeColor(BRAND.border).stroke();
 
-  doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.navy)
     .text(schoolName || 'Pebbles College International School', marginX, footerY + 6, { lineBreak: false });
-  doc.font('Helvetica').fontSize(8).fillColor(BRAND.slate)
+  doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
     .text(docLabel || '', marginX, footerY + 6, { width: contentW, align: 'right', lineBreak: false });
 
   if (tagLine) {
-    doc.font('Helvetica').fontSize(7).fillColor(BRAND.muted)
+    doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted)
       .text(tagLine, marginX, footerY + 18, { width: contentW, lineBreak: false });
   }
 }
@@ -304,6 +314,9 @@ module.exports = {
   MARGIN,
   BRAND,
   LOGO_PATH,
+  FONT_REG,
+  FONT_BOLD,
+  registerFonts,
   fmtMoney,
   fmtDate,
   drawPageHeader,

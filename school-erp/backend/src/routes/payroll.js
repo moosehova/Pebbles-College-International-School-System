@@ -10,7 +10,7 @@ router.use(authenticate, authorize('admin','super_admin','finance'));
 
 const QRCode = require('qrcode');
 const { getOrCreateIssuance } = require('../utils/documentIssuance');
-const { MARGIN, BRAND, LOGO_PATH, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
+const { MARGIN, BRAND, LOGO_PATH, FONT_REG, FONT_BOLD, registerFonts, fmtMoney, fmtDate, drawPageHeader, drawLabelValue, drawKeyFigureBox, drawTable, drawTotals, drawVerificationBlock, drawFooter } = require('../utils/pdfHelpers');
 
 // GET /api/payroll/statutory-config?year=YYYY
 router.get('/statutory-config', async (req, res) => {
@@ -227,6 +227,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     res.setHeader('Content-Disposition', `inline; filename="payslip-${p.staff_number}-${monthName}-${p.year}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
+    registerFonts(doc);
     doc.pipe(res);
 
     const pageW    = doc.page.width;
@@ -301,22 +302,22 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       // Draws one column at a fixed totalRowY. Returns bottom Y.
       const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
         let y = colTopY;
-        doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
+        doc.font(FONT_BOLD).fontSize(8.5).fillColor(BRAND.blue)
           .text(heading, x, y, { lineBreak: false });
         y += 18;
         items.forEach(item => {
-          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.slate)
+          doc.font(FONT_REG).fontSize(9.5).fillColor(BRAND.slate)
             .text(item.label, x, y, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
-          doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+          doc.font(FONT_REG).fontSize(9.5).fillColor(BRAND.navy)
             .text(item.value, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
           y += 22;
         });
         // Draw divider and total at the shared totalRowY so both columns align
         doc.moveTo(x, totalRowY).lineTo(x + w, totalRowY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
         const tY = totalRowY + 6;
-        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+        doc.font(FONT_BOLD).fontSize(9.5).fillColor(BRAND.navy)
           .text(totalLabel, x, tY, { width: w * 0.62, lineBreak: false, characterSpacing: 0 });
-        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+        doc.font(FONT_BOLD).fontSize(9.5).fillColor(BRAND.navy)
           .text(totalValue, x + w * 0.62, tY, { width: w * 0.38, align: 'right', lineBreak: false, characterSpacing: 0 });
         return tY + 22;
       };
@@ -336,18 +337,18 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
     // ── Payment Details — only when bank is recorded ──────────
     if (p.bank_name) {
       const maskedAcct = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
         .text('PAYMENT DETAILS', marginX, doc.y, { lineBreak: false });
       doc.y += 14;
       const col2X = marginX + contentW / 2;
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
         .text('PAYMENT METHOD', marginX, doc.y, { lineBreak: false });
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
         .text('ACCOUNT', col2X, doc.y, { lineBreak: false });
       doc.y += 12;
-      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+      doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
         .text('Bank transfer', marginX, doc.y, { lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+      doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
         .text(`${p.bank_name} / ${maskedAcct}`, col2X, doc.y, { lineBreak: false });
       doc.y += 22;
       doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
@@ -361,18 +362,18 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
       const ytdColW = contentW / 4;
       const ytdLblY = ytdY + 16;
       const ytdValY = ytdY + 29;
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
         .text(`YEAR TO DATE  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
           marginX, ytdY, { lineBreak: false });
       const ytdCols = [['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['PAYE', ytd.paye], ['NET PAY', ytd.net]];
       ytdCols.forEach(([lbl], i) => {
         const x = marginX + ytdColW * i;
-        doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+        doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
           .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false });
       });
       ytdCols.forEach(([, val], i) => {
         const x = marginX + ytdColW * i;
-        doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy)
+        doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
           .text(`K ${fmt(val)}`, x, ytdValY, { width: ytdColW - 8, lineBreak: false });
       });
       doc.y = ytdValY + 26;

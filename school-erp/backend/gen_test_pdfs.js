@@ -9,7 +9,8 @@ const QRCode      = require('qrcode');
 const fs          = require('fs');
 const path        = require('path');
 const {
-  MARGIN, BRAND, fmtMoney, fmtDate,
+  MARGIN, BRAND, FONT_REG, FONT_BOLD, registerFonts,
+  fmtMoney, fmtDate,
   drawPageHeader, drawLabelValue, drawKeyFigureBox,
   drawTable, drawTotals, drawVerificationBlock, drawFooter,
 } = require('./src/utils/pdfHelpers');
@@ -26,7 +27,9 @@ async function qrPng(text) {
 }
 
 function newDoc() {
-  return new PDFDocument({ size: 'A4', margin: 0 });
+  const doc = new PDFDocument({ size: 'A4', margin: 0 });
+  registerFonts(doc);
+  return doc;
 }
 
 function save(doc, name) {
@@ -159,11 +162,11 @@ async function genReceipt() {
 }
 
 // ── 3. STUDENT FEE STATEMENT ─────────────────────────────────────────────────
+// Amara Mwansa: K 12,500 charges / K 9,000 payment = K 3,500 balance (all-time)
 async function genStudentStatement() {
   const qr  = await qrPng('https://pebblescollege.edu.zm/verify/STM-2026-ABCDEF12');
   const doc = newDoc();
   const marginX = MARGIN;
-  const contentW = doc.page.width - marginX * 2;
 
   drawPageHeader(doc, {
     schoolName: SCHOOL.name, schoolAddress: SCHOOL.address, schoolContact: SCHOOL.contact,
@@ -184,10 +187,10 @@ async function genStudentStatement() {
   drawLabelValue(doc, 'Reference',      'STM-2026-ABCDEF12',     marginX, metaY + rowPitch*2, metaLW);
   doc.y = metaY + rowPitch * 3 + 8;
 
-  // Opening balance — unconditional
-  doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-    .text(`Opening balance as at ${fmtDate(new Date())}: `, marginX, doc.y, { continued: true });
-  doc.font('Helvetica-Bold').fillColor(BRAND.muted).text(fmtMoney(0));
+  // All-time statement: "Opening balance before first transaction"
+  doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+    .text('Opening balance before first transaction: ', marginX, doc.y, { continued: true });
+  doc.font(FONT_BOLD).fillColor(BRAND.muted).text(fmtMoney(0));
   doc.moveDown(0.5);
 
   drawTable(doc, {
@@ -199,12 +202,12 @@ async function genStudentStatement() {
       { label: 'Balance',     key: 'balance',     width: 0.13, align: 'right', bold: true },
     ],
     rows: [
-      { date: '01 Jan 2026', description: 'Tuition Fee — Term 1 2026',        charges: 'K 9,000.00', payments: '—',          balance: 'K 9,000.00' },
-      { date: '01 Jan 2026', description: 'Sports & Activities — Term 1 2026',charges: 'K 1,200.00', payments: '—',          balance: 'K 10,200.00' },
-      { date: '01 Jan 2026', description: 'Library Levy — Term 1 2026',       charges: 'K 500.00',   payments: '—',          balance: 'K 10,700.00' },
-      { date: '01 Jan 2026', description: 'Technology Fee — Term 1 2026',     charges: 'K 800.00',   payments: '—',          balance: 'K 11,500.00' },
-      { date: '01 Jan 2026', description: 'Development Levy — Term 1 2026',   charges: 'K 1,000.00', payments: '—',          balance: 'K 12,500.00' },
-      { date: '15 Feb 2026', description: 'Payment · Mobile Money (MTN) (Ref: ZNBS/MTN/7834290)', charges: '—', payments: 'K 9,000.00', balance: 'K 3,500.00' },
+      { date: '01 Jan 2026', description: 'Tuition Fee — Term 1 2026',         charges: 'K 9,000.00',  payments: '—',          balance: 'K 9,000.00'  },
+      { date: '01 Jan 2026', description: 'Sports & Activities — Term 1 2026', charges: 'K 1,200.00',  payments: '—',          balance: 'K 10,200.00' },
+      { date: '01 Jan 2026', description: 'Library Levy — Term 1 2026',        charges: 'K 500.00',    payments: '—',          balance: 'K 10,700.00' },
+      { date: '01 Jan 2026', description: 'Technology Fee — Term 1 2026',      charges: 'K 800.00',    payments: '—',          balance: 'K 11,500.00' },
+      { date: '01 Jan 2026', description: 'Development Levy — Term 1 2026',    charges: 'K 1,000.00',  payments: '—',          balance: 'K 12,500.00' },
+      { date: '15 Feb 2026', description: 'Payment · Mobile Money MTN (Ref: ZNBS/MTN/7834290)', charges: '—', payments: 'K 9,000.00', balance: 'K 3,500.00' },
     ],
   });
 
@@ -225,6 +228,9 @@ async function genStudentStatement() {
 }
 
 // ── 4. FAMILY ACCOUNT STATEMENT ──────────────────────────────────────────────
+// Amara: K 12,500 charges / K 9,000 payment = K 3,500 outstanding  (matches student stmt)
+// Lila:  K  7,500 charges / K 7,500 payment = K 0.00 outstanding
+// Family total: K 3,500
 async function genFamilyStatement() {
   const qr  = await qrPng('https://pebblescollege.edu.zm/verify/FAM-2026-ABCDEF12');
   const doc = newDoc();
@@ -250,67 +256,65 @@ async function genFamilyStatement() {
   drawLabelValue(doc, 'Children',         '2',                             metaR,   metaY + rowPitch*2, metaRW);
   doc.y = metaY + rowPitch * 3 + 8;
 
-  // Child 1
+  const statementColumns = [
+    { label: 'Date',        key: 'date',        width: 0.13 },
+    { label: 'Description', key: 'description', width: 0.44 },
+    { label: 'Charges',     key: 'charges',     width: 0.15, align: 'right' },
+    { label: 'Payments',    key: 'payments',    width: 0.15, align: 'right' },
+    { label: 'Balance',     key: 'balance',     width: 0.13, align: 'right', bold: true },
+  ];
+
+  // ── Child 1: Amara Mwansa ──
   const childY1 = doc.y;
   doc.rect(marginX, childY1, contentW, 26).fill('#E0E7FF');
-  doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(10).fillColor(BRAND.navy)
     .text('Amara Mwansa', marginX + 12, childY1 + 7, { width: contentW * 0.55, lineBreak: false });
-  doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+  doc.font(FONT_REG).fontSize(9).fillColor(BRAND.slate)
     .text('STU-10042 · Grade 10 · 10A', marginX + contentW * 0.55, childY1 + 8, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
   doc.y = childY1 + 36;
 
-  // Opening balance unconditional
-  doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-    .text(`Opening balance as at ${fmtDate(new Date())}: `, marginX, doc.y, { continued: true });
-  doc.font('Helvetica-Bold').fillColor(BRAND.muted).text(fmtMoney(0));
+  doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+    .text('Opening balance before first transaction: ', marginX, doc.y, { continued: true });
+  doc.font(FONT_BOLD).fillColor(BRAND.muted).text(fmtMoney(0));
   doc.moveDown(0.4);
 
   drawTable(doc, {
-    columns: [
-      { label: 'Date',        key: 'date',        width: 0.13 },
-      { label: 'Description', key: 'description', width: 0.44 },
-      { label: 'Charges',     key: 'charges',     width: 0.15, align: 'right' },
-      { label: 'Payments',    key: 'payments',    width: 0.15, align: 'right' },
-      { label: 'Balance',     key: 'balance',     width: 0.13, align: 'right', bold: true },
-    ],
+    columns: statementColumns,
+    rowHeight: 28,
+    headerHeight: 24,
     rows: [
-      { date: '01 Jan 2026', description: 'Tuition Fee — Term 1 2026',   charges: 'K 9,000.00', payments: '—',         balance: 'K 9,000.00' },
-      { date: '01 Jan 2026', description: 'Sports & Activities',          charges: 'K 1,200.00', payments: '—',         balance: 'K 10,200.00' },
-      { date: '15 Feb 2026', description: 'Payment · Mobile Money (MTN)',charges: '—',           payments: 'K 9,000.00',balance: 'K 1,200.00' },
+      { date: '01 Jan 2026', description: 'Fees charged — Term 1 2026 (Tuition, Sports, Library, Tech, Dev)', charges: 'K 12,500.00', payments: '—',          balance: 'K 12,500.00' },
+      { date: '15 Feb 2026', description: 'Payment · Mobile Money MTN (Ref: ZNBS/MTN/7834290)',              charges: '—',           payments: 'K 9,000.00', balance: 'K 3,500.00'  },
     ],
   });
 
-  // Child 2
+  // ── Child 2: Lila Mwansa ──
   if (doc.y > doc.page.height - 200) { doc.addPage(); doc.y = 40; }
   const childY2 = doc.y + 8;
   doc.rect(marginX, childY2, contentW, 26).fill('#E0E7FF');
-  doc.font('Helvetica-Bold').fontSize(10).fillColor(BRAND.navy)
+  doc.font(FONT_BOLD).fontSize(10).fillColor(BRAND.navy)
     .text('Lila Mwansa', marginX + 12, childY2 + 7, { width: contentW * 0.55, lineBreak: false });
-  doc.font('Helvetica').fontSize(9).fillColor(BRAND.slate)
+  doc.font(FONT_REG).fontSize(9).fillColor(BRAND.slate)
     .text('STU-10056 · Grade 7 · 7B', marginX + contentW * 0.55, childY2 + 8, { width: contentW * 0.45 - 12, align: 'right', lineBreak: false });
   doc.y = childY2 + 36;
 
-  doc.font('Helvetica').fontSize(9).fillColor(BRAND.muted)
-    .text(`Opening balance as at ${fmtDate(new Date())}: `, marginX, doc.y, { continued: true });
-  doc.font('Helvetica-Bold').fillColor(BRAND.muted).text(fmtMoney(0));
+  doc.font(FONT_REG).fontSize(9).fillColor(BRAND.muted)
+    .text('Opening balance before first transaction: ', marginX, doc.y, { continued: true });
+  doc.font(FONT_BOLD).fillColor(BRAND.muted).text(fmtMoney(0));
   doc.moveDown(0.4);
 
   drawTable(doc, {
-    columns: [
-      { label: 'Date',        key: 'date',        width: 0.13 },
-      { label: 'Description', key: 'description', width: 0.44 },
-      { label: 'Charges',     key: 'charges',     width: 0.15, align: 'right' },
-      { label: 'Payments',    key: 'payments',    width: 0.15, align: 'right' },
-      { label: 'Balance',     key: 'balance',     width: 0.13, align: 'right', bold: true },
-    ],
+    columns: statementColumns,
+    rowHeight: 28,
+    headerHeight: 24,
     rows: [
-      { date: '01 Jan 2026', description: 'Tuition Fee — Term 1 2026',   charges: 'K 7,500.00', payments: '—',         balance: 'K 7,500.00' },
-      { date: '15 Feb 2026', description: 'Payment · Bank Transfer',     charges: '—',           payments: 'K 7,500.00',balance: 'K 0.00'     },
+      { date: '01 Jan 2026', description: 'Tuition Fee — Term 1 2026',  charges: 'K 7,500.00', payments: '—',          balance: 'K 7,500.00' },
+      { date: '15 Feb 2026', description: 'Payment · Bank Transfer',    charges: '—',           payments: 'K 7,500.00', balance: 'K 0.00'     },
     ],
   });
 
   drawTotals(doc, [
-    { label: 'Total Outstanding (all children)', value: fmtMoney(1200), bold: true, color: BRAND.navy },
+    { label: 'Total Outstanding (all children)', value: fmtMoney(3500), bold: true, color: BRAND.navy },
   ]);
 
   if (qr) drawVerificationBlock(doc, qr);
@@ -366,22 +370,21 @@ async function genPayslip() {
 
     const drawCol = (x, w, heading, items, totalLabel, totalValue) => {
       let y = colTopY;
-      // No characterSpacing on heading (fixes the old bug)
-      doc.font('Helvetica-Bold').fontSize(8.5).fillColor(BRAND.blue)
+      doc.font(FONT_BOLD).fontSize(8.5).fillColor(BRAND.blue)
         .text(heading, x, y, { lineBreak: false });
       y += 18;
       items.forEach(item => {
-        doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.slate)
+        doc.font(FONT_REG).fontSize(9.5).fillColor(BRAND.slate)
           .text(item.label, x, y, { width: w * 0.62, lineBreak: false });
-        doc.font('Helvetica').fontSize(9.5).fillColor(BRAND.navy)
+        doc.font(FONT_REG).fontSize(9.5).fillColor(BRAND.navy)
           .text(item.value, x + w * 0.62, y, { width: w * 0.38, align: 'right', lineBreak: false });
         y += 22;
       });
       doc.moveTo(x, totalRowY).lineTo(x + w, totalRowY).lineWidth(0.4).strokeColor(BRAND.border).stroke();
       const tY = totalRowY + 6;
-      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+      doc.font(FONT_BOLD).fontSize(9.5).fillColor(BRAND.navy)
         .text(totalLabel, x, tY, { width: w * 0.62, lineBreak: false });
-      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(BRAND.navy)
+      doc.font(FONT_BOLD).fontSize(9.5).fillColor(BRAND.navy)
         .text(totalValue, x + w * 0.62, tY, { width: w * 0.38, align: 'right', lineBreak: false });
       return tY + 22;
     };
@@ -407,18 +410,17 @@ async function genPayslip() {
   // Payment details
   {
     const col2X = marginX + contentW / 2;
-    // No characterSpacing on any of these labels (fixes the old bug)
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+    doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
       .text('PAYMENT DETAILS', marginX, doc.y, { lineBreak: false });
     doc.y += 14;
-    doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+    doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
       .text('PAYMENT METHOD', marginX, doc.y, { lineBreak: false });
-    doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+    doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
       .text('ACCOUNT', col2X, doc.y, { lineBreak: false });
     doc.y += 12;
-    doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+    doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
       .text('Bank transfer', marginX, doc.y, { lineBreak: false });
-    doc.font('Helvetica-Bold').fontSize(10.5).fillColor(BRAND.navy)
+    doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
       .text('Zanaco / ****5678', col2X, doc.y, { lineBreak: false });
     doc.y += 22;
     doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y).lineWidth(0.5).strokeColor(BRAND.border).stroke();
@@ -431,8 +433,7 @@ async function genPayslip() {
     const ytdColW = contentW / 4;
     const ytdLblY = ytdY + 16;
     const ytdValY = ytdY + 29;
-    // No characterSpacing (fixes the old bug)
-    doc.font('Helvetica-Bold').fontSize(8).fillColor(BRAND.blue)
+    doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
       .text('YEAR TO DATE  /  THROUGH OCTOBER 2026', marginX, ytdY, { lineBreak: false });
     const ytdCols = [
       ['GROSS PAY', 15300 * 10],
@@ -442,12 +443,12 @@ async function genPayslip() {
     ];
     ytdCols.forEach(([lbl], i) => {
       const x = marginX + ytdColW * i;
-      doc.font('Helvetica').fontSize(7.5).fillColor(BRAND.muted)
+      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
         .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false });
     });
     ytdCols.forEach(([, val], i) => {
       const x = marginX + ytdColW * i;
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(BRAND.navy)
+      doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
         .text(`K ${fmt(val)}`, x, ytdValY, { width: ytdColW - 8, lineBreak: false });
     });
     doc.y = ytdValY + 26;

@@ -1,12 +1,11 @@
 const router = require('express').Router();
 const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
-const { authenticate, authorizeFinance } = require('../middleware/auth');
+const { authenticate, requirePermission } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 const { getStatutoryConfig, computePayrollItem } = require('../utils/payrollEngine');
 
-// All payroll endpoints require exact financial role slugs — no base_portal fallback.
-router.use(authenticate, authorizeFinance);
+router.use(authenticate);
 
 const QRCode = require('qrcode');
 const { getOrCreateIssuance } = require('../utils/documentIssuance');
@@ -21,7 +20,7 @@ const MONTH_NAMES = ['January','February','March','April','May','June',
 
 // ── Statutory config ──────────────────────────────────────────────────────────
 
-router.get('/statutory-config', async (req, res) => {
+router.get('/statutory-config', requirePermission('payroll.view'), async (req, res) => {
   try {
     const year = parseInt(req.query.year) || new Date().getFullYear();
     const config = await getStatutoryConfig(req.user.school_id, year);
@@ -29,7 +28,7 @@ router.get('/statutory-config', async (req, res) => {
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
-router.put('/statutory-config', async (req, res) => {
+router.put('/statutory-config', requirePermission('payroll.manage'), async (req, res) => {
   try {
     const { year, napsa_rate, napsa_ceiling, nhima_rate, paye_bands, notes } = req.body;
     if (!year || !napsa_rate || !napsa_ceiling || !Array.isArray(paye_bands)) {
@@ -51,7 +50,7 @@ router.put('/statutory-config', async (req, res) => {
 
 // ── List runs ─────────────────────────────────────────────────────────────────
 
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('payroll.view'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT pr.*, u.email as processed_by_email,
@@ -71,7 +70,7 @@ router.get('/', async (req, res) => {
 
 // ── Items for a run ───────────────────────────────────────────────────────────
 
-router.get('/:id/items', async (req, res) => {
+router.get('/:id/items', requirePermission('payroll.view'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT pi.*, s.first_name || ' ' || s.last_name as staff_name,
@@ -87,7 +86,7 @@ router.get('/:id/items', async (req, res) => {
 
 // ── Generate payroll ──────────────────────────────────────────────────────────
 
-router.post('/generate', async (req, res) => {
+router.post('/generate', requirePermission('payroll.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -199,7 +198,7 @@ router.post('/generate', async (req, res) => {
 
 // ── Payslip PDF ───────────────────────────────────────────────────────────────
 
-router.get('/items/:id/payslip.pdf', async (req, res) => {
+router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.download'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
@@ -512,7 +511,7 @@ router.get('/items/:id/payslip.pdf', async (req, res) => {
 
 // ── Approve run — atomically commits loan repayments ─────────────────────────
 
-router.put('/:id/approve', async (req, res) => {
+router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -602,7 +601,7 @@ router.put('/:id/approve', async (req, res) => {
 
 // ── Reverse approved run ──────────────────────────────────────────────────────
 
-router.post('/:id/reverse', async (req, res) => {
+router.post('/:id/reverse', requirePermission('payroll.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -693,7 +692,7 @@ const fmtAmt = (n) => {
   return v === 0 ? '—' : v.toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
-router.get('/:id/register.pdf', async (req, res) => {
+router.get('/:id/register.pdf', requirePermission('payroll.documents.download'), async (req, res) => {
   try {
     const runRes = await pool.query(`
       SELECT pr.*, sc.name as school_name, sc.address as school_address
@@ -894,7 +893,7 @@ router.get('/:id/register.pdf', async (req, res) => {
 
 // ── Payroll Register CSV ──────────────────────────────────────────────────────
 
-router.get('/:id/register.csv', async (req, res) => {
+router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, res) => {
   try {
     const runRes = await pool.query(
       'SELECT * FROM payroll_runs WHERE id=$1 AND school_id=$2',
@@ -956,7 +955,7 @@ router.get('/:id/register.csv', async (req, res) => {
 
 // ── Revoke payslip issuance ───────────────────────────────────────────────────
 
-router.post('/items/:id/revoke', async (req, res) => {
+router.post('/items/:id/revoke', requirePermission('payroll.manage'), async (req, res) => {
   try {
     const itemCheck = await pool.query(`
       SELECT pi.id FROM payroll_items pi

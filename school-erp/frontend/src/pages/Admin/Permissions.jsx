@@ -19,8 +19,8 @@ const MODULES = [
   { key: 'leave',           label: 'Leave',                 section: 'HR' },
   { key: 'staff_documents', label: 'Staff Documents',       section: 'HR' },
   { key: 'staff_records',   label: 'Conduct & Performance', section: 'HR' },
-  { key: 'fees',            label: 'Fee Management',        section: 'Accounts' },
-  { key: 'payroll',         label: 'Payroll',               section: 'Accounts' },
+  { key: 'fees',            label: 'Fee Management (nav)',  section: 'Accounts' },
+  { key: 'payroll',         label: 'Payroll (nav)',         section: 'Accounts' },
   { key: 'expenses',        label: 'Expenses',              section: 'Accounts' },
   { key: 'accounts',        label: 'Chart of Accounts / Journals / P&L', section: 'Accounts' },
   { key: 'zra',             label: 'Smart Invoice (ZRA)',   section: 'Accounts' },
@@ -29,8 +29,19 @@ const MODULES = [
   { key: 'admissions',      label: 'Admissions',            section: 'Admin' },
   { key: 'notices',         label: 'Notices',               section: 'Admin' },
   { key: 'calendar',        label: 'Calendar',              section: 'Admin' },
-  { key: 'reports',         label: 'Reports',               section: 'Admin' },
+  { key: 'reports',         label: 'Reports (nav)',         section: 'Admin' },
   { key: 'audit',           label: 'Audit Log',             section: 'Admin' },
+  // Fine-grained financial permissions
+  { key: 'fees.view',               label: 'View fees & invoices',        section: 'School Fees & Payments' },
+  { key: 'fees.documents.download', label: 'Download fee documents (PDF)',section: 'School Fees & Payments' },
+  { key: 'fees.payments.record',    label: 'Record payments',             section: 'School Fees & Payments' },
+  { key: 'fees.invoices.manage',    label: 'Manage invoices & structures', section: 'School Fees & Payments' },
+  { key: 'fees.transactions.reverse',label: 'Reverse transactions',       section: 'School Fees & Payments' },
+  { key: 'payroll.view',            label: 'View payroll runs',           section: 'Payroll & Staff Loans' },
+  { key: 'payroll.documents.download', label: 'Download payslips & registers', section: 'Payroll & Staff Loans' },
+  { key: 'payroll.manage',          label: 'Generate, approve & reverse payroll', section: 'Payroll & Staff Loans' },
+  { key: 'staff_loans.manage',      label: 'Manage staff loans',          section: 'Payroll & Staff Loans' },
+  { key: 'reports.financial',       label: 'Financial reports & accounts',section: 'Payroll & Staff Loans' },
 ]
 
 const sections = [...new Set(MODULES.map(m => m.section))]
@@ -43,9 +54,9 @@ export default function Permissions() {
   useEffect(() => {
     loadAllPerms()
     api.get('/roles').then(r => {
-      // Show non-admin, non-parent, non-student roles as configurable columns
+      // Include admin; exclude super_admin (always full access) and portal-only roles
       setRoles(r.data.filter(role =>
-        !['super_admin', 'admin'].includes(role.slug) &&
+        role.slug !== 'super_admin' &&
         !['parent', 'student'].includes(role.base_portal)
       ))
     }).catch(() => {})
@@ -79,8 +90,10 @@ export default function Permissions() {
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink)', margin: 0 }}>Role Permissions</h1>
         </div>
         <p style={{ color: 'var(--muted)', fontSize: 13, margin: 0 }}>
-          Control which modules each role can see. Admin and Super Admin always have full access.
-          Changes apply immediately. Create new roles under <strong>Manage Roles</strong>.
+          Control module access and fine-grained financial permissions per role.
+          Super Admin always has full access and is not shown here.
+          Changes take effect immediately — no re-login required.
+          Create new roles under <strong>Manage Roles</strong>.
         </p>
       </div>
 

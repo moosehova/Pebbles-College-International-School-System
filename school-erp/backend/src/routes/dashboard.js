@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorize, FINANCIAL_ROLES } = require('../middleware/auth');
+const { authenticate, authorize, checkFinancialPermission } = require('../middleware/auth');
 
 router.use(authenticate);
 
@@ -10,7 +10,7 @@ router.get('/admin', authorize('admin','super_admin'), async (req, res) => {
     const school_id = req.user.school_id;
     const today = new Date().toISOString().split('T')[0];
 
-    const canSeeFinancials = FINANCIAL_ROLES.includes(req.user.role);
+    const canSeeFinancials = await checkFinancialPermission(req, 'fees.view').catch(() => false);
 
     const baseQueries = [
       pool.query('SELECT COUNT(*) FILTER (WHERE is_active) as total, COUNT(*) FILTER (WHERE is_active) as active FROM students WHERE school_id=$1', [school_id]),

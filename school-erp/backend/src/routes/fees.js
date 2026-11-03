@@ -3,7 +3,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const pool = require('../config/database');
-const { authenticate, authorize, requireStudentAccess, authorizeFinance, requireFinancialStudentAccess, FINANCIAL_ROLES } = require('../middleware/auth');
+const { authenticate, authorize, requireStudentAccess, requireFinancialStudentAccess, requirePermission, checkFinancialPermission } = require('../middleware/auth');
 const zra = require('../services/zraService');
 const { logAudit } = require('../utils/auditLog');
 const { sendMail } = require('../utils/mailer');
@@ -48,7 +48,7 @@ const csvCell = (v) => {
 };
 
 // GET /api/fees/summary — school-wide fee summary
-router.get('/summary', authorizeFinance, async (req, res) => {
+router.get('/summary', requirePermission('fees.view'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT
@@ -145,7 +145,7 @@ router.get('/family', authorize('parent'), async (req, res) => {
 });
 
 // GET /api/fees/invoices?status=unpaid,partial,paid — list all invoices for the school
-router.get('/invoices', authorizeFinance, async (req, res) => {
+router.get('/invoices', requirePermission('fees.view'), async (req, res) => {
   try {
     const { status } = req.query; // comma-separated statuses, default unpaid+partial
     const statuses = status ? status.split(',') : ['unpaid', 'partial'];
@@ -198,7 +198,7 @@ router.get('/student/:id', requireFinancialStudentAccess(), async (req, res) => 
 // Accepts either:
 //   items: [{description, amount}]  — multi-line invoice (preferred)
 //   fee_type + amount_due           — legacy single-line
-router.post('/invoice', authorizeFinance, async (req, res) => {
+router.post('/invoice', requirePermission('fees.invoices.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -240,7 +240,7 @@ router.post('/invoice', authorizeFinance, async (req, res) => {
 });
 
 // GET /api/fees/invoice/:id/items — fetch line items for an invoice
-router.get('/invoice/:id/items', authorizeFinance, async (req, res) => {
+router.get('/invoice/:id/items', requirePermission('fees.view'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fii.* FROM fee_invoice_items fii
@@ -256,7 +256,7 @@ router.get('/invoice/:id/items', authorizeFinance, async (req, res) => {
 });
 
 // PUT /api/fees/invoice/:id — edit invoice fields and/or line items
-router.put('/invoice/:id', authorizeFinance, async (req, res) => {
+router.put('/invoice/:id', requirePermission('fees.invoices.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -307,12 +307,9 @@ router.put('/invoice/:id', authorizeFinance, async (req, res) => {
 });
 
 // GET /api/fees/invoice/:id/pdf — generate professional invoice PDF
-// Finance/admin/super_admin, or a parent whose linked child owns this invoice.
+// Users with fees.documents.download permission (also requires fees.view), or a linked parent.
 router.get('/invoice/:id/pdf', async (req, res) => {
   const { role } = req.user;
-  if (!FINANCIAL_ROLES.includes(role) && role !== 'parent') {
-    return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
-  }
   if (role === 'parent') {
     try {
       const linkCheck = await pool.query(`
@@ -324,6 +321,11 @@ router.get('/invoice/:id/pdf', async (req, res) => {
       `, [req.params.id, req.user.school_id, req.user.id]);
       if (!linkCheck.rows[0]) return res.status(403).json({ error: 'Not permitted' });
     } catch (err) { return res.status(500).json({ error: 'Server error' }); }
+  } else {
+    try {
+      const allowed = await checkFinancialPermission(req, 'fees.documents.download');
+      if (!allowed) return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
+    } catch (err) { return res.status(403).json({ error: 'Financial access restricted to authorised roles' }); }
   }
   try {
     const invRes = await pool.query(`
@@ -498,7 +500,7 @@ router.get('/invoice/:id/pdf', async (req, res) => {
 });
 
 // POST /api/fees/bulk-generate — generate invoices for all enrolled students in a grade (skips existing)
-router.post('/bulk-generate', authorizeFinance, async (req, res) => {
+router.post('/bulk-generate', requirePermission('fees.invoices.manage'), async (req, res) => {
   try {
     const { grade_level_id, term_id, fee_type, amount_due, due_date } = req.body;
     if (!fee_type || !amount_due) return res.status(400).json({ error: 'fee_type and amount_due are required' });
@@ -543,7 +545,7 @@ router.post('/bulk-generate', authorizeFinance, async (req, res) => {
 });
 
 // POST /api/fees/invoice/:id/notify — send invoice reminder via email + WhatsApp to parent(s)
-router.post('/invoice/:id/notify', authorizeFinance, async (req, res) => {
+router.post('/invoice/:id/notify', requirePermission('fees.invoices.manage'), async (req, res) => {
   try {
     // Load invoice + student + school (including bank details for the message)
     const invRes = await pool.query(`
@@ -660,7 +662,7 @@ router.post('/invoice/:id/notify', authorizeFinance, async (req, res) => {
 });
 
 // POST /api/fees/payment — record a payment
-router.post('/payment', authorizeFinance, async (req, res) => {
+router.post('/payment', requirePermission('fees.payments.record'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -747,7 +749,7 @@ router.post('/payment', authorizeFinance, async (req, res) => {
 });
 
 // POST /api/fees/payments/:id/zra-resync — retry ZRA submission for a payment
-router.post('/payments/:id/zra-resync', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+router.post('/payments/:id/zra-resync', requirePermission('fees.payments.record'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fp.*, s.first_name, s.last_name, s.school_id, fi.fee_type
@@ -770,7 +772,7 @@ router.post('/payments/:id/zra-resync', authorize('admin', 'super_admin', 'finan
 });
 
 // GET /api/fees/payments — recent payments
-router.get('/payments', authorizeFinance, async (req, res) => {
+router.get('/payments', requirePermission('fees.view'), async (req, res) => {
   try {
     const { limit = 20, page = 1 } = req.query;
     const offset = (page - 1) * limit;
@@ -791,7 +793,7 @@ router.get('/payments', authorizeFinance, async (req, res) => {
 });
 
 // GET /api/fees/payments/export.csv
-router.get('/payments/export.csv', authorizeFinance, async (req, res) => {
+router.get('/payments/export.csv', requirePermission('fees.view'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fp.payment_date, s.student_number, s.first_name, s.last_name,
@@ -842,18 +844,20 @@ router.get('/payments/:id/receipt.pdf', async (req, res) => {
     const p = result.rows[0];
     if (!p) return res.status(404).json({ error: 'Payment not found' });
 
-    if (!['admin', 'super_admin', 'finance'].includes(req.user.role)) {
-      if (req.user.role === 'student') {
-        if (p.student_user_id !== req.user.id) return res.status(403).json({ error: 'Not permitted' });
-      } else if (req.user.role === 'parent') {
-        const linkRes = await pool.query(`
-          SELECT 1 FROM parents pa JOIN parent_student_links psl ON psl.parent_id = pa.id
-          WHERE pa.user_id = $1 AND psl.student_id = $2
-        `, [req.user.id, p.student_id]);
-        if (!linkRes.rows[0]) return res.status(403).json({ error: 'Not permitted' });
-      } else {
-        return res.status(403).json({ error: 'Not permitted' });
-      }
+    const { role } = req.user;
+    if (role === 'student') {
+      if (p.student_user_id !== req.user.id) return res.status(403).json({ error: 'Not permitted' });
+    } else if (role === 'parent') {
+      const linkRes = await pool.query(`
+        SELECT 1 FROM parents pa JOIN parent_student_links psl ON psl.parent_id = pa.id
+        WHERE pa.user_id = $1 AND psl.student_id = $2
+      `, [req.user.id, p.student_id]);
+      if (!linkRes.rows[0]) return res.status(403).json({ error: 'Not permitted' });
+    } else {
+      try {
+        const allowed = await checkFinancialPermission(req, 'fees.documents.download');
+        if (!allowed) return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
+      } catch (err) { return res.status(403).json({ error: 'Financial access restricted to authorised roles' }); }
     }
 
     // Auto-generate system numbers from UUIDs (no DB migration needed)
@@ -1227,7 +1231,7 @@ router.get('/student/:id/statement.pdf', requireFinancialStudentAccess(), async 
 });
 
 // GET /api/fees/structures
-router.get('/structures', authorizeFinance, async (req, res) => {
+router.get('/structures', requirePermission('fees.view'), async (req, res) => {
   try {
     const result = await pool.query(`
       SELECT fs.*, gl.name as grade_name, t.name as term_name
@@ -1243,7 +1247,7 @@ router.get('/structures', authorizeFinance, async (req, res) => {
 });
 
 // POST /api/fees/structures
-router.post('/structures', authorizeFinance, async (req, res) => {
+router.post('/structures', requirePermission('fees.invoices.manage'), async (req, res) => {
   try {
     const { grade_level_id, term_id, fee_type, amount, is_mandatory } = req.body;
     const result = await pool.query(`
@@ -1257,7 +1261,7 @@ router.post('/structures', authorizeFinance, async (req, res) => {
 });
 
 // PUT /api/fees/structures/:id — edit a fee structure
-router.put('/structures/:id', authorizeFinance, async (req, res) => {
+router.put('/structures/:id', requirePermission('fees.invoices.manage'), async (req, res) => {
   const { fee_type, amount } = req.body;
   if (!fee_type && !amount) return res.status(400).json({ error: 'Provide fee_type or amount to update' });
   try {
@@ -1276,7 +1280,7 @@ router.put('/structures/:id', authorizeFinance, async (req, res) => {
 });
 
 // DELETE /api/fees/structures/:id — remove a fee structure entry
-router.delete('/structures/:id', authorizeFinance, async (req, res) => {
+router.delete('/structures/:id', requirePermission('fees.invoices.manage'), async (req, res) => {
   try {
     const result = await pool.query(
       'DELETE FROM fee_structures WHERE id = $1 AND school_id = $2 RETURNING id',
@@ -1291,7 +1295,7 @@ router.delete('/structures/:id', authorizeFinance, async (req, res) => {
 });
 
 // DELETE /api/fees/invoice/:id — delete an unpaid invoice (no payments may exist)
-router.delete('/invoice/:id', authorize('admin','super_admin'), async (req, res) => {
+router.delete('/invoice/:id', requirePermission('fees.invoices.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1325,7 +1329,7 @@ router.delete('/invoice/:id', authorize('admin','super_admin'), async (req, res)
 });
 
 // DELETE /api/fees/payments/:id — reverse/delete a payment and correct the invoice balance
-router.delete('/payments/:id', authorize('admin','super_admin'), async (req, res) => {
+router.delete('/payments/:id', requirePermission('fees.transactions.reverse'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1370,7 +1374,7 @@ router.delete('/payments/:id', authorize('admin','super_admin'), async (req, res
 });
 
 // GET /api/fees/parents/search?q= — find parents in this school by name
-router.get('/parents/search', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+router.get('/parents/search', requirePermission('fees.view'), async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
     const result = await pool.query(`
@@ -1393,7 +1397,7 @@ router.get('/parents/search', authorize('admin', 'super_admin', 'finance'), asyn
 });
 
 // GET /api/fees/family/:parentId/pdf — period-based account statement for all children of a parent
-router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+router.get('/family/:parentId/pdf', requirePermission('fees.documents.download'), async (req, res) => {
   try {
     const { from, to } = req.query;
     const fromDate = from || null;
@@ -1639,7 +1643,7 @@ router.get('/family/:parentId/pdf', authorize('admin', 'super_admin', 'finance')
 });
 
 // POST /api/fees/bulk-remind — send reminders to all parents with outstanding invoices
-router.post('/bulk-remind', authorize('admin', 'super_admin', 'finance'), async (req, res) => {
+router.post('/bulk-remind', requirePermission('fees.invoices.manage'), async (req, res) => {
   try {
     // Find all outstanding invoices with parent contact info, grouped by student
     const invoicesRes = await pool.query(`

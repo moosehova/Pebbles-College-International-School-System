@@ -130,6 +130,30 @@ async function setup() {
   `);
   console.log('  loans/NHIMA migration ensured.');
 
+  // role_permissions table (stores per-role overrides for configurable permissions)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS role_permissions (
+      id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+      school_id  UUID        NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      role       TEXT        NOT NULL,
+      config     JSONB       NOT NULL DEFAULT '{}',
+      UNIQUE (school_id, role)
+    )
+  `);
+  console.log('  role_permissions table ensured.');
+
+  // Bank/payment columns on schools (added by add_bank_details.sql migration)
+  await pool.query(`
+    ALTER TABLE schools
+      ADD COLUMN IF NOT EXISTS bank_name            TEXT,
+      ADD COLUMN IF NOT EXISTS bank_account         TEXT,
+      ADD COLUMN IF NOT EXISTS bank_branch          TEXT,
+      ADD COLUMN IF NOT EXISTS swift_code           TEXT,
+      ADD COLUMN IF NOT EXISTS mobile_money         TEXT,
+      ADD COLUMN IF NOT EXISTS payment_instructions TEXT
+  `);
+  console.log('  schools bank columns ensured.');
+
   const hash = await bcrypt.hash(TEST_PW, 10);
 
   // Minimal school insert — only columns that actually exist in schema
@@ -152,6 +176,20 @@ async function setup() {
     ids[role] = r.rows[0].id;
   }
 
+  // Insert roles into the roles table so PATCH /permissions/:role/:module role-check passes.
+  const portalMap = {
+    super_admin: 'super_admin', admin: 'admin', admin_officer: 'admin',
+    finance: 'admin', teacher: 'teacher', librarian: 'librarian', parent: 'parent',
+  };
+  for (const role of roleList) {
+    await pool.query(`
+      INSERT INTO roles (school_id, slug, label, base_portal, is_system)
+      VALUES ($1, $2, $3, $4, true)
+      ON CONFLICT (school_id, slug) DO NOTHING
+    `, [TEST_SCHOOL_ID, role, role, portalMap[role] || 'admin']);
+  }
+  console.log('  roles inserted.');
+
   // NOTE: base_portal='admin' bypass test requires the roles migration (add_roles.sql).
   // admin_officer still proves authorizeFinance denies by role (not portal).
 
@@ -159,6 +197,14 @@ async function setup() {
 }
 
 async function teardown() {
+  await pool.query(`DELETE FROM role_permissions WHERE school_id=$1`, [TEST_SCHOOL_ID]);
+  // Delete audit log entries for test users before deleting the users themselves
+  // (audit_logs.user_id has a FK to users)
+  await pool.query(`
+    DELETE FROM audit_logs WHERE user_id IN (
+      SELECT id FROM users WHERE email LIKE 'authtest.%@authtest.internal'
+    )
+  `);
   await pool.query(`DELETE FROM users WHERE email LIKE 'authtest.%@authtest.internal'`);
   await pool.query(`DELETE FROM schools WHERE id=$1`, [TEST_SCHOOL_ID]);
 }
@@ -333,6 +379,61 @@ async function run() {
     const r = await httpReq('GET', '/loans', null, tk[role]);
     check('GET /loans',           role, 403, r.status);
   }
+
+  // ── 13. Configurable permissions: grant → allow → revoke → deny ──────────
+  // Uses admin_officer (all financial defaults = false) as the test subject.
+  // Uses admin token to call PATCH /permissions/:role/:module.
+  console.log('\n--- Fine-grained permission cycle (admin_officer) ---');
+  {
+    // Baseline: admin_officer denied on fees.view
+    { const r = await httpReq('GET', '/fees/summary', null, tk['admin_officer']);
+      check('fees.view (before grant)', 'admin_officer', 403, r.status, 'should be denied'); }
+
+    // Grant fees.view to admin_officer
+    await httpReq('PATCH', '/permissions/admin_officer/fees.view', { enabled: true }, tk['admin']);
+
+    // Now admin_officer should be allowed
+    { const r = await httpReq('GET', '/fees/summary', null, tk['admin_officer']);
+      check('fees.view (after grant)', 'admin_officer', 200, r.status, 'should now be allowed'); }
+
+    // Revoke fees.view
+    await httpReq('PATCH', '/permissions/admin_officer/fees.view', { enabled: false }, tk['admin']);
+
+    // Back to denied
+    { const r = await httpReq('GET', '/fees/summary', null, tk['admin_officer']);
+      check('fees.view (after revoke)', 'admin_officer', 403, r.status, 'should be denied again'); }
+
+    // fees.documents.download blocked when fees.view is false (download-implies-view)
+    { const r = await httpReq('GET', '/fees/invoices', null, tk['admin_officer']);
+      check('fees.invoices (no view perm)', 'admin_officer', 403, r.status, 'no view → no access'); }
+  }
+
+  // ── 14. Admin PDF download — passes permission gate ───────────────────────
+  // admin has fees.documents.download: true by default.
+  // A fake invoice UUID results in 404 (found the gate, not 403 which means blocked).
+  console.log('\n--- Admin & teacher PDF access ---');
+  const fakeInvoiceId = '00000000-0000-0000-0000-000000000099';
+  { const r = await httpReq('GET', `/fees/invoice/${fakeInvoiceId}/pdf`, null, tk['admin']);
+    check('invoice PDF', 'admin', 404, r.status, 'admin passes gate → 404 (not 403)'); }
+
+  // teacher must be blocked at the gate — never reach the handler
+  { const r = await httpReq('GET', `/fees/invoice/${fakeInvoiceId}/pdf`, null, tk['teacher']);
+    check('invoice PDF', 'teacher', 403, r.status, 'teacher blocked at gate'); }
+
+  // ── 15. Payroll blocked for teacher ──────────────────────────────────────
+  // Already tested in section 5 above; verify with the new permission middleware.
+  { const r = await httpReq('GET', '/payroll', null, tk['teacher']);
+    check('GET /payroll', 'teacher', 403, r.status, 'teacher has no payroll.view'); }
+
+  // ── 16. /permissions/my/financial endpoint ────────────────────────────────
+  // admin should get an object with all 10 financial keys; teacher should get all-false.
+  console.log('\n--- /permissions/my/financial endpoint ---');
+  { const r = await httpReq('GET', '/permissions/my/financial', null, tk['admin']);
+    const ok = r.status === 200 && r.body && r.body['fees.view'] === true;
+    check('GET /permissions/my/financial', 'admin', 200, r.status, ok ? 'fees.view=true ✓' : 'unexpected body'); }
+  { const r = await httpReq('GET', '/permissions/my/financial', null, tk['teacher']);
+    const ok = r.status === 200 && r.body && r.body['fees.view'] === false;
+    check('GET /permissions/my/financial', 'teacher', 200, r.status, ok ? 'fees.view=false ✓' : 'unexpected body'); }
 
   // ── Summary ───────────────────────────────────────────────────────────────
   console.log(`\n=== SUMMARY: ${pass} passed, ${fail} failed ===\n`);

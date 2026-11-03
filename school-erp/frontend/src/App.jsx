@@ -5,7 +5,7 @@ import { SplashScreen } from '@capacitor/splash-screen'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { PdfPreviewProvider } from './context/PdfPreviewContext'
 import { ConfirmProvider } from './context/ConfirmContext'
-import { PermissionsProvider } from './context/PermissionsContext'
+import { PermissionsProvider, usePermissions } from './context/PermissionsContext'
 import Layout from './components/Shared/Layout'
 import UpdateBanner from './components/UpdateBanner'
 import ErrorBoundary from './components/Shared/ErrorBoundary'
@@ -122,15 +122,15 @@ function ProtectedRoute({ children, roles }) {
   return children
 }
 
-// Only the three canonical financial roles — no base_portal fallback.
-// Custom roles with base_portal='admin' are redirected to the admin dashboard.
-const FINANCE_ROLES = ['finance', 'admin', 'super_admin']
-
-function FinanceRoute({ children }) {
+// Protects a financial route with a fine-grained permission key.
+// Renders null while auth or permissions are loading (fail closed — no premature redirect).
+function FinanceRoute({ children, perm }) {
   const { user, loading } = useAuth()
+  const { canFinance, financialPerms } = usePermissions()
   if (loading) return null
   if (!user) return <Navigate to="/login" replace />
-  if (!FINANCE_ROLES.includes(user.role)) return <Navigate to="/admin" replace />
+  if (financialPerms === undefined) return null // still loading — wait before deciding
+  if (!canFinance(perm)) return <Navigate to="/admin" replace />
   return children
 }
 
@@ -169,9 +169,9 @@ function AllRoutes() {
         <Route path="students/:id" element={<StudentProfile />} />
         <Route path="staff" element={<Staff />} />
         <Route path="staff/:id" element={<StaffProfile />} />
-        <Route path="fees"               element={<FinanceRoute><Fees /></FinanceRoute>} />
-        <Route path="payroll"            element={<FinanceRoute><Payroll /></FinanceRoute>} />
-        <Route path="loans"              element={<FinanceRoute><Loans /></FinanceRoute>} />
+        <Route path="fees"               element={<FinanceRoute perm="fees.view"><Fees /></FinanceRoute>} />
+        <Route path="payroll"            element={<FinanceRoute perm="payroll.view"><Payroll /></FinanceRoute>} />
+        <Route path="loans"              element={<FinanceRoute perm="staff_loans.manage"><Loans /></FinanceRoute>} />
         <Route path="admissions" element={<Admissions />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="grades" element={<Grades />} />
@@ -187,11 +187,11 @@ function AllRoutes() {
         <Route path="leave" element={<Leave />} />
         <Route path="staff-documents" element={<StaffDocuments />} />
         <Route path="staff-records" element={<StaffRecords />} />
-        <Route path="expenses"           element={<FinanceRoute><Expenses /></FinanceRoute>} />
-        <Route path="chart-of-accounts"  element={<FinanceRoute><ChartOfAccounts /></FinanceRoute>} />
-        <Route path="journal-entries"    element={<FinanceRoute><JournalEntries /></FinanceRoute>} />
-        <Route path="income-expenditure" element={<FinanceRoute><IncomeExpenditure /></FinanceRoute>} />
-        <Route path="zra-smart-invoice"  element={<FinanceRoute><ZraSmartInvoice /></FinanceRoute>} />
+        <Route path="expenses"           element={<FinanceRoute perm="reports.financial"><Expenses /></FinanceRoute>} />
+        <Route path="chart-of-accounts"  element={<FinanceRoute perm="reports.financial"><ChartOfAccounts /></FinanceRoute>} />
+        <Route path="journal-entries"    element={<FinanceRoute perm="reports.financial"><JournalEntries /></FinanceRoute>} />
+        <Route path="income-expenditure" element={<FinanceRoute perm="reports.financial"><IncomeExpenditure /></FinanceRoute>} />
+        <Route path="zra-smart-invoice"  element={<FinanceRoute perm="reports.financial"><ZraSmartInvoice /></FinanceRoute>} />
         <Route path="kiosk-setup" element={<KioskSetup />} />
         <Route path="oshc" element={<AdminOshc />} />
         <Route path="audit-log" element={<AuditLog />} />

@@ -1,10 +1,10 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorize, authorizeFinance } = require('../middleware/auth');
+const { authenticate, authorize, requirePermission } = require('../middleware/auth');
 const zra = require('../services/zraService');
 
 router.use(authenticate);
-router.use(authorizeFinance);
+router.use(requirePermission('reports.financial'));
 
 // GET /api/zra/status — configuration + initialization state for this school
 router.get('/status', async (req, res) => {

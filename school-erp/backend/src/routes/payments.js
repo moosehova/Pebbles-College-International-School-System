@@ -1,13 +1,16 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorizeFinance, FINANCIAL_ROLES } = require('../middleware/auth');
+const { authenticate, requirePermission, checkFinancialPermission } = require('../middleware/auth');
 
-// Deny staff who are not financial roles or parents — teachers, librarians,
-// admin_officers must never be able to trigger or view payment flows.
-function requirePaymentAccess(req, res, next) {
-  if (FINANCIAL_ROLES.includes(req.user.role) || req.user.role === 'parent') return next();
+// Deny staff who are not authorised for payment recording or parents.
+// Teachers, librarians, admin_officers must never trigger or view payment flows.
+const requirePaymentAccess = async (req, res, next) => {
+  if (req.user.role === 'parent') return next();
+  try {
+    if (await checkFinancialPermission(req, 'fees.payments.record')) return next();
+  } catch (_) { /* fall through to deny */ }
   return res.status(403).json({ error: 'Not permitted' });
-}
+};
 const lencoSandbox = require('../services/payments/lencoSandbox');
 
 router.use(authenticate);
@@ -107,7 +110,8 @@ router.get('/lenco/status/:id', requirePaymentAccess, async (req, res) => {
     );
     const tx = result.rows[0];
     if (!tx) return res.status(404).json({ error: 'Transaction not found' });
-    if (!FINANCIAL_ROLES.includes(req.user.role) && tx.initiated_by !== req.user.id) {
+    const canViewAll = await checkFinancialPermission(req, 'fees.payments.record').catch(() => false);
+    if (!canViewAll && tx.initiated_by !== req.user.id) {
       return res.status(403).json({ error: 'Not permitted' });
     }
     res.json(tx);
@@ -334,7 +338,7 @@ router.post('/lenco/card/verify', requirePaymentAccess, async (req, res) => {
 });
 
 // GET /api/payments/lenco/collections — proxy to Lenco API for admin reconciliation
-router.get('/lenco/collections', authorizeFinance, async (req, res) => {
+router.get('/lenco/collections', requirePermission('fees.view'), async (req, res) => {
   try {
     const apiKey = process.env.LENCO_API_KEY;
     if (!apiKey) return res.status(503).json({ error: 'Lenco API key not configured' });

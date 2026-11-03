@@ -3,6 +3,89 @@ const pool = require('../config/database');
 
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
+// Fine-grained financial permission keys
+const FINANCIAL_KEYS = [
+  'fees.view', 'fees.documents.download', 'fees.payments.record',
+  'fees.invoices.manage', 'fees.transactions.reverse',
+  'payroll.view', 'payroll.documents.download', 'payroll.manage',
+  'staff_loans.manage', 'reports.financial',
+];
+
+// Per-role defaults for financial permissions.
+// super_admin always bypasses the DB check entirely.
+// admin and finance default to full financial access.
+// All other built-in roles default to no financial access.
+const FINANCIAL_DEFAULTS = {
+  admin: {
+    'fees.view': true, 'fees.documents.download': true, 'fees.payments.record': true,
+    'fees.invoices.manage': true, 'fees.transactions.reverse': true,
+    'payroll.view': true, 'payroll.documents.download': true, 'payroll.manage': true,
+    'staff_loans.manage': true, 'reports.financial': true,
+  },
+  finance: {
+    'fees.view': true, 'fees.documents.download': true, 'fees.payments.record': true,
+    'fees.invoices.manage': true, 'fees.transactions.reverse': true,
+    'payroll.view': true, 'payroll.documents.download': true, 'payroll.manage': true,
+    'staff_loans.manage': true, 'reports.financial': true,
+  },
+  admin_officer: {
+    'fees.view': false, 'fees.documents.download': false, 'fees.payments.record': false,
+    'fees.invoices.manage': false, 'fees.transactions.reverse': false,
+    'payroll.view': false, 'payroll.documents.download': false, 'payroll.manage': false,
+    'staff_loans.manage': false, 'reports.financial': false,
+  },
+  teacher: {
+    'fees.view': false, 'fees.documents.download': false, 'fees.payments.record': false,
+    'fees.invoices.manage': false, 'fees.transactions.reverse': false,
+    'payroll.view': false, 'payroll.documents.download': false, 'payroll.manage': false,
+    'staff_loans.manage': false, 'reports.financial': false,
+  },
+  librarian: {
+    'fees.view': false, 'fees.documents.download': false, 'fees.payments.record': false,
+    'fees.invoices.manage': false, 'fees.transactions.reverse': false,
+    'payroll.view': false, 'payroll.documents.download': false, 'payroll.manage': false,
+    'staff_loans.manage': false, 'reports.financial': false,
+  },
+  driver: {
+    'fees.view': false, 'fees.documents.download': false, 'fees.payments.record': false,
+    'fees.invoices.manage': false, 'fees.transactions.reverse': false,
+    'payroll.view': false, 'payroll.documents.download': false, 'payroll.manage': false,
+    'staff_loans.manage': false, 'reports.financial': false,
+  },
+};
+
+// Resolves whether the calling user has a specific financial permission.
+// Returns true/false. Throws on DB error (caller should handle as 403).
+async function checkFinancialPermission(req, key) {
+  const { role, school_id } = req.user;
+  if (role === 'super_admin') return true;
+  const defaults = FINANCIAL_DEFAULTS[role] || {};
+  const row = await pool.query(
+    'SELECT config FROM role_permissions WHERE school_id=$1 AND role=$2',
+    [school_id, role]
+  );
+  const stored = row.rows[0]?.config || {};
+  const effective = { ...defaults, ...stored };
+
+  // Download implies the corresponding view permission
+  if (key === 'fees.documents.download' && effective['fees.view'] !== true) return false;
+  if (key === 'payroll.documents.download' && effective['payroll.view'] !== true) return false;
+
+  return effective[key] === true;
+}
+
+// Middleware factory: checks a single financial permission key.
+// super_admin always passes. All others hit the DB — fail closed on error.
+const requirePermission = (key) => async (req, res, next) => {
+  try {
+    if (await checkFinancialPermission(req, key)) return next();
+    return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
+  } catch (err) {
+    console.error('requirePermission error:', err.message);
+    return res.status(403).json({ error: 'Financial access restricted to authorised roles' });
+  }
+};
+
 const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
@@ -114,4 +197,8 @@ const requireStudentAccess = (paramName = 'id') => async (req, res, next) => {
   }
 };
 
-module.exports = { authenticate, authorize, requireStudentAccess, authorizeFinance, requireFinancialStudentAccess, FINANCIAL_ROLES };
+module.exports = {
+  authenticate, authorize, requireStudentAccess,
+  authorizeFinance, requireFinancialStudentAccess, FINANCIAL_ROLES,
+  requirePermission, checkFinancialPermission, FINANCIAL_DEFAULTS, FINANCIAL_KEYS,
+};

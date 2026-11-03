@@ -1,9 +1,9 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorizeFinance } = require('../middleware/auth');
+const { authenticate, requirePermission } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 
-router.use(authenticate, authorizeFinance);
+router.use(authenticate, requirePermission('staff_loans.manage'));
 
 // GET /api/loans — list all loans for the school
 router.get('/', async (req, res) => {

@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const pool = require('../config/database');
-const { authenticate, authorize, requireStudentAccess, FINANCIAL_ROLES } = require('../middleware/auth');
+const { authenticate, authorize, requireStudentAccess, checkFinancialPermission } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 
 router.use(authenticate);
@@ -10,7 +10,7 @@ router.get('/', async (req, res) => {
   try {
     const { search, grade, status, class_id, page = 1, limit = 20 } = req.query;
     const offset = (page - 1) * limit;
-    const canSeeBalance = FINANCIAL_ROLES.includes(req.user.role);
+    const canSeeBalance = await checkFinancialPermission(req, 'fees.view').catch(() => false);
     let query = `
       SELECT s.*, gl.name as grade_name, c.name as class_name,
              u.email, u.is_active as portal_active
@@ -372,7 +372,7 @@ router.get('/:id/profile', requireStudentAccess(), async (req, res) => {
     const student = studentRes.rows[0];
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    const canSeeFees = FINANCIAL_ROLES.includes(req.user.role);
+    const canSeeFees = await checkFinancialPermission(req, 'fees.view').catch(() => false);
 
     const [parents, attendance, grades, transport, feesData] = await Promise.all([
       pool.query(`SELECT p.*, psl.relationship, psl.is_primary FROM parents p JOIN parent_student_links psl ON psl.parent_id = p.id WHERE psl.student_id = $1`, [id]),

@@ -230,8 +230,7 @@ function LoanDetail({ loanId, onClose, onRefresh }) {
   );
   if (!loan) return null;
 
-  const l = loan.loan;
-  const ledger = loan.ledger || [];
+  const { ledger = [], ...l } = loan;
 
   return (
     <Modal title={`${l.loan_type === 'salary_advance' ? 'Salary Advance' : 'Staff Loan'} — ${l.staff_name || ''}`} onClose={onClose}>

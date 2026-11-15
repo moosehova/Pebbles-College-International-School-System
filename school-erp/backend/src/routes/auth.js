@@ -254,7 +254,12 @@ router.post('/reset-password', [
     }
 
     const hash = await bcrypt.hash(new_password, 10);
-    await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, reset.user_id]);
+    // Invalidate all previously issued tokens by marking a cutoff timestamp.
+    // The authenticate middleware rejects any JWT whose iat is before this value.
+    await client.query(
+      'UPDATE users SET password_hash = $1, tokens_valid_after = NOW() WHERE id = $2',
+      [hash, reset.user_id]
+    );
     await client.query('UPDATE password_resets SET used_at = NOW() WHERE id = $1', [reset.id]);
 
     await client.query('COMMIT');

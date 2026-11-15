@@ -1,4 +1,4 @@
-const { app, loginAsAdmin, extractCookie } = require('./helpers');
+const { app, loginAsAdmin, extractCookie, waitForMigrations } = require('./helpers');
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const pool = require('../src/config/database');
@@ -8,6 +8,7 @@ let unverifiedUserId = null;
 // Create an unverified test account directly in the DB for auth barrier tests.
 // Uses only columns that exist in the base schema (no migration-added columns).
 beforeAll(async () => {
+  await waitForMigrations(); // ensure roles and other migration-added tables exist
   const schoolRes = await pool.query('SELECT id FROM schools LIMIT 1');
   if (!schoolRes.rows[0]) return;
   const schoolId = schoolRes.rows[0].id;
@@ -39,10 +40,15 @@ describe('auth', () => {
     expect(res.status).toBe(401);
   });
 
-  test('logs in with the seeded demo credentials and does not leak the JWT in the response body', async () => {
+  test('logs in with the seeded demo credentials and uses dual-delivery JWT', async () => {
     const res = await request(app).post('/api/auth/login').send({ email: 'admin@pebblescollege.edu.zm', password: 'Admin@1234' });
     expect(res.status).toBe(200);
-    expect(res.body.token).toBeUndefined();
+    // JWT is returned in both the response body AND an httpOnly cookie.
+    // Vercel's edge proxy strips Set-Cookie from external backend responses,
+    // so web clients (ERP, parent portal) store the body token in localStorage
+    // and send it as Bearer.  The cookie supports same-origin / native flows.
+    expect(res.body.token).toBeDefined();
+    expect(typeof res.body.token).toBe('string');
     expect(res.body.user.email).toBe('admin@pebblescollege.edu.zm');
     expect(extractCookie(res, 'token')).toBeTruthy();
     expect(extractCookie(res, 'csrfToken')).toBeTruthy();

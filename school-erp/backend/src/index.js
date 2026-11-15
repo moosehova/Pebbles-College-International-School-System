@@ -45,8 +45,8 @@ const healthRoutes = require('./routes/health');
 const portalRoutes = require('./routes/portal');
 const chatRoutes = require('./routes/chat');
 
-const seedHolidays   = require('./utils/seedHolidays');
-const runMigrations  = require('./utils/runMigrations');
+const seedHolidays      = require('./utils/seedHolidays');
+const startMigrations   = require('./utils/runMigrations');
 
 const app = express();
 
@@ -171,7 +171,7 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {
-  runMigrations()
+  startMigrations()
     .then(() => {
       app.listen(PORT, () => {
         console.log(`School ERP API running on port ${PORT}`);
@@ -183,8 +183,9 @@ if (require.main === module) {
       process.exit(1);
     });
 } else {
-  // Serverless cold start: run migrations then seed (non-blocking for Vercel)
-  runMigrations().catch(err => console.error('[migrations]', err.message));
+  // Serverless / test: start migrations non-blocking; test helpers can await
+  // the singleton promise via startMigrations() to ensure completion.
+  startMigrations().catch(err => console.error('[migrations]', err.message));
   seedHolidays();
 }
 

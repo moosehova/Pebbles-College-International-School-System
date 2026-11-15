@@ -22,7 +22,13 @@ const MIGRATION_FILES = [
   'add_oshc.sql',
   'fix_payroll_types_and_loans.sql',
   'add_admissions_v1_schema.sql',
+  'add_book_loans_condition.sql',
+  'add_token_revocation.sql',
+  'add_admissions_extra_fields.sql',
 ];
+
+// Singleton promise — subsequent callers (e.g. test suites) await the same run.
+let _promise = null;
 
 async function runMigrations() {
   const client = await pool.connect();
@@ -63,4 +69,13 @@ async function runMigrations() {
   }
 }
 
-module.exports = runMigrations;
+// Returns a promise that resolves when all migrations are done.
+// Calling this multiple times returns the same promise (idempotent for callers
+// such as test helpers that want to await completion without triggering a second run).
+function startMigrations() {
+  if (!_promise) _promise = runMigrations();
+  return _promise;
+}
+
+module.exports = startMigrations;
+module.exports.startMigrations = startMigrations;

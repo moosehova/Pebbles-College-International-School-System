@@ -1,62 +1,329 @@
 const router = require('express').Router();
+const { body, validationResult } = require('express-validator');
+const path = require('path');
+const fs = require('fs');
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
+const { generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/storage');
+
 router.use(authenticate);
 
-router.get('/', async (req, res) => {
+// Status → canonical stage mapping for the legacy approval flow.
+const STATUS_TO_STAGE = {
+  approved:   'approved',
+  rejected:   'rejected',
+  waitlisted: 'waitlisted',
+  pending:    'submitted',
+};
+
+const VALID_STAGES = [
+  'submitted', 'under_review', 'documents_required', 'assessment_scheduled',
+  'assessment_completed', 'decision_pending', 'approved', 'rejected',
+  'waitlisted', 'enrolment_pending', 'enrolled',
+];
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function validationFail(res, errors) {
+  return res.status(400).json({ errors: errors.array() });
+}
+
+// ─── GET / — list all applications for this school (admissions staff only) ───
+
+router.get('/', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
   try {
-    const { status } = req.query;
-    let q = 'SELECT * FROM admissions WHERE school_id=$1';
+    const { status, stage, search } = req.query;
+    let q = `
+      SELECT a.*,
+        (SELECT COUNT(*) FROM admission_documents d WHERE d.admission_id = a.id)::int AS document_count
+      FROM admissions a
+      WHERE a.school_id = $1
+    `;
     const p = [req.user.school_id];
-    if (status) { p.push(status); q += ` AND status=$${p.length}`; }
-    q += ' ORDER BY applied_at DESC';
+
+    if (status) { p.push(status); q += ` AND a.status = $${p.length}`; }
+    if (stage)  { p.push(stage);  q += ` AND a.stage  = $${p.length}`; }
+    if (search) {
+      p.push(`%${search}%`);
+      const n = p.length;
+      q += ` AND (a.first_name ILIKE $${n} OR a.last_name ILIKE $${n}
+               OR a.application_reference ILIKE $${n} OR a.parent_email ILIKE $${n})`;
+    }
+    q += ' ORDER BY a.applied_at DESC';
+
     const result = await pool.query(q, p);
     res.json(result.rows);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[admissions GET /]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
-router.post('/', async (req, res) => {
+// ─── GET /:id — full detail for staff ────────────────────────────────────────
+
+router.get('/:id', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
   try {
-    const { first_name, last_name, date_of_birth, gender, grade_applied, parent_name, parent_phone, parent_email, previous_school } = req.body;
-    const result = await pool.query(`INSERT INTO admissions (school_id,first_name,last_name,date_of_birth,gender,grade_applied,parent_name,parent_phone,parent_email,previous_school) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [req.user.school_id, first_name, last_name, date_of_birth, gender, grade_applied, parent_name, parent_phone, parent_email, previous_school]);
-    res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+    const r = await pool.query(`
+      SELECT a.*,
+        (SELECT COALESCE(json_agg(d ORDER BY d.uploaded_at DESC), '[]'::json)
+         FROM admission_documents d WHERE d.admission_id = a.id) AS documents,
+        (SELECT COALESCE(json_agg(ass ORDER BY ass.scheduled_date), '[]'::json)
+         FROM admission_assessments ass WHERE ass.admission_id = a.id) AS assessments,
+        (SELECT COALESCE(json_agg(act ORDER BY act.created_at ASC), '[]'::json)
+         FROM admission_activity act WHERE act.admission_id = a.id) AS activity
+      FROM admissions a
+      WHERE a.id = $1 AND a.school_id = $2
+    `, [req.params.id, req.user.school_id]);
+
+    if (!r.rows[0]) return res.status(404).json({ error: 'Application not found' });
+    res.json(r.rows[0]);
+  } catch (err) {
+    console.error('[admissions GET /:id]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
-// PUT /api/admissions/:id/status — approving (for the first time) converts the
-// application into a real student record, and links/creates a guardian.
+// ─── POST / — staff-entered application ──────────────────────────────────────
+
+router.post('/', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('first_name').trim().notEmpty().withMessage('First name is required'),
+  body('last_name').trim().notEmpty().withMessage('Last name is required'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  try {
+    const {
+      first_name, last_name, date_of_birth, gender, grade_applied,
+      parent_name, parent_phone, parent_email, previous_school,
+    } = req.body;
+
+    const result = await pool.query(
+      `INSERT INTO admissions
+         (school_id, first_name, last_name, date_of_birth, gender, grade_applied,
+          parent_name, parent_phone, parent_email, previous_school, stage)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'submitted') RETURNING *`,
+      [
+        req.user.school_id, first_name, last_name,
+        date_of_birth || null, gender || null, grade_applied || null,
+        parent_name || null, parent_phone || null, parent_email || null, previous_school || null,
+      ]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error('[admissions POST /]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── PATCH /:id/stage — advance the workflow stage ───────────────────────────
+
+router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('stage').isIn(VALID_STAGES).withMessage('Invalid stage value'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { stage, note } = req.body;
+
+    const admRes = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const admission = admRes.rows[0];
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found' });
+    }
+
+    const result = await client.query(
+      `UPDATE admissions SET stage=$1, reviewed_by=$2, reviewed_at=NOW()
+       WHERE id=$3 AND school_id=$4 RETURNING *`,
+      [stage, req.user.id, req.params.id, req.user.school_id]
+    );
+
+    await client.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [req.user.school_id, req.params.id, `stage_changed_to_${stage}`,
+       req.user.id, req.user.role, note || null]
+    );
+
+    await client.query('COMMIT');
+
+    logAudit(req, {
+      action: `stage_${stage}`, entityType: 'admission', entityId: req.params.id,
+      entityLabel: `${admission.first_name} ${admission.last_name}`,
+      before: { stage: admission.stage }, after: { stage },
+    });
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions PATCH /:id/stage]', err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ─── POST /:id/notes — add an internal or parent-visible note ────────────────
+
+router.post('/:id/notes', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('note').trim().notEmpty().withMessage('Note text is required'),
+  body('visibility').optional().isIn(['internal', 'visible']),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  try {
+    const check = await pool.query(
+      'SELECT id FROM admissions WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
+
+    const { note, visibility = 'internal' } = req.body;
+    const action = visibility === 'visible' ? 'note_added' : 'internal_note';
+
+    const r = await pool.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [req.user.school_id, req.params.id, action, req.user.id, req.user.role, note]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (err) {
+    console.error('[admissions POST /:id/notes]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── GET /:id/documents — list documents for staff ───────────────────────────
+
+router.get('/:id/documents', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
+  try {
+    const check = await pool.query(
+      'SELECT id FROM admissions WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
+
+    const r = await pool.query(
+      `SELECT id, doc_type, original_filename, file_size, mime_type, uploaded_at,
+              requested_at, fulfilled_at
+       FROM admission_documents
+       WHERE admission_id=$1
+       ORDER BY uploaded_at DESC`,
+      [req.params.id]
+    );
+    res.json(r.rows);
+  } catch (err) {
+    console.error('[admissions GET /:id/documents]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── GET /:id/documents/:docId/download — staff document download ─────────────
+
+router.get('/:id/documents/:docId/download', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT d.storage_path, d.original_filename, d.mime_type
+       FROM admission_documents d
+       JOIN admissions a ON a.id = d.admission_id
+       WHERE d.id = $1 AND d.admission_id = $2 AND a.school_id = $3`,
+      [req.params.docId, req.params.id, req.user.school_id]
+    );
+    const doc = r.rows[0];
+    if (!doc) return res.status(404).json({ error: 'Document not found' });
+
+    if (FIREBASE_CONFIGURED) {
+      const url = await generateSignedDownloadUrl(doc.storage_path, 5 * 60 * 1000);
+      return res.json({ url, expires_in_seconds: 300 });
+    }
+
+    const localPath = path.join(__dirname, '..', '..', 'private-admissions', doc.storage_path);
+    if (!fs.existsSync(localPath)) return res.status(404).json({ error: 'File not found on disk' });
+
+    res.set('Content-Type', doc.mime_type || 'application/octet-stream');
+    res.set('Content-Disposition', `attachment; filename="${doc.original_filename}"`);
+    fs.createReadStream(localPath).pipe(res);
+  } catch (err) {
+    console.error('[admissions GET /:id/documents/:docId/download]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── PUT /:id/status — approve / reject / waitlist ───────────────────────────
+// Approving for the first time converts the application into a real student
+// record and links or creates the guardian contact.  A second approval attempt
+// returns 409 to prevent duplicate students.
+
 router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const { status, notes, class_id } = req.body;
 
-    const admissionRes = await client.query('SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE', [req.params.id, req.user.school_id]);
+    if (!['approved', 'rejected', 'waitlisted', 'pending'].includes(status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Invalid status value' });
+    }
+
+    const admissionRes = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
     const admission = admissionRes.rows[0];
     if (!admission) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Application not found' });
     }
 
+    // Explicit guard: prevent double-approval and duplicate student creation.
+    if (status === 'approved' && admission.student_id) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'Application has already been approved and a student record created.',
+        student_id: admission.student_id,
+      });
+    }
+
     let student = null;
-    if (status === 'approved' && !admission.student_id) {
+    if (status === 'approved') {
       const seqRes = await client.query("SELECT nextval('student_number_seq')");
       const num = String(seqRes.rows[0].nextval).padStart(4, '0');
       const student_number = `STU-${new Date().getFullYear()}-${num}`;
 
-      const studentRes = await client.query(`
-        INSERT INTO students (school_id, student_number, first_name, last_name, gender, date_of_birth, admission_date, class_id)
-        VALUES ($1,$2,$3,$4,$5,$6,NOW(),$7) RETURNING *
-      `, [req.user.school_id, student_number, admission.first_name, admission.last_name, admission.gender || null, admission.date_of_birth || null, class_id || null]);
+      const studentRes = await client.query(
+        `INSERT INTO students
+           (school_id, student_number, first_name, last_name, gender, date_of_birth, admission_date)
+         VALUES ($1,$2,$3,$4,$5,$6,NOW()) RETURNING *`,
+        [
+          req.user.school_id, student_number,
+          admission.first_name, admission.last_name,
+          admission.gender || null, admission.date_of_birth || null,
+        ]
+      );
       student = studentRes.rows[0];
 
       if (class_id) {
-        const yearRes = await client.query('SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]);
+        const yearRes = await client.query(
+          'SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true',
+          [req.user.school_id]
+        );
         const academicYearId = yearRes.rows[0]?.id ?? null;
         if (academicYearId) {
-          const termRes = await client.query('SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true', [academicYearId]);
+          const termRes = await client.query(
+            'SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true',
+            [academicYearId]
+          );
           await client.query(
             'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
             [student.id, class_id, academicYearId, termRes.rows[0]?.id ?? null]
@@ -64,54 +331,84 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
         }
       }
 
-      // Link to the guardian record. Priority:
-      // 1. If the application came from the portal, use the parent_user_id FK
-      //    so we find the right record even if parent_email differs.
-      // 2. Fall back to email match for legacy/staff-entered applications.
-      // 3. Create a contact-only record only when no existing record is found.
+      // Link to guardian record. Priority:
+      // 1. parent_user_id FK (portal-submitted applications)
+      // 2. email match (staff-entered or legacy)
+      // 3. create a contact-only record when no existing record matches
       if (admission.parent_user_id || admission.parent_email || admission.parent_name) {
         let parentId = null;
         if (admission.parent_user_id) {
-          const byUser = await client.query('SELECT id FROM parents WHERE school_id=$1 AND user_id=$2', [req.user.school_id, admission.parent_user_id]);
+          const byUser = await client.query(
+            'SELECT id FROM parents WHERE school_id=$1 AND user_id=$2',
+            [req.user.school_id, admission.parent_user_id]
+          );
           if (byUser.rows[0]) parentId = byUser.rows[0].id;
         }
         if (!parentId && admission.parent_email) {
-          const existing = await client.query('SELECT id FROM parents WHERE school_id=$1 AND email=$2', [req.user.school_id, admission.parent_email]);
+          const existing = await client.query(
+            'SELECT id FROM parents WHERE school_id=$1 AND email=$2',
+            [req.user.school_id, admission.parent_email]
+          );
           if (existing.rows[0]) parentId = existing.rows[0].id;
         }
         if (!parentId) {
           const nameParts = (admission.parent_name || 'Parent Guardian').trim().split(/\s+/);
-          const pFirst = nameParts[0];
-          const pLast = nameParts.slice(1).join(' ') || '—';
           const parentRes = await client.query(
             'INSERT INTO parents (school_id, first_name, last_name, phone, email) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-            [req.user.school_id, pFirst, pLast, admission.parent_phone || null, admission.parent_email || null]
+            [
+              req.user.school_id,
+              nameParts[0],
+              nameParts.slice(1).join(' ') || '—',
+              admission.parent_phone || null,
+              admission.parent_email || null,
+            ]
           );
           parentId = parentRes.rows[0].id;
         }
         await client.query(
-          `INSERT INTO parent_student_links (parent_id, student_id, relationship, is_primary) VALUES ($1,$2,'guardian',true)
+          `INSERT INTO parent_student_links (parent_id, student_id, relationship, is_primary)
+           VALUES ($1,$2,'guardian',true)
            ON CONFLICT (parent_id, student_id) DO NOTHING`,
           [parentId, student.id]
         );
       }
     }
 
-    const result = await client.query(`
-      UPDATE admissions SET status=$1, notes=$2, reviewed_by=$3, reviewed_at=NOW(), student_id=COALESCE(student_id,$4)
-      WHERE id=$5 AND school_id=$6 RETURNING *
-    `, [status, notes || null, req.user.id, student?.id || null, req.params.id, req.user.school_id]);
+    // Map status to its canonical stage and update both fields atomically.
+    const newStage = STATUS_TO_STAGE[status] || admission.stage;
+    const result = await client.query(
+      `UPDATE admissions
+       SET status=$1, stage=$2, notes=$3, reviewed_by=$4, reviewed_at=NOW(),
+           student_id=COALESCE(student_id,$5)
+       WHERE id=$6 AND school_id=$7 RETURNING *`,
+      [status, newStage, notes || null, req.user.id,
+       student?.id || null, req.params.id, req.user.school_id]
+    );
+
+    await client.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note, metadata)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        req.user.school_id, req.params.id, status,
+        req.user.id, req.user.role, notes || null,
+        student ? JSON.stringify({ student_id: student.id, student_number: student.student_number }) : null,
+      ]
+    );
 
     await client.query('COMMIT');
+
     logAudit(req, {
       action: status, entityType: 'admission', entityId: req.params.id,
       entityLabel: `${admission.first_name} ${admission.last_name}`,
-      before: { status: admission.status }, after: { status, student_id: student?.id },
+      before: { status: admission.status, stage: admission.stage },
+      after: { status, stage: newStage, student_id: student?.id },
     });
+
     res.json({ ...result.rows[0], student });
   } catch (err) {
     await client.query('ROLLBACK');
-    console.error('Admissions enroll error:', err.message, err.detail || '');
+    console.error('[admissions PUT /:id/status]', err.message, err.detail || '');
     res.status(500).json({ error: err.detail || err.message || 'Server error' });
   } finally {
     client.release();

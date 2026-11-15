@@ -19,6 +19,28 @@ const ALLOWED_DOC_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
 const ALLOWED_DOC_MIMETYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 const MAX_DOC_SIZE = 10 * 1024 * 1024; // 10 MB
 
+// Magic bytes for each accepted MIME type. Browser-supplied MIME and file
+// extension are both checked before upload, but those are trivially spoofed.
+// This check reads the actual file content.
+const FILE_MAGIC_BYTES = {
+  'application/pdf': [0x25, 0x50, 0x44, 0x46],       // %PDF
+  'image/jpeg':      [0xFF, 0xD8, 0xFF],
+  'image/png':       [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+};
+
+function validateFileMagicBytes(buffer, mimetype) {
+  const expected = FILE_MAGIC_BYTES[mimetype];
+  if (!expected) return false;
+  if (buffer.length < expected.length) return false;
+  return expected.every((byte, i) => buffer[i] === byte);
+}
+
+// Sanitize a user-supplied filename: strip directory components and
+// replace characters that have no business in a filename stored to disk or DB.
+function sanitizeFilename(filename) {
+  return path.basename(filename).replace(/[^a-zA-Z0-9._\-]/g, '_').slice(0, 255);
+}
+
 const docUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_DOC_SIZE },
@@ -343,7 +365,15 @@ router.post('/:id/documents', (req, res) => {
         return res.status(409).json({ error: 'Documents cannot be uploaded at this stage.' });
       }
 
+      // Validate actual file content against expected magic bytes.
+      // Extension + MIME type checks in multer fileFilter catch browser mistakes;
+      // magic byte check catches deliberate forgeries.
+      if (!validateFileMagicBytes(req.file.buffer, req.file.mimetype)) {
+        return res.status(400).json({ error: 'File content does not match the declared type.' });
+      }
+
       const doc_type = req.body.doc_type || 'other';
+      const safeFilename = sanitizeFilename(req.file.originalname);
       const storagePath = await savePrivateFile(
         req.file,
         `private-admissions/${req.params.id}`
@@ -355,7 +385,7 @@ router.post('/:id/documents', (req, res) => {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
         [
           req.user.school_id, req.params.id, req.user.id,
-          doc_type, req.file.originalname, storagePath,
+          doc_type, safeFilename, storagePath,
           req.file.size, req.file.mimetype,
         ]
       );
@@ -409,8 +439,8 @@ router.get('/:id/documents/:docId/download', async (req, res) => {
       return res.json({ url, expires_in_seconds: 300 });
     }
 
-    // Local dev: stream the file directly
-    const localPath = path.join(__dirname, '..', '..', 'uploads', doc.storage_path);
+    // Local dev: stream from private-admissions/ — not inside uploads/
+    const localPath = path.join(__dirname, '..', '..', 'private-admissions', doc.storage_path);
     if (!fs.existsSync(localPath)) return res.status(404).json({ error: 'File not found on disk' });
     res.set('Content-Type', doc.mime_type || 'application/octet-stream');
     res.set('Content-Disposition', `attachment; filename="${doc.original_filename}"`);

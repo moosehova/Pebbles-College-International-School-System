@@ -64,22 +64,38 @@ CREATE INDEX IF NOT EXISTS idx_admissions_stage ON admissions(school_id, stage);
 
 -- ── SEQUENCES ───────────────────────────────────────────
 
--- Application reference sequence: start after current max
+-- Application reference sequence: start after the highest numeric suffix in
+-- existing references (format: PCI-YYYY-NNNNNN). Using MAX of the actual suffix
+-- prevents collisions when rows were deleted or the counter never started at 1.
 CREATE SEQUENCE IF NOT EXISTS admission_ref_seq START 1;
 SELECT setval(
   'admission_ref_seq',
-  COALESCE(
-    (SELECT COUNT(*) FROM admissions WHERE application_reference IS NOT NULL),
-    0
-  ) + 1,
+  GREATEST(
+    COALESCE(
+      (SELECT MAX(CAST(SPLIT_PART(application_reference, '-', 3) AS INTEGER))
+       FROM admissions
+       WHERE application_reference ~ '^PCI-[0-9]+-[0-9]+$'),
+      0
+    ) + 1,
+    1
+  ),
   false
 );
 
--- Student number sequence: concurrency-safe alternative to COUNT(*)
+-- Student number sequence: use MAX of actual numeric suffix (format: STU-YYYY-NNNN)
+-- rather than COUNT(*) so gaps from deletions cannot cause duplicate numbers.
 CREATE SEQUENCE IF NOT EXISTS student_number_seq START 1;
 SELECT setval(
   'student_number_seq',
-  COALESCE((SELECT COUNT(*) FROM students), 0) + 1,
+  GREATEST(
+    COALESCE(
+      (SELECT MAX(CAST(SPLIT_PART(student_number, '-', 3) AS INTEGER))
+       FROM students
+       WHERE student_number ~ '^STU-[0-9]+-[0-9]+$'),
+      0
+    ) + 1,
+    1
+  ),
   false
 );
 

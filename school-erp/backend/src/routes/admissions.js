@@ -64,10 +64,18 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
         }
       }
 
-      // Link to an existing guardian by email, or create a new contact-only guardian record.
-      if (admission.parent_email || admission.parent_name) {
+      // Link to the guardian record. Priority:
+      // 1. If the application came from the portal, use the parent_user_id FK
+      //    so we find the right record even if parent_email differs.
+      // 2. Fall back to email match for legacy/staff-entered applications.
+      // 3. Create a contact-only record only when no existing record is found.
+      if (admission.parent_user_id || admission.parent_email || admission.parent_name) {
         let parentId = null;
-        if (admission.parent_email) {
+        if (admission.parent_user_id) {
+          const byUser = await client.query('SELECT id FROM parents WHERE school_id=$1 AND user_id=$2', [req.user.school_id, admission.parent_user_id]);
+          if (byUser.rows[0]) parentId = byUser.rows[0].id;
+        }
+        if (!parentId && admission.parent_email) {
           const existing = await client.query('SELECT id FROM parents WHERE school_id=$1 AND email=$2', [req.user.school_id, admission.parent_email]);
           if (existing.rows[0]) parentId = existing.rows[0].id;
         }

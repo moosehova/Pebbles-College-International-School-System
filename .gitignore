@@ -15,6 +15,9 @@ school-erp/frontend/build/
 # Uploaded user content (photos, documents) — not source, and ephemeral on most hosts anyway
 school-erp/backend/uploads/
 
+# Private admissions documents — never publicly served, never committed
+school-erp/backend/private-admissions/
+
 # Logs
 *.log
 npm-debug.log*

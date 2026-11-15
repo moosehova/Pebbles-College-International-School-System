@@ -77,12 +77,13 @@ async function savePrivateFile(file, folder) {
     return dest; // storage path only, not a URL
   }
 
-  // Local-disk fallback: store in private sub-directory
-  const privateDir = path.join(__dirname, '..', '..', 'uploads', 'private');
+  // Local-disk fallback: store in private-admissions/ — a sibling of uploads/,
+  // NOT inside it. Express static middleware only serves uploads/, so this
+  // directory is never publicly accessible via /uploads/<path>.
+  const privateDir = path.join(__dirname, '..', '..', 'private-admissions', folder);
   if (!fs.existsSync(privateDir)) fs.mkdirSync(privateDir, { recursive: true });
-  const localPath = path.join(privateDir, filename);
-  fs.writeFileSync(localPath, file.buffer);
-  return `private/${filename}`; // relative path stored in DB
+  fs.writeFileSync(path.join(privateDir, filename), file.buffer);
+  return `${folder}/${filename}`; // same path format as Firebase, stored in DB
 }
 
 // Generates a short-lived signed download URL for a private file.

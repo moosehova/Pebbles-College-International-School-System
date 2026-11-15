@@ -156,14 +156,26 @@ router.post('/demo-login', async (req, res) => {
   }
 });
 
+// Server-side map of allowed sources → reset base URLs.
+// Never derive the redirect URL from request data.
+const RESET_SOURCE_URLS = {
+  erp:            () => (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim(),
+  'parent-portal':() => process.env.PARENT_PORTAL_URL || 'http://localhost:5174',
+  admissions:     () => process.env.ADMISSIONS_URL    || 'http://localhost:5175',
+};
+const ALLOWED_SOURCES = Object.keys(RESET_SOURCE_URLS);
+
 // POST /api/auth/forgot-password
+// Optional body param `source` (one of ALLOWED_SOURCES) overrides the
+// role-based URL selection — used by the admissions portal so the reset
+// link returns the parent to admissions.pebbleseducation.com.au.
 router.post('/forgot-password', [body('email').isEmail().normalizeEmail({ gmail_remove_dots: false })], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   try {
-    const { email } = req.body;
-    const userRes = await pool.query('SELECT id, email FROM users WHERE email = $1 AND is_active = true', [email]);
+    const { email, source } = req.body;
+    const userRes = await pool.query('SELECT id, email, role FROM users WHERE LOWER(email) = LOWER($1) AND is_active = true', [email]);
     const user = userRes.rows[0];
 
     // Always return a generic response so this endpoint can't be used to enumerate accounts.
@@ -175,11 +187,16 @@ router.post('/forgot-password', [body('email').isEmail().normalizeEmail({ gmail_
         [user.id, hashToken(token), expires_at]
       );
 
-      // Route the reset link to the correct portal based on the user's role
-      const staffUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
-      const parentUrl = (process.env.PARENT_PORTAL_URL || 'http://localhost:5174').split(',')[0].trim();
-      const isPortalUser = ['parent', 'student'].includes(user.role);
-      const resetUrl = `${isPortalUser ? parentUrl : staffUrl}/reset-password?token=${token}`;
+      let resetBaseUrl;
+      if (source && ALLOWED_SOURCES.includes(source)) {
+        resetBaseUrl = RESET_SOURCE_URLS[source]();
+      } else {
+        // Legacy behavior: route by role
+        const isPortalUser = ['parent', 'student'].includes(user.role);
+        resetBaseUrl = isPortalUser ? RESET_SOURCE_URLS['parent-portal']() : RESET_SOURCE_URLS.erp();
+      }
+
+      const resetUrl = `${resetBaseUrl}/reset-password?token=${token}`;
       await sendMail({
         to: user.email,
         subject: 'Reset your Pebbles College password',
@@ -280,6 +297,240 @@ router.post('/register-user', authenticate, authorize('admin', 'super_admin'), [
   } catch (err) {
     if (err.code === '23505') return res.status(400).json({ error: 'Email already exists' });
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── PARENT SELF-REGISTRATION (admissions portal) ────────
+
+const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MAX_VERIFY_ATTEMPTS = 10;
+
+async function getDefaultSchoolId() {
+  const r = await pool.query('SELECT id FROM schools LIMIT 1');
+  return r.rows[0]?.id ?? null;
+}
+
+function buildVerifyLink(rawToken) {
+  const base = process.env.ADMISSIONS_URL || 'http://localhost:5175';
+  return `${base}/verify-email?token=${rawToken}`;
+}
+
+// POST /api/auth/register-parent
+// Self-registration for the admissions portal. Creates user (inactive) + parents
+// profile, then sends an email verification link.
+router.post('/register-parent', [
+  body('first_name').trim().notEmpty().withMessage('First name is required'),
+  body('last_name').trim().notEmpty().withMessage('Last name is required'),
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
+  body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+  body('phone').optional({ checkFalsy: true }).trim(),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const { first_name, last_name, email, password, phone } = req.body;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // Check for existing account
+    const existing = await client.query(
+      'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1)', [email]
+    );
+    if (existing.rows.length) {
+      const acc = existing.rows[0];
+      if (acc.is_active) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'An account already exists with this email address.' });
+      }
+      // Unverified account exists — resend verification
+      await client.query('ROLLBACK');
+      // Resend via the helper below (outside transaction)
+      await resendVerification(acc.id, email);
+      return res.json({ message: 'Your account is pending verification. We\'ve resent the verification email.' });
+    }
+
+    const schoolId = await getDefaultSchoolId();
+    if (!schoolId) {
+      await client.query('ROLLBACK');
+      return res.status(500).json({ error: 'School not configured' });
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    const userRes = await client.query(
+      `INSERT INTO users (school_id, email, password_hash, role, is_active, first_name, last_name)
+       VALUES ($1,$2,$3,'parent',false,$4,$5) RETURNING id`,
+      [schoolId, email, hash, first_name, last_name]
+    );
+    const userId = userRes.rows[0].id;
+
+    await client.query(
+      `INSERT INTO parents (school_id, user_id, first_name, last_name, phone, email)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [schoolId, userId, first_name, last_name, phone || null, email]
+    );
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await client.query(
+      `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+       VALUES ($1,$2,$3)`,
+      [userId, hashToken(rawToken), new Date(Date.now() + VERIFY_TOKEN_TTL_MS)]
+    );
+
+    await client.query('COMMIT');
+
+    const verifyLink = buildVerifyLink(rawToken);
+    await sendMail({
+      to: email,
+      subject: 'Verify your Pebbles College admissions account',
+      text: `Welcome to Pebbles College International School!\n\nVerify your email address:\n${verifyLink}\n\nThis link expires in 24 hours.`,
+      html: `<p>Welcome to <strong>Pebbles College International School</strong>!</p>
+             <p>Please verify your email address to activate your admissions account:</p>
+             <p><a href="${verifyLink}">${verifyLink}</a></p>
+             <p>This link expires in 24 hours. If you didn't create an account, you can ignore this email.</p>`,
+    });
+
+    res.status(201).json({ message: 'Account created. Please check your email to verify your address.' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    if (err.code === '23505') return res.status(409).json({ error: 'An account already exists with this email address.' });
+    console.error('[register-parent]', err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+async function resendVerification(userId, email) {
+  // Invalidate all unused tokens for this user
+  await pool.query(
+    `UPDATE email_verification_tokens SET used_at = NOW()
+     WHERE user_id = $1 AND used_at IS NULL`,
+    [userId]
+  );
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  await pool.query(
+    `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+     VALUES ($1,$2,$3)`,
+    [userId, hashToken(rawToken), new Date(Date.now() + VERIFY_TOKEN_TTL_MS)]
+  );
+  const verifyLink = buildVerifyLink(rawToken);
+  await sendMail({
+    to: email,
+    subject: 'Verify your Pebbles College admissions account',
+    text: `Verify your email address: ${verifyLink}\n\nThis link expires in 24 hours.`,
+    html: `<p>Please verify your email address:</p><p><a href="${verifyLink}">${verifyLink}</a></p><p>This link expires in 24 hours.</p>`,
+  });
+}
+
+// POST /api/auth/verify-email
+// Consumes a verification token and activates the account, then issues a session.
+router.post('/verify-email', [body('token').notEmpty()], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { token } = req.body;
+    const tokenHash = hashToken(token);
+
+    const tokenRes = await client.query(
+      `SELECT t.id, t.user_id, t.expires_at, t.used_at, t.attempt_count
+       FROM email_verification_tokens t
+       WHERE t.token_hash = $1
+       FOR UPDATE`,
+      [tokenHash]
+    );
+    const rec = tokenRes.rows[0];
+
+    if (!rec) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Verification link is invalid.' });
+    }
+    if (rec.used_at) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'This verification link has already been used.' });
+    }
+    if (new Date(rec.expires_at) < new Date()) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Verification link has expired. Please request a new one.' });
+    }
+    if (rec.attempt_count >= MAX_VERIFY_ATTEMPTS) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Too many verification attempts. Please request a new link.' });
+    }
+
+    // Mark token used and activate user
+    await client.query(
+      'UPDATE email_verification_tokens SET used_at = NOW(), attempt_count = attempt_count + 1 WHERE id = $1',
+      [rec.id]
+    );
+    const userRes = await client.query(
+      `UPDATE users SET is_active = true WHERE id = $1
+       RETURNING id, email, role, school_id, first_name, last_name`,
+      [rec.user_id]
+    );
+    const user = userRes.rows[0];
+
+    await client.query('COMMIT');
+
+    // Auto-login: issue a session
+    const jwtToken = jwt.sign(
+      { id: user.id, role: user.role, school_id: user.school_id },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    );
+    const csrfToken = setAuthCookies(res, jwtToken);
+    res.json({
+      message: 'Email verified successfully.',
+      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, first_name: user.first_name, last_name: user.last_name },
+      csrfToken,
+      token: jwtToken,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[verify-email]', err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// POST /api/auth/resend-verification
+// Rate-limited: at most one resend per 60 seconds per email.
+router.post('/resend-verification', [
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const { email } = req.body;
+  // Always return a generic message to prevent account enumeration
+  const genericMsg = { message: 'If your account is pending verification, a new link has been sent.' };
+
+  try {
+    const userRes = await pool.query(
+      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND is_active = false AND role = 'parent'`,
+      [email]
+    );
+    const user = userRes.rows[0];
+    if (!user) return res.json(genericMsg);
+
+    // Rate limit: reject if a valid token was created in the last 60 seconds
+    const recentRes = await pool.query(
+      `SELECT id FROM email_verification_tokens
+       WHERE user_id = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '60 seconds'`,
+      [user.id]
+    );
+    if (recentRes.rows.length) return res.json(genericMsg);
+
+    await resendVerification(user.id, email);
+    res.json(genericMsg);
+  } catch (err) {
+    console.error('[resend-verification]', err);
+    res.json(genericMsg); // never leak errors
   }
 });
 

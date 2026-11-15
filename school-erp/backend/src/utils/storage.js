@@ -63,4 +63,40 @@ async function saveUploadedFile(file, folder) {
   return `/uploads/${filename}`;
 }
 
-module.exports = { saveUploadedFile, FIREBASE_CONFIGURED };
+// Saves a file to PRIVATE storage (not publicly accessible).
+// Returns the internal storage path, NOT a public URL.
+// Use generateSignedDownloadUrl() to produce a time-limited download link.
+async function savePrivateFile(file, folder) {
+  const filename = randomFilename(file.originalname);
+
+  if (bucket) {
+    const dest = `${folder}/${filename}`;
+    const blob = bucket.file(dest);
+    // Do NOT call makePublic() — this file must stay private.
+    await blob.save(file.buffer, { metadata: { contentType: file.mimetype } });
+    return dest; // storage path only, not a URL
+  }
+
+  // Local-disk fallback: store in private sub-directory
+  const privateDir = path.join(__dirname, '..', '..', 'uploads', 'private');
+  if (!fs.existsSync(privateDir)) fs.mkdirSync(privateDir, { recursive: true });
+  const localPath = path.join(privateDir, filename);
+  fs.writeFileSync(localPath, file.buffer);
+  return `private/${filename}`; // relative path stored in DB
+}
+
+// Generates a short-lived signed download URL for a private file.
+// expiryMs defaults to 5 minutes.
+async function generateSignedDownloadUrl(storagePath, expiryMs = 5 * 60 * 1000) {
+  if (bucket) {
+    const [url] = await bucket.file(storagePath).getSignedUrl({
+      action: 'read',
+      expires: Date.now() + expiryMs,
+    });
+    return url;
+  }
+  // Local dev: return a sentinel that the route handler will serve directly
+  return null;
+}
+
+module.exports = { saveUploadedFile, savePrivateFile, generateSignedDownloadUrl, FIREBASE_CONFIGURED };

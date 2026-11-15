@@ -17,6 +17,7 @@ const feesRoutes = require('./routes/fees');
 const payrollRoutes = require('./routes/payroll');
 const loansRoutes = require('./routes/loans');
 const admissionsRoutes = require('./routes/admissions');
+const admissionsParentRoutes = require('./routes/admissions-parent');
 const noticesRoutes = require('./routes/notices');
 const dashboardRoutes = require('./routes/dashboard');
 const timetableRoutes = require('./routes/timetable');
@@ -59,8 +60,14 @@ app.use(helmet());
 // e.g. "https://crm.pebbleseducation.com.au,https://pebbles-college.vercel.app"
 const _allowedOrigins = [
   ...(process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
+  'https://pebbleseducation.com.au',
+  'https://www.pebbleseducation.com.au',
+  'https://admissions.pebbleseducation.com.au',
   'https://portal.pebbleseducation.com.au',
   'https://crm.pebbleseducation.com.au',
+  // Local dev ports
+  'http://localhost:5174',
+  'http://localhost:5175',
 ];
 
 // Allow all Vercel preview URLs for this project (e.g. pebbles-college-international-schoo-phi.vercel.app,
@@ -87,6 +94,9 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', authLimiter);
+app.use('/api/auth/register-parent', authLimiter);
+app.use('/api/auth/verify-email', authLimiter);
+app.use('/api/auth/resend-verification', authLimiter);
 app.use(limiter);
 
 // Parsing & logging
@@ -118,6 +128,7 @@ app.use('/api/grades', gradesRoutes);
 app.use('/api/fees', feesRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/loans', loansRoutes);
+app.use('/api/admissions/my', admissionsParentRoutes); // parent-facing — must be before the staff route
 app.use('/api/admissions', admissionsRoutes);
 app.use('/api/notices', noticesRoutes);
 app.use('/api/dashboard', dashboardRoutes);

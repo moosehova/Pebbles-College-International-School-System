@@ -42,8 +42,8 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
 
     let student = null;
     if (status === 'approved' && !admission.student_id) {
-      const countRes = await client.query('SELECT COUNT(*) FROM students WHERE school_id=$1', [req.user.school_id]);
-      const num = String(parseInt(countRes.rows[0].count) + 1).padStart(4, '0');
+      const seqRes = await client.query("SELECT nextval('student_number_seq')");
+      const num = String(seqRes.rows[0].nextval).padStart(4, '0');
       const student_number = `STU-${new Date().getFullYear()}-${num}`;
 
       const studentRes = await client.query(`

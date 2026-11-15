@@ -1,0 +1,123 @@
+# Production migration workflow — Pebbles College ERP
+#
+# Runs the runtime SQL migrations (migrations/*.sql) against the production
+# Neon database in a controlled, audited step separate from normal Vercel
+# builds.
+#
+# When to use this workflow:
+#   - Before a deployment that requires new schema changes (alternative to
+#     the Vercel buildCommand migration step)
+#   - When you need to apply migrations WITHOUT a new code deployment
+#   - Emergency rollback or repair operations
+#
+# How it gates production:
+#   1. Triggered manually via "workflow_dispatch" only — never on push or PR.
+#   2. The caller must type "migrate" in the confirmation prompt.
+#   3. The job runs under the "production" GitHub Environment, which requires
+#      explicit approval from a designated reviewer before it executes.
+#      Configure reviewers in: Settings → Environments → production → Reviewers.
+#
+# Required secrets (Settings → Secrets and variables → Actions):
+#   DATABASE_URL       — production Neon connection string (keep scoped to
+#                        this repo; never expose in logs)
+#   JWT_SECRET         — only needed if scripts import the app; listed for
+#                        completeness — the migrate script does not use it
+#
+# Required GitHub Environment:
+#   Name:      production
+#   Reviewers: add the people who must approve production DB changes
+#
+# This workflow only runs migrations — it does NOT deploy code and it does NOT
+# affect the Vercel project directly.
+
+name: Migrate production database
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "migrate" to confirm you intend to run production migrations'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry run — connect and show pending migrations without applying them'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+jobs:
+  migrate:
+    name: Apply production migrations
+    runs-on: ubuntu-latest
+    environment: production   # requires reviewer approval before the job starts
+
+    steps:
+      - name: Verify confirmation input
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "migrate" ]; then
+            echo "::error::Confirmation input was not 'migrate'. Aborting."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: school-erp/backend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: school-erp/backend
+        run: npm ci --omit=dev
+
+      - name: Show pending migrations (dry run)
+        if: github.event.inputs.dry_run == 'true'
+        working-directory: school-erp/backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NODE_ENV: production
+        run: |
+          echo "=== Dry run: checking pending migrations ==="
+          node -e "
+            require('dotenv').config();
+            const pool = require('./src/config/database');
+            const path = require('path');
+            const fs   = require('fs');
+            const MIGRATION_FILES = require('./src/utils/runMigrations').MIGRATION_FILES || [];
+            (async () => {
+              const client = await pool.connect();
+              const applied = await client.query('SELECT filename FROM schema_migrations');
+              const appliedSet = new Set(applied.rows.map(r => r.filename));
+              const pending = MIGRATION_FILES.filter(f => !appliedSet.has(f));
+              if (pending.length === 0) {
+                console.log('No pending migrations.');
+              } else {
+                console.log('Pending migrations:');
+                pending.forEach(f => console.log('  -', f));
+              }
+              await client.release();
+              await pool.end();
+            })().catch(e => { console.error(e); process.exit(1); });
+          "
+
+      - name: Apply runtime migrations
+        if: github.event.inputs.dry_run == 'false'
+        working-directory: school-erp/backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NODE_ENV: production
+        run: node scripts/run-migrations.js
+
+      - name: Confirm completion
+        if: github.event.inputs.dry_run == 'false'
+        run: |
+          echo "=== Production migrations applied successfully ==="
+          echo "Triggered by: ${{ github.actor }}"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Run ID: ${{ github.run_id }}"

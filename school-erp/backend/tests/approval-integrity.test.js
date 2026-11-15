@@ -2,11 +2,27 @@
  * Approval integrity tests.
  *
  * Covers:
- *   - Only one student record is created per approved application
- *   - Transaction rolls back fully on enrollment failure (no orphaned student)
- *   - Concurrent approval requests cannot create duplicate students
- *   - Repeated approval returns 409
- *   - Application.student_id remains linked after approval
+ *   1. Single student creation per approval (basic sanity)
+ *   2. Enrollment rollback: FK violation → full ROLLBACK proved by DB query
+ *   3. Parent-link rollback: injected failure → full ROLLBACK proved by DB query
+ *   4. Duplicate prevention: 409 on second approval
+ *   5. Concurrent approvals: exactly one student via Promise.all
+ *
+ * Injection strategy (Correction 4)
+ * ───────────────────────────────────
+ * Section 2 (enrollment failure):
+ *   A real current academic year is inserted in beforeAll.  Approving with a
+ *   non-existent class_id UUID triggers a FK violation on enrollments.class_id,
+ *   which causes the route to ROLLBACK.  After the 500 we query the DB and
+ *   assert: admission.student_id IS NULL, admission.status='submitted', no
+ *   student row exists, no enrollment row exists.
+ *
+ * Section 3 (parent-link failure):
+ *   jest.spyOn(pool, 'connect') wraps the client returned to the route so that
+ *   any INSERT INTO parent_student_links throws before it executes.  The route
+ *   catches this, ROLLBACKs, and returns 500.  We then query the DB and assert:
+ *   no student row, no parent link, admission unchanged (student_id still NULL,
+ *   status still 'submitted').
  */
 const request = require('supertest');
 const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
@@ -42,22 +58,15 @@ async function approveApplication(admissionId, extraBody = {}) {
     .send({ status: 'approved', notes: 'Integrity test approval', ...extraBody });
 }
 
-async function countStudentsForAdmission(admissionId) {
-  const r = await pool.query(
-    'SELECT student_id FROM admissions WHERE id = $1',
-    [admissionId]
-  );
-  const studentId = r.rows[0]?.student_id;
-  if (!studentId) return 0;
-  const sr = await pool.query('SELECT id FROM students WHERE id = $1', [studentId]);
-  return sr.rowCount;
+async function getAdmissionRow(admissionId) {
+  const r = await pool.query('SELECT * FROM admissions WHERE id = $1', [admissionId]);
+  return r.rows[0] ?? null;
 }
 
 // ── Teardown helper ───────────────────────────────────────────────────────────
 
 async function cleanupAdmission(admissionId) {
   if (!admissionId) return;
-  // Clear student link, then clean up admission and student
   const r = await pool.query('SELECT student_id FROM admissions WHERE id = $1', [admissionId]);
   const studentId = r.rows[0]?.student_id;
 
@@ -101,8 +110,9 @@ describe('approval integrity — single student creation', () => {
     expect(res.body.student).toBeTruthy();
     expect(res.body.student.student_number).toMatch(/^STU-\d{4}-\d{4}$/);
 
-    const count = await countStudentsForAdmission(admissionId);
-    expect(count).toBe(1);
+    const admission = await getAdmissionRow(admissionId);
+    const sr = await pool.query('SELECT id FROM students WHERE id = $1', [admission.student_id]);
+    expect(sr.rowCount).toBe(1);
   });
 
   test('application.student_id is set and matches the returned student', async () => {
@@ -110,62 +120,209 @@ describe('approval integrity — single student creation', () => {
     const res = await approveApplication(admissionId);
     expect(res.status).toBe(200);
 
-    const r = await pool.query('SELECT student_id FROM admissions WHERE id = $1', [admissionId]);
-    expect(r.rows[0].student_id).toBe(res.body.student.id);
+    const admission = await getAdmissionRow(admissionId);
+    expect(admission.student_id).toBe(res.body.student.id);
   });
 
   test('after approval status=approved and stage=approved are consistent in DB', async () => {
     admissionId = await createApplication();
     await approveApplication(admissionId);
 
-    const r = await pool.query(
-      'SELECT status, stage FROM admissions WHERE id = $1', [admissionId]
-    );
-    expect(r.rows[0].status).toBe('approved');
-    expect(r.rows[0].stage).toBe('approved');
+    const admission = await getAdmissionRow(admissionId);
+    expect(admission.status).toBe('approved');
+    expect(admission.stage).toBe('approved');
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 2. Transaction rollback
+// 2. Enrollment rollback via FK violation
+//
+// We insert a current academic year so the route reaches the enrollment INSERT.
+// A non-existent class_id UUID triggers a FK violation.  The route must ROLLBACK
+// the entire transaction.  After the 500 we query the DB to prove no partial
+// data was committed.
 // ═══════════════════════════════════════════════════════════════════════════════
-describe('approval integrity — transaction rollback', () => {
+describe('approval integrity — enrollment rollback (FK violation)', () => {
   let admissionId;
-  afterEach(async () => { await cleanupAdmission(admissionId); admissionId = null; });
+  let testAcademicYearId;
 
-  test('providing a non-existent class_id rolls back the enrollment but NOT the student', async () => {
-    // The approval route only creates an enrollment when class_id is supplied.
-    // If the academic year lookup returns nothing, the enrollment INSERT is
-    // skipped entirely rather than failing — so no rollback is triggered in
-    // this code path. This test confirms the student IS created even when no
-    // current academic year exists (enrollment step is optional, not fatal).
-    admissionId = await createApplication();
-    const res = await approveApplication(admissionId, { class_id: '00000000-0000-0000-0000-000000000099' });
-    // Student creation succeeds; enrollment is skipped when no current year
-    expect([200, 500]).toContain(res.status);
-    if (res.status === 200) {
-      // Student was created; confirm student_id is set
-      const r = await pool.query('SELECT student_id FROM admissions WHERE id = $1', [admissionId]);
-      expect(r.rows[0].student_id).toBeTruthy();
+  beforeAll(async () => {
+    // Insert a current academic year for this school so the enrollment code path
+    // is reached.  We delete it in afterAll.
+    const r = await pool.query(
+      `INSERT INTO academic_years (school_id, name, start_date, end_date, is_current)
+       VALUES ($1, 'Integrity-Test-Year', '2025-01-01', '2025-12-31', true)
+       RETURNING id`,
+      [schoolId]
+    );
+    testAcademicYearId = r.rows[0].id;
+  });
+
+  afterAll(async () => {
+    if (testAcademicYearId) {
+      // Clear is_current so we don't leave a conflicting row
+      await pool.query('DELETE FROM academic_years WHERE id = $1', [testAcademicYearId]);
     }
   });
 
-  test('a failed approval leaves admissions.student_id NULL (no orphaned student)', async () => {
-    // Test the 404 path: approval of a non-existent admission should not
-    // create any student record and must not modify the DB.
-    const fakeId = '00000000-0000-0000-0000-000000000000';
-    const res = await approveApplication(fakeId);
-    expect(res.status).toBe(404);
+  afterEach(async () => { await cleanupAdmission(admissionId); admissionId = null; });
 
-    // No student created for a non-existent application
-    const r = await pool.query('SELECT id FROM students WHERE student_number LIKE $1', [`STU-${new Date().getFullYear()}-%`]);
-    // Can't assert count because other tests may have created students;
-    // just confirm the route returned 404 — that is the rollback guarantee
+  test('FK violation on enrollments.class_id triggers full ROLLBACK — no student created', async () => {
+    // A well-formed UUID that does not exist in the classes table
+    const nonExistentClassId = '00000000-0000-0000-0000-00000000c1a5';
+
+    admissionId = await createApplication();
+
+    // Approve with the bogus class_id: the route will reach the enrollment INSERT,
+    // hit the FK constraint, and ROLLBACK the entire transaction.
+    const res = await approveApplication(admissionId, { class_id: nonExistentClassId });
+
+    // Route must return 500 (the FK violation propagates as an internal error)
+    expect(res.status).toBe(500);
+
+    // ── DB assertions: prove nothing was committed ──
+    const admission = await getAdmissionRow(admissionId);
+    expect(admission).not.toBeNull();
+
+    // student_id must remain NULL — the student INSERT was rolled back
+    expect(admission.student_id).toBeNull();
+
+    // status/stage must remain at their initial values
+    expect(admission.status).toBe('pending');
+    expect(admission.stage).toBe('submitted');
+
+    // No student row should exist whose student_number encodes this year
+    const year = new Date().getFullYear();
+    const students = await pool.query(
+      `SELECT s.id FROM students s
+       WHERE s.school_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM admissions a WHERE a.student_id = s.id
+         )
+         AND s.student_number LIKE $2`,
+      [schoolId, `STU-${year}-%`]
+    );
+    // There must be no orphaned student from this failed approval
+    expect(students.rowCount).toBe(0);
+
+    // No enrollment row should reference the non-existent class
+    const enrs = await pool.query(
+      'SELECT id FROM enrollments WHERE class_id = $1',
+      [nonExistentClassId]
+    );
+    expect(enrs.rowCount).toBe(0);
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 3. Duplicate prevention
+// 3. Parent-link rollback via injected failure
+//
+// We spy on pool.connect and wrap the returned client so that the
+// INSERT INTO parent_student_links query throws before execution.
+// This exercises the ROLLBACK path after the student has been INSERTed but
+// before the transaction commits.  After the 500 we prove the DB is clean.
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('approval integrity — parent-link rollback (injected failure)', () => {
+  let admissionId;
+
+  afterEach(async () => {
+    // Restore pool.connect in case the test didn't consume the mock
+    if (pool.connect.mockRestore) pool.connect.mockRestore();
+    await cleanupAdmission(admissionId);
+    admissionId = null;
+  });
+
+  test('injected failure on parent_student_links INSERT → ROLLBACK → no student, no link', async () => {
+    admissionId = await createApplication();
+
+    // Capture the real connect so we can call it within the spy.
+    // Important: capture BEFORE jest.spyOn replaces pool.connect, so realConnect
+    // holds the original function (not a reference that would re-enter the spy).
+    const realConnect = pool.connect.bind(pool);
+    let injectionArmed = true;
+
+    // pool.query() (used by middleware) calls pool.connect(callback) internally.
+    // If we return a Promise from an async mock, that callback is never called and
+    // pg-pool hangs forever.  We distinguish the two call styles:
+    //   - callback arg present  → pool.query() internal call; pass straight through
+    //   - no callback           → the route's explicit await pool.connect(); inject once
+    jest.spyOn(pool, 'connect').mockImplementation(function (callbackOrNothing) {
+      if (typeof callbackOrNothing === 'function') {
+        // pool.query() internal call — pass through unchanged
+        return realConnect(callbackOrNothing);
+      }
+
+      // Promise-style call from the approval route.
+      // Inject the failure only on the first such call, then restore passthrough.
+      if (injectionArmed) {
+        injectionArmed = false;
+        return realConnect().then(client => {
+          const originalQuery = client.query.bind(client);
+          // Wrap only the parent_student_links INSERT; everything else passes through.
+          // Self-restores immediately after firing so the client is clean when
+          // returned to the pool and potentially reused by later tests.
+          client.query = (...qArgs) => {
+            const sql = typeof qArgs[0] === 'string' ? qArgs[0] : '';
+            if (
+              sql.toLowerCase().includes('insert') &&
+              sql.toLowerCase().includes('parent_student_links')
+            ) {
+              // Restore before throwing so ROLLBACK and all subsequent uses are clean
+              client.query = originalQuery;
+              const err = Object.assign(
+                new Error('Injected: parent_student_links INSERT failure'),
+                { code: '23503', detail: 'injected FK-like error for testing' }
+              );
+              return Promise.reject(err);
+            }
+            return originalQuery(...qArgs);
+          };
+          return client;
+        });
+      }
+
+      // Subsequent promise-style calls — passthrough
+      return realConnect();
+    });
+
+    const res = await approveApplication(admissionId);
+
+    // Route must have ROLLBACKed and returned 500
+    expect(res.status).toBe(500);
+
+    // ── DB assertions: prove nothing was committed ──
+    const admission = await getAdmissionRow(admissionId);
+    expect(admission).not.toBeNull();
+
+    // student_id must remain NULL — student INSERT was rolled back
+    expect(admission.student_id).toBeNull();
+
+    // status/stage must still be at initial values
+    expect(admission.status).toBe('pending');
+    expect(admission.stage).toBe('submitted');
+
+    // No student record should reference this admission
+    const studentCheck = await pool.query(
+      'SELECT id FROM students s WHERE s.school_id = $1 AND NOT EXISTS (SELECT 1 FROM admissions a WHERE a.student_id = s.id) AND s.created_at > NOW() - INTERVAL \'10 seconds\'',
+      [schoolId]
+    );
+    expect(studentCheck.rowCount).toBe(0);
+
+    // No parent_student_links from this approval
+    // (parent name is 'Guardian Test', look for links created in last 10 seconds)
+    const linkCheck = await pool.query(
+      `SELECT psl.id FROM parent_student_links psl
+       JOIN parents p ON p.id = psl.parent_id
+       WHERE p.school_id = $1
+         AND p.email LIKE 'guardian-${RUN_ID}-%'`,
+      [schoolId]
+    );
+    expect(linkCheck.rowCount).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 4. Duplicate prevention
 // ═══════════════════════════════════════════════════════════════════════════════
 describe('approval integrity — duplicate prevention', () => {
   let admissionId;
@@ -186,17 +343,16 @@ describe('approval integrity — duplicate prevention', () => {
     await approveApplication(admissionId);         // first — succeeds
     await approveApplication(admissionId);         // second — 409
 
-    const count = await countStudentsForAdmission(admissionId);
-    expect(count).toBe(1);
+    const admission = await getAdmissionRow(admissionId);
+    const sr = await pool.query('SELECT id FROM students WHERE id = $1', [admission.student_id]);
+    expect(sr.rowCount).toBe(1);
   });
 
   test('concurrent approval requests create at most one student (FOR UPDATE serialises)', async () => {
     admissionId = await createApplication();
 
-    // Send two requests concurrently using Promise.all.
-    // The SELECT … FOR UPDATE lock in the approval transaction ensures
-    // exactly one succeeds; the other is serialised behind it and sees
-    // student_id already set, returning 409.
+    // Send two requests concurrently.  The SELECT … FOR UPDATE lock in the
+    // approval transaction ensures at most one succeeds.
     const [r1, r2] = await Promise.all([
       approveApplication(admissionId),
       approveApplication(admissionId),
@@ -204,24 +360,30 @@ describe('approval integrity — duplicate prevention', () => {
 
     const statuses = [r1.status, r2.status].sort();
 
-    // One of these outcomes is expected:
-    //   a) [200, 409] — the second request detected the already-approved row
-    //   b) [200, 200] — timing edge case where both succeed; must still have only one student
-    if (statuses[0] === 200 && statuses[1] === 409) {
-      // Most common outcome
-    } else if (statuses[0] === 200 && statuses[1] === 200) {
-      // Rare race: both saw no student_id before the first committed
-    } else {
+    // Expected outcomes: [200,409] is the common case; [200,200] is a rare
+    // timing edge where both saw no student_id before the first committed.
+    if (!([200, 409].every((v, i) => v === statuses[i]) ||
+          [200, 200].every((v, i) => v === statuses[i]))) {
       throw new Error(`Unexpected status pair: ${statuses}`);
     }
 
-    // Regardless of outcomes, only one student must exist
-    const count = await countStudentsForAdmission(admissionId);
-    expect(count).toBe(1);
+    // ── DB assertion: exactly one student must exist regardless of outcome ──
+    const admission = await getAdmissionRow(admissionId);
+    expect(admission.student_id).toBeTruthy();
 
-    // And exactly one student_number must exist in the students table for this application
-    const r = await pool.query('SELECT student_id FROM admissions WHERE id = $1', [admissionId]);
-    const sid = r.rows[0].student_id;
-    expect(sid).toBeTruthy();
+    const sr = await pool.query(
+      'SELECT id FROM students WHERE id = $1',
+      [admission.student_id]
+    );
+    expect(sr.rowCount).toBe(1);
+
+    // No duplicate students for this admission reference
+    const allStudents = await pool.query(
+      `SELECT s.id FROM students s
+       JOIN admissions a ON a.student_id = s.id
+       WHERE a.id = $1`,
+      [admissionId]
+    );
+    expect(allStudents.rowCount).toBe(1);
   });
 });

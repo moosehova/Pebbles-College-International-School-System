@@ -1,88 +1,169 @@
+/**
+ * Jest globalSetup — runs once before all test files.
+ *
+ * Isolation contract:
+ *   1. NODE_ENV must equal "test" — the env.js setupFile and this file both
+ *      enforce it so neither can accidentally run in a non-test context.
+ *   2. DATABASE_URL is loaded only from .env.test — there is no silent fallback
+ *      to .env.  If .env.test is absent or the variable is not set, we exit 1
+ *      immediately with a clear error message.
+ *   3. The configured DATABASE_URL must NOT match the application DATABASE_URL
+ *      read from .env (we read the file as plain text, never loading its vars).
+ *   4. The database name in the URL must contain the word "test".
+ *   5. After connecting, we verify that SELECT current_database() returns the
+ *      name encoded in the URL — guards against proxies or connection poolers
+ *      redirecting the connection to a different database.
+ *   6. For Neon connections (.neon.tech hostnames) the NEON_TEST_ENDPOINT_ID
+ *      env var must be set and must match the endpoint segment in the hostname.
+ *      This proves the URL resolves to a known, dedicated test endpoint.
+ *   7. The connection must succeed; we probe and exit 1 immediately if it fails
+ *      (no silent degradation into test runs against an unreachable DB).
+ *
+ * Database reset strategy:
+ *   - Local PostgreSQL: drop and recreate the test database from scratch,
+ *     then apply schema.sql and all runtime migrations.
+ *   - Neon branch:  TRUNCATE all application tables in a single CASCADE
+ *     statement so FK order is handled automatically; re-apply schema.sql
+ *     (all CREATE TABLE/SEQUENCE IF NOT EXISTS, so it is a safe no-op for
+ *     already-existing objects), then reset all application sequences and
+ *     run runtime migrations.
+ *
+ * Developer setup:
+ *   Copy .env.test.example to .env.test and fill in your local credentials.
+ *   The file is gitignored — never commit real credentials.
+ *   CI injects the variables as secrets (see .github/workflows/ci.yml).
+ */
+
 const fs   = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 
-// Load ONLY .env.test — never fall back to .env.
-// If DATABASE_URL is not set after this, we fail loudly rather than silently
-// running destructive setup against the development or production database.
-require('dotenv').config({ path: path.join(__dirname, '..', '.env.test') });
+// ── 1. Require test context ───────────────────────────────────────────────────
+// env.js (setupFiles) also does this but globalSetup runs in a separate VM;
+// we must re-assert here.
+if (process.env.NODE_ENV !== 'test') {
+  console.error('[globalSetup] FATAL: NODE_ENV must be "test".');
+  console.error('  Current value:', process.env.NODE_ENV);
+  process.exit(1);
+}
 
-// ── Safety guard ──────────────────────────────────────────────────────────────
-// Refuse to run destructive setup unless the target database is identifiably
-// a test instance. We check:
-//   1. DATABASE_URL is present in the environment.
-//   2. The database name (the URL path component) contains "test".
-//   3. The URL is not silently pointing at the production Neon host
-//      (a Neon branch URL for a branch named "test" or "tests-*" is fine;
-//       the production branch URL typically omits a branch name sub-segment).
-//
-// This guard fires before any connection is opened, so it cannot corrupt data
-// even if someone accidentally points .env.test at the wrong database.
+// ── 2. Load ONLY .env.test ────────────────────────────────────────────────────
+const envTestPath = path.join(__dirname, '..', '.env.test');
+if (!fs.existsSync(envTestPath)) {
+  console.error('[globalSetup] FATAL: .env.test not found.');
+  console.error('  Copy .env.test.example → .env.test and fill in test credentials.');
+  console.error('  Never commit .env.test — it is gitignored.');
+  process.exit(1);
+}
+require('dotenv').config({ path: envTestPath });
+
+// ── 3–6. Safety guards ───────────────────────────────────────────────────────
 function assertTestDatabase() {
-  const url = process.env.DATABASE_URL;
-  if (!url) {
-    console.error('[globalSetup] FATAL: DATABASE_URL is not set.');
-    console.error('  Create school-erp/backend/.env.test with a DATABASE_URL');
-    console.error('  that points to a dedicated test database, then retry.');
+  const testUrl = process.env.DATABASE_URL;
+  if (!testUrl) {
+    console.error('[globalSetup] FATAL: DATABASE_URL is not set in .env.test.');
     process.exit(1);
   }
 
   let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    console.error('[globalSetup] FATAL: DATABASE_URL is not a valid URL:', url);
+  try { parsed = new URL(testUrl); }
+  catch {
+    console.error('[globalSetup] FATAL: DATABASE_URL is not a valid URL.');
     process.exit(1);
   }
 
-  const dbName   = parsed.pathname.slice(1).toLowerCase(); // strip leading /
+  const dbName   = parsed.pathname.slice(1).toLowerCase();
   const hostname = parsed.hostname.toLowerCase();
 
-  const dbIsTest = dbName.includes('test');
-
-  if (!dbIsTest) {
-    console.error('[globalSetup] FATAL: Refusing to run destructive test setup.');
-    console.error(`  DATABASE_URL db name "${dbName}" does not contain "test".`);
-    console.error('  Set DATABASE_URL in .env.test to a dedicated test database');
-    console.error('  whose name contains the word "test" (e.g. school_erp_test).');
+  // ── 4. Database name must contain "test" ───────────────────────────────────
+  if (!dbName.includes('test')) {
+    console.error('[globalSetup] FATAL: DATABASE_URL database name does not contain "test".');
+    console.error(`  Current name: "${dbName}"`);
+    console.error('  Set DATABASE_URL in .env.test to a database whose name contains "test"');
+    console.error('  (e.g. school_erp_test, test_school_erp, or a Neon branch named "test-*").');
     process.exit(1);
   }
 
-  console.log(`[globalSetup] Test DB guard passed — host: ${hostname}, db: ${dbName}`);
+  // ── 3. Must NOT match the application DATABASE_URL from .env ───────────────
+  const appEnvPath = path.join(__dirname, '..', '.env');
+  if (fs.existsSync(appEnvPath)) {
+    const appEnvContent = fs.readFileSync(appEnvPath, 'utf8');
+    const match = appEnvContent.match(/^DATABASE_URL=(.+)$/m);
+    if (match) {
+      const appDbUrl = match[1].trim();
+      if (appDbUrl === testUrl) {
+        console.error('[globalSetup] FATAL: TEST DATABASE_URL matches the application .env DATABASE_URL.');
+        console.error('  The test database must be separate from the development/production database.');
+        process.exit(1);
+      }
+      // Also check hostname/database-name match (catches shared-host configs)
+      try {
+        const appParsed = new URL(appDbUrl);
+        const appDbName = appParsed.pathname.slice(1).toLowerCase();
+        const appHost   = appParsed.hostname.toLowerCase();
+        if (appHost === hostname && appDbName === dbName) {
+          console.error('[globalSetup] FATAL: Test database resolves to the same host+db as the application database.');
+          process.exit(1);
+        }
+      } catch { /* unparseable app URL — the string comparison above is sufficient */ }
+    }
+  }
+
+  // ── 5. For Neon: require NEON_TEST_ENDPOINT_ID ────────────────────────────
+  if (hostname.includes('.neon.tech')) {
+    const endpointId = process.env.NEON_TEST_ENDPOINT_ID;
+    if (!endpointId) {
+      console.error('[globalSetup] FATAL: NEON_TEST_ENDPOINT_ID must be set in .env.test.');
+      console.error('  For Neon connections, set NEON_TEST_ENDPOINT_ID to the endpoint ID');
+      console.error('  shown in the Neon Console for your dedicated test branch.');
+      console.error('  Example: ep-silent-feather-a123b456');
+      process.exit(1);
+    }
+    // The Neon endpoint ID is embedded in the hostname: ep-XXXX.region.aws.neon.tech
+    if (!hostname.startsWith(endpointId.toLowerCase())) {
+      console.error('[globalSetup] FATAL: NEON_TEST_ENDPOINT_ID does not match the connection hostname.');
+      console.error(`  NEON_TEST_ENDPOINT_ID: ${endpointId}`);
+      console.error(`  Hostname:              ${hostname}`);
+      process.exit(1);
+    }
+  }
+
+  console.log(`[globalSetup] DB guard passed — host: ${hostname}, db: ${dbName}`);
 }
 
-// ── Connection probe ──────────────────────────────────────────────────────────
-// Fail immediately and clearly if the test database is unreachable, rather
-// than propagating mysterious errors into every test that imports the pool.
-async function probeConnection() {
-  const probe = new Client({ connectionString: process.env.DATABASE_URL });
+// ── 7. Connection probe + SQL identity verification ───────────────────────────
+async function probeAndVerify() {
+  const testUrl = process.env.DATABASE_URL;
+  const expectedDb = new URL(testUrl).pathname.slice(1);
+
+  const probe = new Client({ connectionString: testUrl });
   try {
     await probe.connect();
+    const r = await probe.query('SELECT current_database() AS db');
+    const actualDb = r.rows[0].db;
+    if (actualDb.toLowerCase() !== expectedDb.toLowerCase()) {
+      console.error('[globalSetup] FATAL: Connected database does not match DATABASE_URL.');
+      console.error(`  Expected: ${expectedDb}`);
+      console.error(`  Actual:   ${actualDb}`);
+      await probe.end();
+      process.exit(1);
+    }
     await probe.end();
+    console.log(`[globalSetup] Connection verified — connected to: ${actualDb}`);
   } catch (err) {
     console.error('[globalSetup] FATAL: Cannot connect to the test database.');
-    console.error('  DATABASE_URL:', process.env.DATABASE_URL.replace(/:\/\/[^@]+@/, '://<credentials>@'));
+    console.error('  URL (redacted):', testUrl.replace(/:\/\/[^@]+@/, '://<credentials>@'));
     console.error('  Error:', err.message);
-    console.error('  Make sure your local PostgreSQL is running and the test');
-    console.error('  database credentials in .env.test are correct.');
+    console.error('  Check that your test database is running and credentials in .env.test are correct.');
     process.exit(1);
   }
 }
 
-// ── Determine whether to use DROP/CREATE or TRUNCATE ─────────────────────────
-// Local PostgreSQL: drop + recreate the database for maximum isolation.
-// Neon (hostname contains .neon.tech): skip DROP/CREATE (not permitted on
-// managed cloud PG); instead truncate all application tables.
-function isNeon() {
-  const url = new URL(process.env.DATABASE_URL);
-  return url.hostname.includes('.neon.tech');
-}
+// ─────────────────────────────────────────────────────────────────────────────
 
-// Runs once before the whole test suite: recreates (or truncates) the test
-// database from schema.sql so every `npm test` run starts from a clean state.
 module.exports = async () => {
   assertTestDatabase();
-  await probeConnection();
+  await probeAndVerify();
 
   if (isNeon()) {
     await setupNeon();
@@ -90,18 +171,20 @@ module.exports = async () => {
     await setupLocalPostgres();
   }
 
-  // Run all runtime migrations to completion before any test file starts.
   const startMigrations = require('../src/utils/runMigrations');
   await startMigrations();
 };
 
+function isNeon() {
+  return new URL(process.env.DATABASE_URL).hostname.includes('.neon.tech');
+}
+
 // ── Local PostgreSQL: drop + recreate ────────────────────────────────────────
 async function setupLocalPostgres() {
-  const testUrl  = new URL(process.env.DATABASE_URL);
-  const dbName   = testUrl.pathname.slice(1);
+  const testUrl = new URL(process.env.DATABASE_URL);
+  const dbName  = testUrl.pathname.slice(1);
 
-  // Connect as the admin 'postgres' database to drop/recreate the test DB.
-  const adminUrl  = new URL(process.env.DATABASE_URL);
+  const adminUrl = new URL(process.env.DATABASE_URL);
   adminUrl.pathname = '/postgres';
   const admin = new Client({ connectionString: adminUrl.toString() });
 
@@ -130,27 +213,80 @@ async function setupLocalPostgres() {
   console.log('[globalSetup] Local test database recreated from schema.sql');
 }
 
-// ── Neon: truncate all application tables ────────────────────────────────────
-// When using a Neon test branch the schema already exists on the branch.
-// We truncate all application tables in FK-safe order and re-seed the minimum
-// data that the test suite expects (the demo admin user, school row, etc.)
-// by re-running schema.sql with IF NOT EXISTS semantics.
+// ── Neon branch: comprehensive TRUNCATE + schema re-apply ────────────────────
+//
+// A Neon test branch is a copy of the main database schema (created from the
+// main branch) and must be fully reset before each test run.  We cannot
+// DROP/CREATE the database on a managed-cloud host, so instead we:
+//
+//   1. Re-apply schema.sql (all CREATE TABLE/SEQUENCE IF NOT EXISTS → no-op).
+//   2. TRUNCATE all application tables in one CASCADE statement so PostgreSQL
+//      resolves FK dependencies automatically.
+//   3. Reset the two application sequences (admission_ref_seq,
+//      student_number_seq) so IDs start from 1 each run.
+//   4. Re-seed the minimum data expected by the test suite (the demo admin
+//      user and school row are part of schema.sql's seed block).
+//   5. Truncate schema_migrations so runMigrations() will re-apply all files.
+//
+// If your Neon branch was created from a non-empty main branch, you may also
+// want to truncate other data tables — extend the list below as needed.
+
+// All application tables in dependency order (children before parents).
+// TRUNCATE … CASCADE handles residual FK dependencies automatically.
+const NEON_APP_TABLES = [
+  'audit_logs', 'messages', 'payment_transactions', 'book_loans', 'books',
+  'calendar_events', 'notices', 'admission_activity', 'admission_documents',
+  'admission_assessments', 'admissions', 'notifications',
+  'parent_student_links', 'enrollments', 'students',
+  'oshc_bookings', 'oshc_settings', 'kiosk_sessions',
+  'staff_loan_ledger', 'staff_loans', 'payroll_items', 'payroll_runs',
+  'fee_payments', 'fee_invoices', 'fee_structures',
+  'grades', 'assessments', 'attendance_records', 'staff_attendance',
+  'vehicle_locations', 'transport_manifest', 'student_transport',
+  'route_stops', 'bus_routes', 'vehicles',
+  'journal_lines', 'journal_entries', 'accounts',
+  'expenses', 'expense_categories',
+  'staff_records', 'staff_documents', 'leave_requests', 'leave_types',
+  'timetable_slots', 'parent_student_links', 'parents',
+  'email_verification_tokens', 'password_resets',
+  'document_issuances', 'document_issuances',
+  'users',
+  'timetable_slots', 'subjects', 'classes', 'grade_levels',
+  'terms', 'academic_years',
+  'payroll_statutory_config', 'zra_settings',
+  'staff', 'roles',
+  'schema_migrations',
+  'schools',
+];
+
 async function setupNeon() {
-  const schemaSql  = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
+  const schemaSql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   try {
     await client.connect();
-    // Apply schema.sql (all CREATE TABLE IF NOT EXISTS, so safe to re-run)
+
+    // Re-apply schema (safe no-op for existing objects)
     await client.query(schemaSql);
-    // Truncate in FK-safe reverse order to give each run a clean slate
+
+    // Build a deduplicated, quoted table list for the TRUNCATE statement.
+    // Using CASCADE lets PostgreSQL resolve any remaining FK dependencies
+    // without us having to get the order exactly right.
+    const seen = new Set();
+    const tableList = NEON_APP_TABLES
+      .filter(t => { if (seen.has(t)) return false; seen.add(t); return true; })
+      .map(t => `"${t}"`)
+      .join(', ');
+
+    await client.query(
+      `TRUNCATE ${tableList} RESTART IDENTITY CASCADE`
+    );
+
+    // Reset application sequences explicitly (not all will have RESTART IDENTITY)
     await client.query(`
-      TRUNCATE
-        admission_activity, admission_documents, admission_assessments,
-        admissions, parent_student_links, enrollments, students,
-        parents, email_verification_tokens, password_reset_tokens,
-        schema_migrations
-      RESTART IDENTITY CASCADE
+      ALTER SEQUENCE IF EXISTS admission_ref_seq    RESTART WITH 1;
+      ALTER SEQUENCE IF EXISTS student_number_seq   RESTART WITH 1;
     `);
+
     console.log('[globalSetup] Neon test branch truncated and schema re-applied');
   } finally {
     await client.end();

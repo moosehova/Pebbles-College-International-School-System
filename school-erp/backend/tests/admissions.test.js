@@ -259,9 +259,9 @@ describe('admissions — document upload', () => {
       .set('Authorization', `Bearer ${bearerToken1}`)
       .field('doc_type', 'birth_certificate')
       .attach('file', MINIMAL_PDF, { filename: 'birth_cert.pdf', contentType: 'application/pdf' });
-    // 201 on success; 400/500 if upload path is not configured for local test env
-    expect([201, 400]).toContain(res.status);
-    if (res.status === 201) uploadedDocId = res.body.id;
+    expect(res.status).toBe(201);
+    expect(res.body.id).toBeDefined();
+    uploadedDocId = res.body.id;
   });
 
   test('parent upload is rejected when the file does not start with PDF magic bytes', async () => {

@@ -1,16 +1,18 @@
 // Deploy-time database setup. Runs as the Vercel buildCommand.
 //
-//   1. migrate.js            — always. Applies schema.sql on an empty database
-//                              and runs the idempotent patches on every deploy.
-//   2. seed-pebbles-demo.js  — only when DEMO_MODE=true.
+//   1. migrate.js            — schema.sql patches (build-time migrations).
+//                              Runs the idempotent schema + patches on every deploy.
+//   2. run-migrations.js     — runtime SQL migrations tracked in schema_migrations.
+//                              Must complete before the function goes live.
+//                              Failure exits non-zero and aborts the deployment.
+//   3. seed-pebbles-demo.js  — only when DEMO_MODE=true.
 //
-// The demo seed is gated on the same env var that gates the /api/auth/demo-login
-// endpoint, so the two can never disagree: if the demo buttons are live, the
-// accounts and data behind them exist. Flip DEMO_MODE off for a real deployment
-// and this step simply doesn't run.
+// Steps 1 and 2 together replace the old fire-and-forget cold-start migration.
+// By running them here — synchronously, as part of the Vercel build step —
+// the serverless function never starts with a stale schema.
 //
-// Both scripts are idempotent — the seed checks for its marker student and
-// exits early — so redeploys don't duplicate data or slow down.
+// Both migration scripts are idempotent: re-running on a deploy that has nothing
+// new to apply is a fast no-op.
 const { spawnSync } = require('child_process');
 const path = require('path');
 
@@ -23,7 +25,12 @@ function run(script) {
   }
 }
 
+// Step 1: apply schema.sql + idempotent patches
 run('migrate.js');
+
+// Step 2: apply runtime migrations (migrations/*.sql)
+// A non-zero exit here aborts the Vercel build before traffic is switched.
+run('run-migrations.js');
 
 // One-shot wipe: set TRUNCATE_DEMO=true in Vercel env vars, deploy once to
 // clear all demo data, then remove the flag and redeploy for a clean start.

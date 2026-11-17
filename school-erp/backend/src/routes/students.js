@@ -124,14 +124,11 @@ router.post('/', authorize('admin', 'super_admin', 'admin_officer'), async (req,
       blood_type, allergies, medical_conditions, medications, emergency_contact_name, emergency_contact_phone, medical_notes,
     } = req.body;
 
-    // Generate student number — use MAX of the trailing sequence so gaps from
-    // permanent deletes never produce a duplicate.
-    const seqRes = await client.query(
-      `SELECT COALESCE(MAX((regexp_match(student_number, E'-(\\\\d+)$'))[1]::int), 0) + 1 AS next_seq
-       FROM students WHERE school_id = $1`,
-      [req.user.school_id]
-    );
-    const num = String(seqRes.rows[0].next_seq).padStart(4, '0');
+    // Generate student number via the shared sequence — same mechanism used by
+    // the admission-approval route.  nextval() is atomic and never produces
+    // duplicates under concurrent requests, unlike a MAX+1 query.
+    const seqRes = await client.query("SELECT nextval('student_number_seq')");
+    const num = String(seqRes.rows[0].nextval).padStart(4, '0');
     const student_number = `STU-${new Date().getFullYear()}-${num}`;
 
     let user_id = null;

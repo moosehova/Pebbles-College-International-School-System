@@ -58,7 +58,7 @@ if (!fs.existsSync(envTestPath)) {
 require('dotenv').config({ path: envTestPath });
 
 // ── 3–6. Safety guards ───────────────────────────────────────────────────────
-function assertTestDatabase() {
+async function assertTestDatabase() {
   const testUrl = process.env.DATABASE_URL;
   if (!testUrl) {
     console.error('[globalSetup] FATAL: DATABASE_URL is not set in .env.test.');
@@ -110,6 +110,29 @@ function assertTestDatabase() {
   }
 
   // ── 5. For Neon: require NEON_TEST_ENDPOINT_ID ────────────────────────────
+  //
+  // IMPORTANT — what this check proves and what it does NOT prove:
+  //
+  //   The Neon endpoint ID is embedded in the hostname:
+  //     ep-XXXX-YYY.region.aws.neon.tech
+  //
+  //   Verifying that the hostname starts with NEON_TEST_ENDPOINT_ID confirms
+  //   that the DATABASE_URL resolves to that specific compute endpoint, but it
+  //   does NOT prove which branch that endpoint is currently serving.  A Neon
+  //   endpoint can be re-pointed to a different branch (e.g. main instead of
+  //   test-branch) without changing the hostname.  The check reduces the risk
+  //   of accidentally using a wrong endpoint, but it cannot guarantee branch
+  //   identity on its own.
+  //
+  //   For strong branch-identity verification, set NEON_API_KEY,
+  //   NEON_PROJECT_ID, and NEON_BRANCH_ID in .env.test.  When all three are
+  //   present this code makes a Neon API call to confirm that the endpoint
+  //   actually belongs to the declared branch.
+  //
+  //   RECOMMENDATION: Use a separate Neon project for tests (not just a
+  //   branch of the production project).  A separate project has its own
+  //   set of endpoints and credentials that cannot accidentally point at
+  //   production data, providing true project-level isolation.
   if (hostname.includes('.neon.tech')) {
     const endpointId = process.env.NEON_TEST_ENDPOINT_ID;
     if (!endpointId) {
@@ -119,12 +142,74 @@ function assertTestDatabase() {
       console.error('  Example: ep-silent-feather-a123b456');
       process.exit(1);
     }
-    // The Neon endpoint ID is embedded in the hostname: ep-XXXX.region.aws.neon.tech
+    // Verify the hostname starts with the declared endpoint ID.
+    // This confirms the URL targets the right compute endpoint.
+    // It does NOT guarantee which branch the endpoint is currently serving —
+    // see the comment above for the full limitation and stronger alternatives.
     if (!hostname.startsWith(endpointId.toLowerCase())) {
       console.error('[globalSetup] FATAL: NEON_TEST_ENDPOINT_ID does not match the connection hostname.');
       console.error(`  NEON_TEST_ENDPOINT_ID: ${endpointId}`);
       console.error(`  Hostname:              ${hostname}`);
       process.exit(1);
+    }
+
+    // ── Optional: verify branch identity via Neon API ───────────────────────
+    // Requires NEON_API_KEY, NEON_PROJECT_ID, and NEON_BRANCH_ID in .env.test.
+    // When all three are set, confirms that the endpoint belongs to the
+    // declared branch (guards against an endpoint being re-pointed to main).
+    const neonApiKey    = process.env.NEON_API_KEY;
+    const neonProjectId = process.env.NEON_PROJECT_ID;
+    const neonBranchId  = process.env.NEON_BRANCH_ID;
+
+    if (neonApiKey && neonProjectId && neonBranchId) {
+      // Synchronous HTTPS request (no extra deps — uses built-in https module)
+      const https = require('https');
+      const verifyUrl = `https://console.neon.tech/api/v2/projects/${neonProjectId}/branches/${neonBranchId}/endpoints`;
+
+      const responseBody = await new Promise((resolve, reject) => {
+        const req = https.request(verifyUrl, {
+          headers: {
+            'Authorization': `Bearer ${neonApiKey}`,
+            'Accept': 'application/json',
+          },
+        }, (res) => {
+          let data = '';
+          res.on('data', chunk => { data += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, body: data }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+
+      if (responseBody.status !== 200) {
+        console.error('[globalSetup] FATAL: Neon API branch verification failed.');
+        console.error(`  GET ${verifyUrl} → HTTP ${responseBody.status}`);
+        console.error('  Check NEON_API_KEY and NEON_PROJECT_ID/NEON_BRANCH_ID in .env.test.');
+        process.exit(1);
+      }
+
+      let endpoints;
+      try { endpoints = JSON.parse(responseBody.body).endpoints || []; }
+      catch { endpoints = []; }
+
+      const matchingEndpoint = endpoints.find(ep =>
+        ep.id && endpointId.toLowerCase().startsWith(ep.id.toLowerCase())
+      );
+
+      if (!matchingEndpoint) {
+        console.error('[globalSetup] FATAL: Neon API branch verification failed — endpoint not in branch.');
+        console.error(`  Endpoint ID ${endpointId} is not listed under branch ${neonBranchId}.`);
+        console.error('  The endpoint may have been re-pointed to a different branch.');
+        console.error('  Update NEON_TEST_ENDPOINT_ID or NEON_BRANCH_ID in .env.test.');
+        process.exit(1);
+      }
+
+      console.log(`[globalSetup] Neon branch identity verified — endpoint ${endpointId} belongs to branch ${neonBranchId}`);
+    } else if (neonApiKey || neonProjectId || neonBranchId) {
+      // Partial config — warn but do not block (all three are required together)
+      console.warn('[globalSetup] WARNING: Partial Neon API config detected.');
+      console.warn('  Set all of NEON_API_KEY, NEON_PROJECT_ID, and NEON_BRANCH_ID to enable');
+      console.warn('  branch-identity verification, or remove them all to suppress this warning.');
     }
   }
 
@@ -162,7 +247,7 @@ async function probeAndVerify() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 module.exports = async () => {
-  assertTestDatabase();
+  await assertTestDatabase();
   await probeAndVerify();
 
   if (isNeon()) {

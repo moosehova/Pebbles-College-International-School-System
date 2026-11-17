@@ -46,6 +46,7 @@ const MIGRATION_FILES = [
   'add_book_loans_condition.sql',
   'add_token_revocation.sql',
   'add_admissions_extra_fields.sql',
+  'add_sync_student_number_seq.sql',
 ];
 
 // Expose the list so callers (e.g. the GitHub Actions dry-run step) can read it.

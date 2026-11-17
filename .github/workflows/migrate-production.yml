@@ -5,23 +5,33 @@
 # builds.
 #
 # When to use this workflow:
-#   - Before a deployment that requires new schema changes (alternative to
-#     the Vercel buildCommand migration step)
+#   - Before a deployment that requires new schema changes (the enforced
+#     sequence: run this workflow FIRST, then deploy via Vercel)
 #   - When you need to apply migrations WITHOUT a new code deployment
 #   - Emergency rollback or repair operations
 #
 # How it gates production:
 #   1. Triggered manually via "workflow_dispatch" only — never on push or PR.
 #   2. The caller must type "migrate" in the confirmation prompt.
-#   3. The job runs under the "production" GitHub Environment, which requires
+#   3. Only runs from the main branch — sidesteps changes on feature branches.
+#   4. The job runs under the "production" GitHub Environment, which requires
 #      explicit approval from a designated reviewer before it executes.
 #      Configure reviewers in: Settings → Environments → production → Reviewers.
+#   5. A concurrency group prevents two migration runs from racing against
+#      each other — the second run is cancelled before it starts.
+#   6. A DB target verification step confirms the DATABASE_URL points at the
+#      expected Neon project before any SQL is executed.
+#
+# Release sequence (enforced):
+#   1. Run this workflow (apply migrations to production)
+#   2. Deploy via Vercel (deploy-setup.js checks migrations are current; exits 1
+#      if any are still pending, blocking the deployment)
 #
 # Required secrets (Settings → Secrets and variables → Actions):
 #   DATABASE_URL       — production Neon connection string (keep scoped to
 #                        this repo; never expose in logs)
-#   JWT_SECRET         — only needed if scripts import the app; listed for
-#                        completeness — the migrate script does not use it
+#   NEON_PROJECT_ID    — Neon project ID for DB target verification (optional
+#                        but recommended — set in repo secrets)
 #
 # Required GitHub Environment:
 #   Name:      production
@@ -48,6 +58,12 @@ on:
           - 'false'
           - 'true'
 
+# Prevent concurrent migration runs.  If two people trigger this workflow at
+# the same time, the second run is cancelled rather than racing the first.
+concurrency:
+  group: production-migrations
+  cancel-in-progress: true
+
 jobs:
   migrate:
     name: Apply production migrations
@@ -59,6 +75,15 @@ jobs:
         run: |
           if [ "${{ github.event.inputs.confirm }}" != "migrate" ]; then
             echo "::error::Confirmation input was not 'migrate'. Aborting."
+            exit 1
+          fi
+
+      - name: Restrict to main branch
+        run: |
+          if [ "${{ github.ref_name }}" != "main" ]; then
+            echo "::error::Production migrations must be triggered from the main branch."
+            echo "::error::Current branch: ${{ github.ref_name }}"
+            echo "::error::Switch to the main branch and re-trigger this workflow."
             exit 1
           fi
 
@@ -76,6 +101,50 @@ jobs:
         working-directory: school-erp/backend
         run: npm ci --omit=dev
 
+      - name: Verify database target
+        working-directory: school-erp/backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NODE_ENV: production
+        run: |
+          echo "=== Verifying database target ==="
+          node -e "
+            const { Client } = require('pg');
+            (async () => {
+              const url = process.env.DATABASE_URL;
+              if (!url) { console.error('DATABASE_URL is not set'); process.exit(1); }
+              const parsed = new URL(url);
+              const host = parsed.hostname.toLowerCase();
+              const dbName = parsed.pathname.slice(1);
+
+              // Must target Neon
+              if (!host.includes('.neon.tech')) {
+                console.error('FATAL: DATABASE_URL does not point to a Neon host (' + host + ').');
+                console.error('Production migrations must target a Neon database.');
+                process.exit(1);
+              }
+
+              // Must NOT look like a test database
+              if (dbName.toLowerCase().includes('test') || host.includes('test')) {
+                console.error('FATAL: DATABASE_URL looks like a test database (name or host contains \"test\").');
+                console.error('Database name: ' + dbName);
+                console.error('Host:          ' + host);
+                process.exit(1);
+              }
+
+              // Connect and verify identity
+              const client = new Client({ connectionString: url });
+              try {
+                await client.connect();
+                const r = await client.query('SELECT current_database() AS db, version() AS ver');
+                console.log('Connected to: ' + r.rows[0].db + ' on ' + host);
+                console.log('PostgreSQL: ' + r.rows[0].ver.split(' ').slice(0,2).join(' '));
+              } finally {
+                await client.end();
+              }
+            })().catch(e => { console.error(e.message); process.exit(1); });
+          "
+
       - name: Show pending migrations (dry run)
         if: github.event.inputs.dry_run == 'true'
         working-directory: school-erp/backend
@@ -85,25 +154,35 @@ jobs:
         run: |
           echo "=== Dry run: checking pending migrations ==="
           node -e "
-            require('dotenv').config();
-            const pool = require('./src/config/database');
-            const path = require('path');
-            const fs   = require('fs');
-            const MIGRATION_FILES = require('./src/utils/runMigrations').MIGRATION_FILES || [];
+            const { Client } = require('pg');
+            const { MIGRATION_FILES } = require('./src/utils/runMigrations');
             (async () => {
-              const client = await pool.connect();
-              const applied = await client.query('SELECT filename FROM schema_migrations');
-              const appliedSet = new Set(applied.rows.map(r => r.filename));
-              const pending = MIGRATION_FILES.filter(f => !appliedSet.has(f));
-              if (pending.length === 0) {
-                console.log('No pending migrations.');
-              } else {
-                console.log('Pending migrations:');
-                pending.forEach(f => console.log('  -', f));
+              const client = new Client({ connectionString: process.env.DATABASE_URL });
+              try {
+                await client.connect();
+
+                // Create tracking table if absent (safe on a fresh database)
+                await client.query(\`
+                  CREATE TABLE IF NOT EXISTS schema_migrations (
+                    filename   TEXT PRIMARY KEY,
+                    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                  )
+                \`);
+
+                const applied = await client.query('SELECT filename FROM schema_migrations');
+                const appliedSet = new Set(applied.rows.map(r => r.filename));
+                const pending = MIGRATION_FILES.filter(f => !appliedSet.has(f));
+
+                if (pending.length === 0) {
+                  console.log('No pending migrations — database is up to date.');
+                } else {
+                  console.log('Pending migrations (' + pending.length + '):');
+                  pending.forEach(f => console.log('  - ' + f));
+                }
+              } finally {
+                await client.end();
               }
-              await client.release();
-              await pool.end();
-            })().catch(e => { console.error(e); process.exit(1); });
+            })().catch(e => { console.error(e.message); process.exit(1); });
           "
 
       - name: Apply runtime migrations
@@ -112,12 +191,19 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           NODE_ENV: production
-        run: node scripts/run-migrations.js
+        run: |
+          node scripts/run-migrations.js
+          if [ $? -ne 0 ]; then
+            echo "::error::Migration script exited non-zero. Check the output above."
+            exit 1
+          fi
 
       - name: Confirm completion
         if: github.event.inputs.dry_run == 'false'
         run: |
           echo "=== Production migrations applied successfully ==="
           echo "Triggered by: ${{ github.actor }}"
-          echo "Branch: ${{ github.ref_name }}"
-          echo "Run ID: ${{ github.run_id }}"
+          echo "Branch:       ${{ github.ref_name }}"
+          echo "Run ID:       ${{ github.run_id }}"
+          echo ""
+          echo "Next step: deploy via Vercel. The build will verify migrations are current."

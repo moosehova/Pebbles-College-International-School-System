@@ -352,36 +352,39 @@ describe('approval integrity — duplicate prevention', () => {
     expect(sr.rowCount).toBe(1);
   });
 
-  test('concurrent approval requests create at most one student (FOR UPDATE serialises)', async () => {
+  test('concurrent approval requests produce exactly one 200 and one 409 — FOR UPDATE serialises', async () => {
     admissionId = await createApplication();
 
     // Send two requests concurrently.  The SELECT … FOR UPDATE lock in the
-    // approval transaction ensures at most one succeeds.
+    // approval transaction serialises the two transactions: the second sees
+    // student_id already set when it re-reads after acquiring the lock and
+    // must return 409.  [200,200] is not a valid outcome.
     const [r1, r2] = await Promise.all([
       approveApplication(admissionId),
       approveApplication(admissionId),
     ]);
 
     const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([200, 409]);
 
-    // Expected outcomes: [200,409] is the common case; [200,200] is a rare
-    // timing edge where both saw no student_id before the first committed.
-    if (!([200, 409].every((v, i) => v === statuses[i]) ||
-          [200, 200].every((v, i) => v === statuses[i]))) {
-      throw new Error(`Unexpected status pair: ${statuses}`);
-    }
-
-    // ── DB assertion: exactly one student must exist regardless of outcome ──
+    // ── DB assertions: exactly one student, link, enrollment, correct status ──
     const admission = await getAdmissionRow(admissionId);
+
+    // admission.student_id is set
     expect(admission.student_id).toBeTruthy();
 
+    // status and stage are approved
+    expect(admission.status).toBe('approved');
+    expect(admission.stage).toBe('approved');
+
+    // exactly one student record
     const sr = await pool.query(
       'SELECT id FROM students WHERE id = $1',
       [admission.student_id]
     );
     expect(sr.rowCount).toBe(1);
 
-    // No duplicate students for this admission reference
+    // exactly one student referenced via admissions join (no duplicate students)
     const allStudents = await pool.query(
       `SELECT s.id FROM students s
        JOIN admissions a ON a.student_id = s.id
@@ -389,5 +392,20 @@ describe('approval integrity — duplicate prevention', () => {
       [admissionId]
     );
     expect(allStudents.rowCount).toBe(1);
+
+    // exactly one parent_student_link for this student + guardian
+    const links = await pool.query(
+      `SELECT psl.id FROM parent_student_links psl
+       WHERE psl.student_id = $1`,
+      [admission.student_id]
+    );
+    expect(links.rowCount).toBe(1);
+
+    // at most one enrollment record for this student (may be 0 if no current year)
+    const enrollments = await pool.query(
+      'SELECT id FROM enrollments WHERE student_id = $1',
+      [admission.student_id]
+    );
+    expect(enrollments.rowCount).toBeLessThanOrEqual(1);
   });
 });

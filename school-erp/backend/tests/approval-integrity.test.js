@@ -191,18 +191,17 @@ describe('approval integrity — enrollment rollback (FK violation)', () => {
     expect(admission.status).toBe('pending');
     expect(admission.stage).toBe('submitted');
 
-    // No student row should exist whose student_number encodes this year
-    const year = new Date().getFullYear();
+    // Scope to this run's first_name so students left by other test files
+    // (library.test.js, students.test.js, etc.) don't contaminate the check.
+    // The admission route copies first_name from the application record, so
+    // any student created from this test run would have first_name='Approve${RUN_ID}'.
     const students = await pool.query(
       `SELECT s.id FROM students s
        WHERE s.school_id = $1
-         AND NOT EXISTS (
-           SELECT 1 FROM admissions a WHERE a.student_id = s.id
-         )
-         AND s.student_number LIKE $2`,
-      [schoolId, `STU-${year}-%`]
+         AND NOT EXISTS (SELECT 1 FROM admissions a WHERE a.student_id = s.id)
+         AND s.first_name = $2`,
+      [schoolId, `Approve${RUN_ID}`]
     );
-    // There must be no orphaned student from this failed approval
     expect(students.rowCount).toBe(0);
 
     // No enrollment row should reference the non-existent class
@@ -301,10 +300,15 @@ describe('approval integrity — parent-link rollback (injected failure)', () =>
     expect(admission.status).toBe('pending');
     expect(admission.stage).toBe('submitted');
 
-    // No student record should reference this admission
+    // Scope to this run's first_name — any student created from our applications
+    // would have first_name='Approve${RUN_ID}'.  The time-window check is replaced
+    // because library.test.js orphans fall within 10 s when the suite runs fast.
     const studentCheck = await pool.query(
-      'SELECT id FROM students s WHERE s.school_id = $1 AND NOT EXISTS (SELECT 1 FROM admissions a WHERE a.student_id = s.id) AND s.created_at > NOW() - INTERVAL \'10 seconds\'',
-      [schoolId]
+      `SELECT s.id FROM students s
+       WHERE s.school_id = $1
+         AND NOT EXISTS (SELECT 1 FROM admissions a WHERE a.student_id = s.id)
+         AND s.first_name = $2`,
+      [schoolId, `Approve${RUN_ID}`]
     );
     expect(studentCheck.rowCount).toBe(0);
 

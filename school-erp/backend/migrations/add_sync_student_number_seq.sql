@@ -9,6 +9,18 @@
 -- the sequence to safely above every existing student_number so that all
 -- subsequent student creation — through either path — uses nextval() exclusively.
 --
+-- Format: STU-YYYY-NNNN  (e.g. STU-2026-0042)
+-- The sequence is global — it is never reset per year.  When the year changes,
+-- nextval() keeps incrementing so STU-2025-0149 is followed by STU-2026-0150,
+-- guaranteeing uniqueness across all years.  Existing numbers are preserved.
+--
+-- Year-change safety
+-- ──────────────────
+-- regexp_match(student_number, '-(\d+)$') extracts the trailing NNNN part for
+-- every row regardless of which year prefix it carries.  MAX across all years
+-- gives the global high-water mark.  New numbers will always be above that
+-- mark, so there can be no collision with records from any previous year.
+--
 -- Safety
 -- ──────
 -- setval(name, val) with two arguments sets is_called=true, so the NEXT call to
@@ -22,7 +34,9 @@ DECLARE
   max_num  BIGINT;
   curr_val BIGINT;
 BEGIN
-  -- Highest trailing sequence number already embedded in any student_number
+  -- Highest trailing NNNN across ALL student records regardless of year prefix.
+  -- regexp_match returns NULL for rows that don't match STU-YYYY-NNNN; those are
+  -- safely ignored via COALESCE.
   SELECT COALESCE(MAX((regexp_match(student_number, '-(\d+)$'))[1]::bigint), 0)
     INTO max_num FROM students;
 

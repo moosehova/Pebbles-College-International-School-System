@@ -18,7 +18,8 @@
 #      explicit approval from a designated reviewer before it executes.
 #      Configure reviewers in: Settings → Environments → production → Reviewers.
 #   5. A concurrency group prevents two migration runs from racing against
-#      each other — the second run is cancelled before it starts.
+#      each other — the second run is queued until the first finishes
+#      (cancel-in-progress: false ensures a running migration is never aborted).
 #   6. A DB target verification step confirms the DATABASE_URL points at the
 #      expected Neon project before any SQL is executed.
 #
@@ -28,10 +29,13 @@
 #      if any are still pending, blocking the deployment)
 #
 # Required secrets (Settings → Secrets and variables → Actions):
-#   DATABASE_URL       — production Neon connection string (keep scoped to
-#                        this repo; never expose in logs)
-#   NEON_PROJECT_ID    — Neon project ID for DB target verification (optional
-#                        but recommended — set in repo secrets)
+#   DATABASE_URL          — production Neon connection string (keep scoped to
+#                           this repo; never expose in logs)
+#   NEON_EXPECTED_HOST    — exact Neon endpoint hostname the DATABASE_URL must
+#                           target (e.g. ep-cool-name-123456.us-east-2.aws.neon.tech).
+#                           The verification step fails if the parsed host does not
+#                           match this value exactly, providing positive verification
+#                           that DATABASE_URL points at the intended production endpoint.
 #
 # Required GitHub Environment:
 #   Name:      production
@@ -62,7 +66,7 @@ on:
 # the same time, the second run is cancelled rather than racing the first.
 concurrency:
   group: production-migrations
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   migrate:
@@ -105,6 +109,7 @@ jobs:
         working-directory: school-erp/backend
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NEON_EXPECTED_HOST: ${{ secrets.NEON_EXPECTED_HOST }}
           NODE_ENV: production
         run: |
           echo "=== Verifying database target ==="
@@ -112,32 +117,50 @@ jobs:
             const { Client } = require('pg');
             (async () => {
               const url = process.env.DATABASE_URL;
-              if (!url) { console.error('DATABASE_URL is not set'); process.exit(1); }
+              if (!url) { console.error('FATAL: DATABASE_URL is not set.'); process.exit(1); }
+
+              const expectedHost = (process.env.NEON_EXPECTED_HOST || '').trim().toLowerCase();
+              if (!expectedHost) {
+                console.error('FATAL: NEON_EXPECTED_HOST secret is not set.');
+                console.error('  Add the expected Neon endpoint hostname to repo secrets.');
+                console.error('  Example: ep-cool-name-123456.us-east-2.aws.neon.tech');
+                process.exit(1);
+              }
+
               const parsed = new URL(url);
-              const host = parsed.hostname.toLowerCase();
+              const host   = parsed.hostname.toLowerCase();
               const dbName = parsed.pathname.slice(1);
 
-              // Must target Neon
+              // Positive host verification — exact match against the configured endpoint.
+              // This is stronger than a hostname suffix check; a misconfigured DATABASE_URL
+              // that points at a different Neon project is caught here.
+              if (host !== expectedHost) {
+                console.error('FATAL: DATABASE_URL targets host: ' + host);
+                console.error('       Expected (NEON_EXPECTED_HOST): ' + expectedHost);
+                console.error('  Update DATABASE_URL or NEON_EXPECTED_HOST to match.');
+                process.exit(1);
+              }
+
+              // Belt-and-suspenders: host must still be a Neon endpoint.
               if (!host.includes('.neon.tech')) {
-                console.error('FATAL: DATABASE_URL does not point to a Neon host (' + host + ').');
-                console.error('Production migrations must target a Neon database.');
+                console.error('FATAL: Expected host does not look like a Neon endpoint: ' + host);
                 process.exit(1);
               }
 
-              // Must NOT look like a test database
+              // Guard against accidental test-database targeting.
               if (dbName.toLowerCase().includes('test') || host.includes('test')) {
-                console.error('FATAL: DATABASE_URL looks like a test database (name or host contains \"test\").');
-                console.error('Database name: ' + dbName);
-                console.error('Host:          ' + host);
+                console.error('FATAL: DATABASE_URL looks like a test database.');
+                console.error('  Database name: ' + dbName);
+                console.error('  Host:          ' + host);
                 process.exit(1);
               }
 
-              // Connect and verify identity
+              // Connect and confirm identity (read-only SELECT).
               const client = new Client({ connectionString: url });
               try {
                 await client.connect();
                 const r = await client.query('SELECT current_database() AS db, version() AS ver');
-                console.log('Connected to: ' + r.rows[0].db + ' on ' + host);
+                console.log('Verified: connected to ' + r.rows[0].db + ' on ' + host);
                 console.log('PostgreSQL: ' + r.rows[0].ver.split(' ').slice(0,2).join(' '));
               } finally {
                 await client.end();
@@ -152,7 +175,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           NODE_ENV: production
         run: |
-          echo "=== Dry run: checking pending migrations ==="
+          echo "=== Dry run: checking pending migrations (read-only) ==="
           node -e "
             const { Client } = require('pg');
             const { MIGRATION_FILES } = require('./src/utils/runMigrations');
@@ -161,16 +184,23 @@ jobs:
               try {
                 await client.connect();
 
-                // Create tracking table if absent (safe on a fresh database)
-                await client.query(\`
-                  CREATE TABLE IF NOT EXISTS schema_migrations (
-                    filename   TEXT PRIMARY KEY,
-                    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                  )
+                // Check for the tracking table using information_schema — this is a
+                // read-only catalog query that never creates or modifies any object.
+                // If the table is absent we report ALL migrations as pending without
+                // touching the database.
+                const tableCheck = await client.query(\`
+                  SELECT 1 FROM information_schema.tables
+                  WHERE table_schema = 'public' AND table_name = 'schema_migrations'
                 \`);
 
-                const applied = await client.query('SELECT filename FROM schema_migrations');
-                const appliedSet = new Set(applied.rows.map(r => r.filename));
+                let appliedSet = new Set();
+                if (tableCheck.rowCount > 0) {
+                  const applied = await client.query('SELECT filename FROM schema_migrations');
+                  appliedSet = new Set(applied.rows.map(r => r.filename));
+                } else {
+                  console.log('Note: schema_migrations table does not exist — all migrations are pending.');
+                }
+
                 const pending = MIGRATION_FILES.filter(f => !appliedSet.has(f));
 
                 if (pending.length === 0) {

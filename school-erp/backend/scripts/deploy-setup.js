@@ -38,34 +38,70 @@
  * Local usage:
  *   node scripts/deploy-setup.js        # full local setup (no VERCEL_ENV)
  *   DEMO_MODE=true node scripts/deploy-setup.js  # with demo seed
+ *
+ * Testing
+ * ───────
+ * main() and checkProductionMigrations() are exported so unit tests can mock
+ * the database and child-process without connecting to any real database.
+ * See tests/deploy-setup.test.js.
  */
+
 const { spawnSync } = require('child_process');
 const path = require('path');
 
-// ─────────────────────────────────────────────────────────────────────────────
-const VERCEL_ENV = process.env.VERCEL_ENV;
+// ─── Production migration check ───────────────────────────────────────────────
+// Returns Promise<void> when all required migrations are already applied.
+// Throws an Error with a descriptive message on:
+//   - missing DATABASE_URL
+//   - connection failure
+//   - one or more pending migrations
+// Never applies migrations or modifies schema — read-only operation.
+async function checkProductionMigrations() {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      'DATABASE_URL is not set.\n' +
+      '  Set DATABASE_URL in Vercel environment variables (scope: Production only).'
+    );
+  }
 
-if (VERCEL_ENV === 'preview') {
-  console.log('[deploy] Preview environment — skipping all database operations.');
-  process.exit(0);
+  const { MIGRATION_FILES } = require('../src/utils/runMigrations');
+  const { Client } = require('pg');
+
+  const client = new Client({ connectionString: url });
+  try {
+    await client.connect();
+
+    // schema_migrations may not exist on a brand-new database — treat that
+    // as "all migrations pending" so the deployment is correctly blocked.
+    const tableCheck = await client.query(`
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'schema_migrations'
+    `);
+
+    let appliedSet = new Set();
+    if (tableCheck.rowCount > 0) {
+      const applied = await client.query('SELECT filename FROM schema_migrations');
+      appliedSet = new Set(applied.rows.map(r => r.filename));
+    }
+
+    const pending = MIGRATION_FILES.filter(f => !appliedSet.has(f));
+
+    if (pending.length > 0) {
+      throw new Error(
+        `Production database has ${pending.length} pending migration(s):\n` +
+        pending.map(f => `  - ${f}`).join('\n') + '\n\n' +
+        '  Apply them first via: .github/workflows/migrate-production.yml\n' +
+        '  Then re-trigger this deployment.'
+      );
+    }
+  } finally {
+    await client.end().catch(() => {});
+  }
 }
 
-if (VERCEL_ENV === 'production') {
-  checkProductionMigrations();
-  process.exit(0);
-}
-
-if (VERCEL_ENV !== undefined && VERCEL_ENV !== 'development' && VERCEL_ENV !== '') {
-  console.error(`[deploy] FATAL: Unknown VERCEL_ENV="${VERCEL_ENV}".`);
-  console.error('  Cannot determine whether database operations are safe.');
-  console.error('  Allowed values: production, preview, development, (unset).');
-  process.exit(1);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Local / development: full setup
-
-function run(script) {
+// ─── Local/development script runner ─────────────────────────────────────────
+function runScript(script) {
   console.log(`\n[deploy] → ${script}`);
   const result = spawnSync(process.execPath, [path.join(__dirname, script)], { stdio: 'inherit' });
   if (result.status !== 0) {
@@ -74,84 +110,76 @@ function run(script) {
   }
 }
 
-// Step 1: schema.sql idempotent patches
-run('migrate.js');
+// ─── Main entry point ─────────────────────────────────────────────────────────
+// Exported for testing. Reads VERCEL_ENV at call time (not at module load) so
+// unit tests can set process.env.VERCEL_ENV before calling main().
+async function main() {
+  const VERCEL_ENV = process.env.VERCEL_ENV;
 
-// Step 2: runtime SQL migrations
-run('run-migrations.js');
+  // ── Preview: never touch the database ───────────────────────────────────────
+  if (VERCEL_ENV === 'preview') {
+    console.log('[deploy] Preview environment — skipping all database operations.');
+    process.exit(0);
+    return;
+  }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Optional: demo data
-
-if (process.env.TRUNCATE_DEMO === 'true') {
-  console.log('[deploy] TRUNCATE_DEMO=true — wiping all demo data...');
-  run('truncate-all.js');
-}
-
-if (process.env.DEMO_MODE === 'true') {
-  console.log('[deploy] DEMO_MODE=true — ensuring demo data exists.');
-  run('fix-demo-emails.js');
-  run('seed-pebbles-demo.js');
-  run('seed-pebbles-extras.js');
-  run('migrate-pebbles-grades.js');
-  run('migrate-staff-photos-phones.js');
-  run('migrate-demo-gaps.js');
-} else {
-  console.log('[deploy] DEMO_MODE is not "true" — skipping demo seed.');
-}
-
-console.log('\n[deploy] Database setup complete.');
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Production guard: read-only check that all migrations are already applied.
-// Exits 0 if up to date; exits 1 if pending migrations remain (blocking the
-// deployment until someone runs migrate-production.yml first).
-
-function checkProductionMigrations() {
-  console.log('[deploy] Production environment — verifying migration status (read-only).');
-  console.log('[deploy] Migrations are NEVER applied here; use .github/workflows/migrate-production.yml.');
-
-  const { MIGRATION_FILES } = require('../src/utils/runMigrations');
-  const { Client } = require('pg');
-
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-
-  (async () => {
+  // ── Production: read-only migration-current check ───────────────────────────
+  if (VERCEL_ENV === 'production') {
+    console.log('[deploy] Production environment — verifying migration status (read-only).');
+    console.log('[deploy] Migrations are NEVER applied here; use .github/workflows/migrate-production.yml.');
     try {
-      await client.connect();
-
-      // schema_migrations may not exist on a brand-new database — treat that
-      // as "all migrations pending" so the deployment is correctly blocked.
-      const tableCheck = await client.query(`
-        SELECT 1 FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = 'schema_migrations'
-      `);
-
-      let appliedSet = new Set();
-      if (tableCheck.rowCount > 0) {
-        const applied = await client.query('SELECT filename FROM schema_migrations');
-        appliedSet = new Set(applied.rows.map(r => r.filename));
-      }
-
-      const pending = MIGRATION_FILES.filter(f => !appliedSet.has(f));
-
-      if (pending.length === 0) {
-        console.log('[deploy] All migrations are applied. Deployment may proceed.');
-      } else {
-        console.error('[deploy] FATAL: Production database has pending migrations:');
-        pending.forEach(f => console.error(`  - ${f}`));
-        console.error('');
-        console.error('  Apply them first via: .github/workflows/migrate-production.yml');
-        console.error('  Then re-trigger this deployment.');
-        await client.end();
-        process.exit(1);
-      }
+      await checkProductionMigrations();
+      console.log('[deploy] All migrations are applied. Deployment may proceed.');
+      process.exit(0);
     } catch (err) {
-      console.error('[deploy] FATAL: Could not connect to production database.');
-      console.error('  Error:', err.message);
-      await client.end().catch(() => {});
+      console.error('[deploy] FATAL:', err.message);
       process.exit(1);
     }
-    await client.end();
-  })();
+    return;
+  }
+
+  // ── Unknown VERCEL_ENV: fail closed ─────────────────────────────────────────
+  if (VERCEL_ENV !== undefined && VERCEL_ENV !== 'development' && VERCEL_ENV !== '') {
+    console.error(`[deploy] FATAL: Unknown VERCEL_ENV="${VERCEL_ENV}".`);
+    console.error('  Cannot determine whether database operations are safe.');
+    console.error('  Allowed values: production, preview, development, (unset).');
+    process.exit(1);
+    return;
+  }
+
+  // ── Local / development: full setup ─────────────────────────────────────────
+  runScript('migrate.js');
+  runScript('run-migrations.js');
+
+  if (process.env.TRUNCATE_DEMO === 'true') {
+    console.log('[deploy] TRUNCATE_DEMO=true — wiping all demo data...');
+    runScript('truncate-all.js');
+  }
+
+  if (process.env.DEMO_MODE === 'true') {
+    console.log('[deploy] DEMO_MODE=true — ensuring demo data exists.');
+    runScript('fix-demo-emails.js');
+    runScript('seed-pebbles-demo.js');
+    runScript('seed-pebbles-extras.js');
+    runScript('migrate-pebbles-grades.js');
+    runScript('migrate-staff-photos-phones.js');
+    runScript('migrate-demo-gaps.js');
+  } else {
+    console.log('[deploy] DEMO_MODE is not "true" — skipping demo seed.');
+  }
+
+  console.log('\n[deploy] Database setup complete.');
+}
+
+// ─── Exports (for unit testing) ───────────────────────────────────────────────
+module.exports = { checkProductionMigrations, main };
+
+// ─── Invocation guard ─────────────────────────────────────────────────────────
+// Runs only when invoked directly (node scripts/deploy-setup.js or as the
+// Vercel buildCommand).  Not called when imported by test files.
+if (require.main === module) {
+  main().catch(err => {
+    console.error('[deploy] FATAL:', err.message);
+    process.exit(1);
+  });
 }

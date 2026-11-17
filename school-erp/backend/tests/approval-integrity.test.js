@@ -393,13 +393,24 @@ describe('approval integrity — duplicate prevention', () => {
     );
     expect(allStudents.rowCount).toBe(1);
 
-    // exactly one parent_student_link for this student + guardian
+    // exactly one parent_student_link — student is the approved student, parent
+    // matches the application's parent_email
+    const appRow = await pool.query(
+      'SELECT parent_email FROM admissions WHERE id = $1',
+      [admissionId]
+    );
+    const expectedParentEmail = appRow.rows[0].parent_email;
+
     const links = await pool.query(
-      `SELECT psl.id FROM parent_student_links psl
+      `SELECT psl.student_id, p.email AS parent_email
+       FROM parent_student_links psl
+       JOIN parents p ON p.id = psl.parent_id
        WHERE psl.student_id = $1`,
       [admission.student_id]
     );
     expect(links.rowCount).toBe(1);
+    expect(links.rows[0].student_id).toBe(admission.student_id);
+    expect(links.rows[0].parent_email).toBe(expectedParentEmail);
 
     // at most one enrollment record for this student (may be 0 if no current year)
     const enrollments = await pool.query(
@@ -407,5 +418,167 @@ describe('approval integrity — duplicate prevention', () => {
       [admission.student_id]
     );
     expect(enrollments.rowCount).toBeLessThanOrEqual(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 5. Approval with class assignment — full enrollment path
+//
+// Creates a real current academic year class and approves an application with
+// class_id.  Asserts exactly one enrollment for that class and year, exactly
+// one parent-student link matching the application's parent_email, and correct
+// approved status/stage.
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('approval integrity — approval with class assignment', () => {
+  let admissionId;
+  let testClassId;
+  let testGradeLevelId;
+  let currentAcademicYearId;
+
+  beforeAll(async () => {
+    // Use the seeded current academic year for the school
+    const yr = await pool.query(
+      'SELECT id FROM academic_years WHERE school_id = $1 AND is_current = true ORDER BY start_date DESC LIMIT 1',
+      [schoolId]
+    );
+    currentAcademicYearId = yr.rows[0]?.id;
+    if (!currentAcademicYearId) throw new Error('No current academic year found in test DB');
+
+    const gl = await pool.query(
+      `INSERT INTO grade_levels (school_id, name, sort_order)
+       VALUES ($1, 'IntegrityTestGrade', 99) RETURNING id`,
+      [schoolId]
+    );
+    testGradeLevelId = gl.rows[0].id;
+
+    const cl = await pool.query(
+      `INSERT INTO classes (school_id, grade_level_id, name, academic_year_id)
+       VALUES ($1, $2, 'IntegrityTestClass', $3) RETURNING id`,
+      [schoolId, testGradeLevelId, currentAcademicYearId]
+    );
+    testClassId = cl.rows[0].id;
+  });
+
+  afterAll(async () => {
+    if (testClassId)      await pool.query('DELETE FROM classes      WHERE id = $1', [testClassId]);
+    if (testGradeLevelId) await pool.query('DELETE FROM grade_levels WHERE id = $1', [testGradeLevelId]);
+  });
+
+  afterEach(async () => { await cleanupAdmission(admissionId); admissionId = null; });
+
+  test('approving with a valid class_id creates exactly one enrollment in the current academic year', async () => {
+    admissionId = await createApplication();
+    const res = await approveApplication(admissionId, { class_id: testClassId });
+    expect(res.status).toBe(200);
+    expect(res.body.student).toBeTruthy();
+    expect(res.body.student.student_number).toMatch(/^STU-\d{4}-\d{4}$/);
+
+    const admission = await getAdmissionRow(admissionId);
+    expect(admission.student_id).toBeTruthy();
+    expect(admission.status).toBe('approved');
+    expect(admission.stage).toBe('approved');
+
+    // Exactly one student
+    const sr = await pool.query('SELECT id FROM students WHERE id = $1', [admission.student_id]);
+    expect(sr.rowCount).toBe(1);
+
+    // Exactly one enrollment — correct class and academic year
+    const enr = await pool.query(
+      'SELECT class_id, academic_year_id FROM enrollments WHERE student_id = $1',
+      [admission.student_id]
+    );
+    expect(enr.rowCount).toBe(1);
+    expect(enr.rows[0].class_id).toBe(testClassId);
+    expect(enr.rows[0].academic_year_id).toBe(currentAcademicYearId);
+
+    // Exactly one parent-student link — student is the approved student,
+    // parent's email matches the application's parent_email
+    const appRow = await pool.query(
+      'SELECT parent_email FROM admissions WHERE id = $1',
+      [admissionId]
+    );
+    const expectedEmail = appRow.rows[0].parent_email;
+
+    const links = await pool.query(
+      `SELECT psl.student_id, p.email AS parent_email
+       FROM parent_student_links psl
+       JOIN parents p ON p.id = psl.parent_id
+       WHERE psl.student_id = $1`,
+      [admission.student_id]
+    );
+    expect(links.rowCount).toBe(1);
+    expect(links.rows[0].student_id).toBe(admission.student_id);
+    expect(links.rows[0].parent_email).toBe(expectedEmail);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 6. Dual-path sequence sharing
+//
+// POST /api/students (staff path) and admission approval both use
+// nextval('student_number_seq').  Run both concurrently and prove they produce
+// distinct numbers, with no duplicates anywhere in the students table.
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('approval integrity — dual-path sequence sharing', () => {
+  let staffStudentId;
+  let approvalAdmissionId;
+
+  afterEach(async () => {
+    await cleanupAdmission(approvalAdmissionId);
+    approvalAdmissionId = null;
+    if (staffStudentId) {
+      await pool.query('DELETE FROM students WHERE id = $1', [staffStudentId]);
+      staffStudentId = null;
+    }
+  });
+
+  test('POST /api/students and admission approval share the sequence — no duplicate numbers', async () => {
+    // Record sequence position before the test
+    const seqBefore = await pool.query('SELECT last_value FROM student_number_seq');
+    const valueBefore = Number(seqBefore.rows[0].last_value);
+
+    approvalAdmissionId = await createApplication();
+
+    // Build a fresh agent for the staff POST (needs CSRF cookie)
+    const { agent, csrfToken } = await (async () => {
+      const helpers = require('./helpers');
+      return helpers.loginAsAdmin();
+    })();
+
+    // Run both creation paths concurrently
+    const [staffRes, approvalRes] = await Promise.all([
+      agent
+        .post('/api/students')
+        .set('X-CSRF-Token', csrfToken)
+        .send({ first_name: 'SeqShareStaff', last_name: 'DualPath', gender: 'male' }),
+      approveApplication(approvalAdmissionId),
+    ]);
+
+    expect(staffRes.status).toBe(201);
+    expect(approvalRes.status).toBe(200);
+
+    staffStudentId = staffRes.body.id;
+    const staffNum    = staffRes.body.student_number;
+    const approvalNum = approvalRes.body.student.student_number;
+
+    // Both must follow STU-YYYY-NNNN format
+    expect(staffNum).toMatch(/^STU-\d{4}-\d{4}$/);
+    expect(approvalNum).toMatch(/^STU-\d{4}-\d{4}$/);
+
+    // Numbers must be distinct
+    expect(staffNum).not.toBe(approvalNum);
+
+    // Both trailing sequence values must exceed the starting value
+    const staffSeq    = parseInt(staffNum.split('-')[2],    10);
+    const approvalSeq = parseInt(approvalNum.split('-')[2], 10);
+    expect(staffSeq).toBeGreaterThan(valueBefore);
+    expect(approvalSeq).toBeGreaterThan(valueBefore);
+
+    // No duplicate student_numbers anywhere in the table
+    const dups = await pool.query(
+      `SELECT student_number, COUNT(*) FROM students
+       GROUP BY student_number HAVING COUNT(*) > 1`
+    );
+    expect(dups.rowCount).toBe(0);
   });
 });

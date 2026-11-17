@@ -49,9 +49,6 @@ const MIGRATION_FILES = [
   'add_sync_student_number_seq.sql',
 ];
 
-// Expose the list so callers (e.g. the GitHub Actions dry-run step) can read it.
-module.exports.MIGRATION_FILES = MIGRATION_FILES;
-
 // ─── Singleton ───────────────────────────────────────────────────────────────
 let _promise = null;
 
@@ -60,8 +57,12 @@ function startMigrations() {
   return _promise;
 }
 
+// module.exports must be assigned BEFORE properties are added.
+// Setting module.exports.MIGRATION_FILES before the reassignment loses the
+// property because the reassignment replaces the whole exports object.
 module.exports = startMigrations;
 module.exports.startMigrations = startMigrations;
+module.exports.MIGRATION_FILES = MIGRATION_FILES;
 
 // ─────────────────────────────────────────────────────────────────────────────
 

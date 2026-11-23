@@ -7,72 +7,89 @@ export default function useAppDraft(existingId) {
   const [saveStatus, setSaveStatus] = useState('idle') // idle|unsaved|saving|saved|error
   const [loadError, setLoadError]   = useState(null)   // null|'not_found'|'server_error'
   const timerRef                    = useRef(null)
+  // Guard all async state updates — prevents React warnings and stale writes after unmount
+  const isMountedRef                = useRef(true)
 
   useEffect(() => {
     if (!existingId) { setLoading(false); return }
-    // If the draft for this ID is already loaded (e.g. just created), skip the fetch
     if (existingId === draft?.id) { setLoading(false); return }
     setLoading(true)
     setLoadError(null)
     api.get(`/admissions/my/${existingId}`)
-      .then(res => { setDraft(res.data); setLoading(false) })
+      .then(res => {
+        if (!isMountedRef.current) return
+        setDraft(res.data)
+        setLoading(false)
+      })
       .catch(err => {
+        if (!isMountedRef.current) return
         setLoadError(err.response?.status === 404 ? 'not_found' : 'server_error')
         setLoading(false)
       })
-  // draft?.id in deps ensures the skip check uses the latest draft value
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingId, draft?.id])
 
-  // Debounced PATCH — called after every field change once a draftId exists
+  // Debounced PATCH — called after every field change once a draftId exists.
+  // clearTimeout before each new timer ensures only one PATCH per editing burst.
   const scheduleSave = useCallback((id, fields) => {
     setSaveStatus('unsaved')
     clearTimeout(timerRef.current)
     timerRef.current = setTimeout(async () => {
+      if (!isMountedRef.current) return
       setSaveStatus('saving')
       try {
         const res = await api.patch(`/admissions/my/${id}`, fields)
+        if (!isMountedRef.current) return
         setDraft(res.data)
         setSaveStatus('saved')
       } catch {
+        if (!isMountedRef.current) return
         setSaveStatus('error')
       }
     }, 1500)
   }, [])
 
-  // Immediate PATCH — called on step advance
+  // Immediate PATCH — called on step advance.
+  // Cancels any pending debounced timer so there is no duplicate request.
   async function saveNow(id, fields) {
     clearTimeout(timerRef.current)
     setSaveStatus('saving')
     try {
       const res = await api.patch(`/admissions/my/${id}`, fields)
+      if (!isMountedRef.current) return
       setDraft(res.data)
       setSaveStatus('saved')
       return res.data
     } catch (err) {
+      if (!isMountedRef.current) return
       setSaveStatus('error')
       throw err
     }
   }
 
-  // Create a new draft (POST)
   async function create(fields) {
     const res = await api.post('/admissions/my', fields)
+    if (!isMountedRef.current) return res.data
     setDraft(res.data)
     return res.data
   }
 
-  // Submit a draft — declaration_accepted must be the string 'true' per server validator
+  // declaration_accepted must be the string 'true' per server validator (.equals('true'))
   async function submit(id) {
     const res = await api.post(`/admissions/my/${id}/submit`, {
       declaration_accepted: 'true',
     })
+    if (!isMountedRef.current) return res.data
     setDraft(res.data)
     return res.data
   }
 
-  // Cleanup pending timer on unmount
-  useEffect(() => () => clearTimeout(timerRef.current), [])
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false
+      clearTimeout(timerRef.current)
+    }
+  }, [])
 
   return { draft, loading, saveStatus, loadError, scheduleSave, saveNow, create, submit, setDraft }
 }

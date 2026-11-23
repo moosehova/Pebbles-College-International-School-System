@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
@@ -77,6 +77,10 @@ beforeEach(() => {
   api.post.mockResolvedValue({ data: DRAFT })
   api.patch.mockResolvedValue({ data: DRAFT })
 })
+
+// Safety net: restore real timers after every test so a leaked vi.useFakeTimers()
+// in one test never disables waitFor/findBy polling in the next.
+afterEach(() => { vi.useRealTimers() })
 
 // ── 1. New application renders step 1 ────────────────────────────────────────
 
@@ -566,5 +570,210 @@ describe('Load errors', () => {
     })
     render(<Setup initialEntries={['/applications/err-id/edit']} />)
     expect(await screen.findByText(/could not load this application/i)).toBeInTheDocument()
+  })
+})
+
+// ── Phase 2.4 Review Regressions ─────────────────────────────────────────────
+
+// ── R1–R5. Failed save guard ──────────────────────────────────────────────────
+
+describe('Failed PATCH guard on step advance', () => {
+  // Helper: load draft (infers step 5), navigate back to step 1, set patch to fail,
+  // then click Continue to trigger a saveNow failure.
+  async function setupFailedContinue() {
+    const user = userEvent.setup()
+    makeMock(DRAFT)
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/admissions/my/draft-uuid'))
+    // Navigate back to step 1 (4 Prev clicks from inferred step 5)
+    for (let i = 0; i < 4; i++) {
+      await user.click(await screen.findByRole('button', { name: /previous/i }))
+    }
+    // Arm the patch to reject AFTER navigation (can't set it earlier or draft-load fails)
+    api.patch.mockRejectedValue({ response: { status: 500 } })
+    // Click Continue — triggers saveNow, which rejects
+    await user.click(screen.getByRole('button', { name: /continue/i }))
+    return user
+  }
+
+  it('shows accessible save-failed callout when PATCH rejects on Continue', async () => {
+    await setupFailedContinue()
+    // findByRole('alert') finds the callout div; its text includes 'could not save'
+    const alert = await screen.findByRole('alert', { name: /save failed/i })
+    expect(alert).toBeInTheDocument()
+    expect(alert.textContent).toMatch(/could not save your progress/i)
+  })
+
+  it('stays on the same step after a failed save', async () => {
+    await setupFailedContinue()
+    await screen.findByRole('alert', { name: /save failed/i })
+    // Wizard must NOT have advanced — step 1 form field is still present
+    expect(screen.getByLabelText(/first name/i)).toBeInTheDocument()
+  })
+
+  it('preserves entered form values after a failed save', async () => {
+    await setupFailedContinue()
+    await screen.findByRole('alert', { name: /save failed/i })
+    expect(screen.getByDisplayValue('Alice')).toBeInTheDocument()
+  })
+
+  it('advances after a successful retry', async () => {
+    const user = await setupFailedContinue()
+    await screen.findByRole('alert', { name: /save failed/i })
+    // Restore patch success, click Continue again
+    api.patch.mockResolvedValue({ data: DRAFT })
+    await user.click(screen.getByRole('button', { name: /continue/i }))
+    expect(await screen.findByLabelText(/phone number/i)).toBeInTheDocument()
+  })
+
+  it('save-failed callout is dismissed when user edits a field', async () => {
+    const user = await setupFailedContinue()
+    await screen.findByRole('alert', { name: /save failed/i })
+    api.patch.mockResolvedValue({ data: DRAFT })
+    await user.type(screen.getByLabelText(/nationality/i), 'Z')
+    expect(screen.queryByRole('alert', { name: /save failed/i })).not.toBeInTheDocument()
+  })
+})
+
+// ── R6. Autosave — no duplicate PATCH ────────────────────────────────────────
+// Use a draft with no first_name so inferStartStep returns 1 — no navigation needed.
+// Real timers are used; the debounce fires after 1500ms (well under the 5000ms test timeout).
+
+describe('Autosave — no duplicate PATCH', () => {
+  it('fires only one PATCH per editing burst via debounce (real timer)', async () => {
+    const user = userEvent.setup()
+    const draftAtStep1 = { ...DRAFT, first_name: '' }
+    api.get.mockImplementation(url => {
+      if (url.includes('/auth/me'))    return Promise.resolve({ data: PARENT_USER })
+      if (url.includes('/documents'))  return Promise.resolve({ data: [] })
+      if (url.includes('/admissions/my/draft-uuid')) return Promise.resolve({ data: draftAtStep1 })
+      return Promise.reject({ response: { status: 404 } })
+    })
+    api.patch.mockResolvedValue({ data: draftAtStep1 })
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    // inferStartStep returns 1 because first_name is falsy — step 1 form renders
+    const natInput = await screen.findByLabelText(/nationality/i)
+    api.patch.mockClear()
+
+    // Type 3 characters in rapid succession — each call schedules a new timer,
+    // cancelling the previous one (clearTimeout before each setTimeout).
+    await user.type(natInput, 'ZAM')
+
+    // Debounce has not fired yet — no PATCH immediately after typing
+    expect(api.patch).not.toHaveBeenCalled()
+    // SaveStatus badge should show 'Unsaved changes'
+    expect(screen.getByText(/unsaved changes/i)).toBeInTheDocument()
+
+    // Wait for the single debounced PATCH (1500ms + render); timeout 3000ms
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1), { timeout: 3000 })
+  })
+})
+
+// ── R7. Document type sent to upload endpoint ─────────────────────────────────
+
+describe('Document type contract', () => {
+  it('sends the selected doc_type in FormData on upload', async () => {
+    const user = userEvent.setup()
+    const uploadedDoc = {
+      id: 'doc-2', doc_type: 'passport', original_filename: 'id.pdf',
+      file_size: 50000, uploaded_at: '2026-11-23T10:00:00Z',
+    }
+    api.get.mockImplementation(url => {
+      if (url.includes('/auth/me'))    return Promise.resolve({ data: PARENT_USER })
+      if (url.includes('/documents'))  return Promise.resolve({ data: [] })
+      if (url.includes('/admissions/my/draft-uuid')) return Promise.resolve({ data: DRAFT })
+      return Promise.reject({ response: { status: 404 } })
+    })
+    api.post.mockImplementation(url => {
+      if (url.includes('documents')) return Promise.resolve({ data: uploadedDoc })
+      return Promise.resolve({ data: DRAFT })
+    })
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    await screen.findByLabelText(/file/i)
+    await user.selectOptions(screen.getByLabelText(/document type/i), 'passport')
+    const file = new File(['data'], 'id.pdf', { type: 'application/pdf' })
+    await user.upload(screen.getByLabelText(/file/i), file)
+    await user.click(screen.getByRole('button', { name: /upload document/i }))
+    await screen.findByText('id.pdf')
+    // The POST body must include doc_type = 'passport'
+    const docCall = api.post.mock.calls.find(c => c[0].includes('documents'))
+    expect(docCall).toBeDefined()
+    const fd = docCall[1]
+    expect(fd.get('doc_type')).toBe('passport')
+  })
+})
+
+// ── R8. Download failure — visible inline error ───────────────────────────────
+
+describe('Download failure', () => {
+  it('shows inline per-document error when download API rejects', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'open').mockReturnValue(null) // simulate blocked popup
+
+    api.get.mockImplementation(url => {
+      if (url.includes('/auth/me'))            return Promise.resolve({ data: PARENT_USER })
+      if (url.includes('/documents/doc-9/download')) {
+        return Promise.reject({ response: { status: 500 } })
+      }
+      if (url.includes('/documents'))          return Promise.resolve({ data: [
+        { id: 'doc-9', doc_type: 'other', original_filename: 'thing.pdf',
+          file_size: 10000, uploaded_at: '2026-11-23T10:00:00Z' },
+      ]})
+      if (url.includes('/admissions/my/draft-uuid')) return Promise.resolve({ data: DRAFT })
+      return Promise.reject({ response: { status: 404 } })
+    })
+
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    await screen.findByRole('button', { name: /download/i })
+    await user.click(screen.getByRole('button', { name: /download/i }))
+    expect(await screen.findByText(/download failed/i)).toBeInTheDocument()
+    window.open.mockRestore()
+  })
+})
+
+// ── R9. Download — Firebase signed URL (content-type routing) ────────────────
+
+describe('Download — response-type routing', () => {
+  it('closes pre-opened window on blob (non-JSON) response', async () => {
+    // Local-dev path: response is a direct binary blob, not a JSON signed URL.
+    // handleDownload should close the pre-opened blank window and do a programmatic
+    // anchor-click download. URL.createObjectURL is not available in jsdom so we mock it.
+    const mockWin = { location: { href: '' }, close: vi.fn() }
+    vi.spyOn(window, 'open').mockReturnValue(mockWin)
+    // jsdom does not define URL.createObjectURL — assign directly
+    const mockCreateObjectURL = vi.fn().mockReturnValue('blob:mock-url')
+    const mockRevokeObjectURL = vi.fn()
+    URL.createObjectURL = mockCreateObjectURL
+    URL.revokeObjectURL = mockRevokeObjectURL
+
+    const pdfBlob = new Blob(['%PDF'], { type: 'application/pdf' })
+    api.get.mockImplementation(url => {
+      if (url.includes('/auth/me'))            return Promise.resolve({ data: PARENT_USER })
+      if (url.includes('/documents/doc-b/download')) {
+        return Promise.resolve({
+          data: pdfBlob,
+          headers: { 'content-type': 'application/pdf' },
+        })
+      }
+      if (url.includes('/documents'))          return Promise.resolve({ data: [
+        { id: 'doc-b', doc_type: 'passport', original_filename: 'pass.pdf',
+          file_size: 50000, uploaded_at: '2026-11-23T10:00:00Z' },
+      ]})
+      if (url.includes('/admissions/my/draft-uuid')) return Promise.resolve({ data: DRAFT })
+      return Promise.reject({ response: { status: 404 } })
+    })
+
+    const user = userEvent.setup()
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    await screen.findByRole('button', { name: /download/i })
+    await user.click(screen.getByRole('button', { name: /download/i }))
+    // Blob path: pre-opened blank window is closed, createObjectURL is called
+    await waitFor(() => expect(mockWin.close).toHaveBeenCalled())
+    expect(mockCreateObjectURL).toHaveBeenCalledWith(pdfBlob)
+    expect(screen.queryByText(/download failed/i)).not.toBeInTheDocument()
+
+    window.open.mockRestore()
+    delete URL.createObjectURL
+    delete URL.revokeObjectURL
   })
 })

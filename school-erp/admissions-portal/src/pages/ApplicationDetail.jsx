@@ -59,6 +59,8 @@ export default function ApplicationDetail() {
   const [docs, setDocs]       = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
+  // Per-document download errors keyed by doc.id
+  const [downloadErrors, setDownloadErrors] = useState({})
 
   useEffect(() => {
     api.get(`/admissions/my/${id}`)
@@ -74,26 +76,38 @@ export default function ApplicationDetail() {
   }, [id])
 
   async function handleDownload(doc) {
+    setDownloadErrors(prev => ({ ...prev, [doc.id]: null }))
+    // Pre-open synchronously (before the await) so the browser treats this as a
+    // direct user-gesture response and does not block the popup.
+    let targetWin = null
+    try { targetWin = window.open('', '_blank', 'noopener,noreferrer') } catch { /* ignored */ }
     try {
       const res = await api.get(`/admissions/my/${id}/documents/${doc.id}/download`, {
         responseType: 'blob',
       })
       const ct = res.headers['content-type'] || ''
       if (ct.includes('application/json')) {
+        // Firebase: response is a JSON blob containing { url, expires_in_seconds }
         const json = JSON.parse(await res.data.text())
-        window.open(json.url, '_blank', 'noopener')
+        if (targetWin) {
+          targetWin.location.href = json.url
+        } else {
+          const a = document.createElement('a')
+          a.href = json.url; a.target = '_blank'; a.rel = 'noopener noreferrer'
+          document.body.appendChild(a); a.click(); document.body.removeChild(a)
+        }
       } else {
+        // Local dev: stream as blob download — close the pre-opened blank tab
+        if (targetWin) targetWin.close()
         const url = URL.createObjectURL(res.data)
         const a = document.createElement('a')
-        a.href = url
-        a.download = doc.original_filename
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
+        a.href = url; a.download = doc.original_filename
+        document.body.appendChild(a); a.click(); document.body.removeChild(a)
         URL.revokeObjectURL(url)
       }
     } catch {
-      // silent
+      if (targetWin) targetWin.close()
+      setDownloadErrors(prev => ({ ...prev, [doc.id]: 'Download failed. Please try again.' }))
     }
   }
 
@@ -200,6 +214,11 @@ export default function ApplicationDetail() {
                         <button className="btn-link" onClick={() => handleDownload(doc)}>
                           Download
                         </button>
+                        {downloadErrors[doc.id] && (
+                          <span className="form-error doc-download-error" role="alert">
+                            {downloadErrors[doc.id]}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}

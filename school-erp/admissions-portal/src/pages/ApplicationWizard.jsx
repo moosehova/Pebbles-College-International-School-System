@@ -23,6 +23,9 @@ const GRADE_OPTIONS = [
   'Year 7', 'Year 8', 'Year 9', 'Year 10', 'Year 11', 'Year 12',
 ]
 
+// doc_type is VARCHAR(50) with no CHECK constraint on the backend (admissions-parent.js line 375:
+// `const doc_type = req.body.doc_type || 'other'`). Any string is accepted; these values are
+// display labels only. Do not add a DB enum or server-side validation without a migration plan.
 const DOC_TYPES = [
   { value: 'birth_certificate',   label: 'Birth Certificate' },
   { value: 'passport',            label: 'Passport or National ID' },
@@ -314,6 +317,8 @@ function Step5Documents({ draftId }) {
   const [uploading, setUploading]         = useState(false)
   const [uploadProgress, setProgress]     = useState(0)
   const [uploadError, setUploadError]     = useState(null)
+  // Per-document download errors keyed by doc.id
+  const [downloadErrors, setDownloadErrors] = useState({})
   const fileInputRef                      = useRef(null)
 
   useEffect(() => {
@@ -368,26 +373,39 @@ function Step5Documents({ draftId }) {
   }
 
   async function handleDownload(doc) {
+    setDownloadErrors(prev => ({ ...prev, [doc.id]: null }))
+    // Pre-open the target window synchronously (before the await) so the browser
+    // treats it as a direct user-gesture response and does not block the popup.
+    let targetWin = null
+    try { targetWin = window.open('', '_blank', 'noopener,noreferrer') } catch { /* ignored */ }
     try {
       const res = await api.get(`/admissions/my/${draftId}/documents/${doc.id}/download`, {
         responseType: 'blob',
       })
       const ct = res.headers['content-type'] || ''
       if (ct.includes('application/json')) {
+        // Firebase: response is a JSON blob containing { url, expires_in_seconds }
         const json = JSON.parse(await res.data.text())
-        window.open(json.url, '_blank', 'noopener')
+        if (targetWin) {
+          targetWin.location.href = json.url
+        } else {
+          // Pre-open was blocked — navigate anchor as fallback
+          const a = document.createElement('a')
+          a.href = json.url; a.target = '_blank'; a.rel = 'noopener noreferrer'
+          document.body.appendChild(a); a.click(); document.body.removeChild(a)
+        }
       } else {
+        // Local dev: stream as blob download — close the pre-opened blank tab
+        if (targetWin) targetWin.close()
         const url = URL.createObjectURL(res.data)
         const a = document.createElement('a')
-        a.href = url
-        a.download = doc.original_filename
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
+        a.href = url; a.download = doc.original_filename
+        document.body.appendChild(a); a.click(); document.body.removeChild(a)
         URL.revokeObjectURL(url)
       }
     } catch {
-      // silent — download errors are displayed inline
+      if (targetWin) targetWin.close()
+      setDownloadErrors(prev => ({ ...prev, [doc.id]: 'Download failed. Please try again.' }))
     }
   }
 
@@ -467,6 +485,11 @@ function Step5Documents({ draftId }) {
                         <button className="btn-link" onClick={() => handleDownload(doc)}>
                           Download
                         </button>
+                        {downloadErrors[doc.id] && (
+                          <span className="form-error doc-download-error" role="alert">
+                            {downloadErrors[doc.id]}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -637,6 +660,7 @@ export default function ApplicationWizard() {
   const [draftId, setDraftId]               = useState(id || null)
   const [formData, setFormData]             = useState(EMPTY_FORM)
   const [stepErrors, setStepErrors]         = useState({})
+  const [saveStepError, setSaveStepError]   = useState(null)
   const [submitted, setSubmitted]           = useState(null)
   const [submitError, setSubmitError]       = useState(null)
   const [duplicateId, setDuplicateId]       = useState(null)
@@ -647,6 +671,16 @@ export default function ApplicationWizard() {
 
   const { draft, loading, saveStatus, loadError, scheduleSave, saveNow, create, submit } =
     useAppDraft(draftId)
+
+  // Warn on browser-close / tab-close while there are pending unsaved changes.
+  // Note: full in-app navigation blocking requires upgrading to createBrowserRouter
+  // (useBlocker only works with data routers). Deferred — out of scope here.
+  useEffect(() => {
+    if (saveStatus !== 'unsaved') return
+    const handler = e => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [saveStatus])
 
   // Initialize form from draft once — on first load or after creation.
   // Skipped on subsequent PATCH responses so user's mid-edit input isn't clobbered.
@@ -678,6 +712,7 @@ export default function ApplicationWizard() {
   }, [id, user])
 
   function handleChange(field, value) {
+    setSaveStepError(null)
     const next = { ...formData, [field]: value }
     setFormData(next)
     if (draftId) scheduleSave(draftId, { [field]: value })
@@ -712,21 +747,26 @@ export default function ApplicationWizard() {
       return
     }
 
-    // Save current step fields before advancing (steps 1–4 have form data to persist)
+    // Save current step fields before advancing (steps 1–4 have form data to persist).
+    // A failed save blocks navigation — the user must retry or fix connectivity.
     if (draftId && currentStep < 5) {
+      setSaveStepError(null)
       try {
         await saveNow(draftId, pickStepFields(currentStep, formData))
       } catch {
-        // non-fatal — saveStatus indicator shows the error
+        setSaveStepError('Could not save your progress. Check your connection and try again.')
+        return
       }
     }
 
+    setSaveStepError(null)
     setCurrentStep(s => s + 1)
     window.scrollTo(0, 0)
   }
 
   function handleBack() {
     setStepErrors({})
+    setSaveStepError(null)
     setSubmitError(null)
     setCurrentStep(s => s - 1)
     window.scrollTo(0, 0)
@@ -819,6 +859,12 @@ export default function ApplicationWizard() {
           </div>
         )}
 
+        {saveStepError && (
+          <div className="callout callout--error" role="alert" aria-live="assertive" aria-label="Save failed">
+            <strong>Save failed:</strong> {saveStepError}
+          </div>
+        )}
+
         <div className="wizard-nav">
           {currentStep > 1 && (
             <button className="btn btn-secondary" onClick={handleBack}>
@@ -837,6 +883,7 @@ export default function ApplicationWizard() {
           )}
         </div>
       </div>
+
     </div>
   )
 }

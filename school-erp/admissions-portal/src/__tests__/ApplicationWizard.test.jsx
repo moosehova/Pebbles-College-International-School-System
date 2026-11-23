@@ -843,6 +843,22 @@ describe('Download — Firebase signed-URL success', () => {
   it('falls back to anchor click when popup is blocked (window.open returns null)', async () => {
     vi.spyOn(window, 'open').mockReturnValue(null) // popup blocked
 
+    // Capture every <a> element created so we can verify the fallback anchor
+    // was constructed with the signed URL and had click() called on it.
+    let anchorClickedWith = null
+    const origCreateElement = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation(tag => {
+      const el = origCreateElement(tag)
+      if (tag === 'a') {
+        Object.defineProperty(el, 'click', {
+          value: vi.fn(() => { anchorClickedWith = el.href }),
+          configurable: true,
+          writable: true,
+        })
+      }
+      return el
+    })
+
     api.get.mockImplementation(url => {
       if (url.includes('/auth/me'))             return Promise.resolve({ data: PARENT_USER })
       if (url.includes('/documents/doc-g/download')) {
@@ -862,15 +878,13 @@ describe('Download — Firebase signed-URL success', () => {
     await screen.findByRole('button', { name: /download/i })
     await user.click(screen.getByRole('button', { name: /download/i }))
 
-    // Popup was blocked but the anchor fallback runs — no inline error should appear
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
-      expect.stringContaining('doc-g/download'),
-      expect.any(Object),
-    ))
-    // Allow any post-click microtasks to settle
-    await new Promise(r => setTimeout(r, 50))
+    // Fallback anchor must be created and clicked with the signed URL
+    await waitFor(() =>
+      expect(anchorClickedWith).toBe('https://storage.googleapis.com/signed?tok=xyz')
+    )
     expect(screen.queryByText(/download failed/i)).not.toBeInTheDocument()
 
     window.open.mockRestore()
+    document.createElement.mockRestore()
   })
 })

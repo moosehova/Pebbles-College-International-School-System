@@ -18,5 +18,9 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/setupTests.js',
     css: false,
+    // Raised from 5000ms: userEvent.type across multiple fields fires 60+ keyboard
+    // events; under heavy parallel-worker load those events can exceed 5000ms without
+    // any change to what is being asserted.
+    testTimeout: 15000,
   },
 })

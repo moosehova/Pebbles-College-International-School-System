@@ -83,6 +83,7 @@ export default function ApplicationDetail() {
     // Do NOT pass noopener/noreferrer here — those flags cause window.open to return
     // null in several browsers, making the pre-opened window unusable.
     try { targetWin = window.open('', '_blank') } catch { /* ignored */ }
+    if (targetWin) targetWin.opener = null
     try {
       const res = await api.get(`/admissions/my/${id}/documents/${doc.id}/download`, {
         responseType: 'blob',

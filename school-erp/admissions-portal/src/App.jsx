@@ -9,9 +9,10 @@ import VerifyEmail        from './pages/VerifyEmail'
 import ResendVerification from './pages/ResendVerification'
 import ForgotPassword     from './pages/ForgotPassword'
 import ResetPassword      from './pages/ResetPassword'
-import Dashboard          from './pages/Dashboard'
-import Applications       from './pages/Applications'
-import ApplicationDetail  from './pages/ApplicationDetail'
+import Dashboard           from './pages/Dashboard'
+import Applications        from './pages/Applications'
+import ApplicationWizard   from './pages/ApplicationWizard'
+import ApplicationDetail   from './pages/ApplicationDetail'
 
 function RootRedirect() {
   const { user, loading } = useAuth()
@@ -34,10 +35,9 @@ export default function App() {
       <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
         <Route path="/dashboard"             element={<Dashboard />} />
         <Route path="/applications"          element={<Applications />} />
-        {/* /applications/new: handled in Phase 2.4 wizard — stub routes here */}
-        <Route path="/applications/new"      element={<ApplicationDetail />} />
+        <Route path="/applications/new"      element={<ApplicationWizard />} />
+        <Route path="/applications/:id/edit" element={<ApplicationWizard />} />
         <Route path="/applications/:id"      element={<ApplicationDetail />} />
-        <Route path="/applications/:id/edit" element={<ApplicationDetail />} />
       </Route>
 
       {/* Root: redirect based on auth state */}

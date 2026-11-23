@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { StrictMode } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
@@ -775,5 +776,101 @@ describe('Download — response-type routing', () => {
     window.open.mockRestore()
     delete URL.createObjectURL
     delete URL.revokeObjectURL
+  })
+})
+
+// ── R10. StrictMode safety ────────────────────────────────────────────────────
+// React 18 StrictMode invokes effects twice (setup → cleanup → setup). The fix
+// sets isMountedRef.current = true inside the cleanup effect's setup function so
+// the second setup re-enables async state updates after the first cleanup.
+
+describe('StrictMode safety', () => {
+  it('loads existing draft and exits loading state under React 18 StrictMode', async () => {
+    // Use a draft with only first_name filled so inferStartStep returns 1,
+    // placing the wizard at step 1 where the first_name input is visible.
+    const draftAtStep1 = { ...DRAFT, last_name: '', date_of_birth: '', gender: '' }
+    makeMock(draftAtStep1)
+    render(
+      <StrictMode>
+        <Setup initialEntries={['/applications/draft-uuid/edit']} />
+      </StrictMode>
+    )
+    // If isMountedRef were permanently false after the first StrictMode cleanup,
+    // the draft load callback would bail out and 'Alice' would never appear.
+    expect(await screen.findByDisplayValue('Alice')).toBeInTheDocument()
+  })
+})
+
+// ── R11. Download — Firebase signed-URL success ───────────────────────────────
+// window.open('', '_blank') (without noopener) returns a usable WindowProxy.
+// handleDownload navigates it to the signed URL after the async API call.
+
+describe('Download — Firebase signed-URL success', () => {
+  it('sets pre-opened window href to the Firebase signed URL', async () => {
+    const mockWin = { location: { href: '' }, close: vi.fn() }
+    vi.spyOn(window, 'open').mockReturnValue(mockWin)
+
+    api.get.mockImplementation(url => {
+      if (url.includes('/auth/me'))             return Promise.resolve({ data: PARENT_USER })
+      if (url.includes('/documents/doc-f/download')) {
+        // Use a plain mock rather than a real Blob to avoid jsdom Blob.text() issues.
+        const mockBlob = { text: () => Promise.resolve(JSON.stringify({ url: 'https://storage.googleapis.com/signed?tok=abc', expires_in_seconds: 300 })) }
+        return Promise.resolve({ data: mockBlob, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/documents')) return Promise.resolve({ data: [
+        { id: 'doc-f', doc_type: 'passport', original_filename: 'pass.pdf',
+          file_size: 50000, uploaded_at: '2026-11-23T10:00:00Z' },
+      ]})
+      if (url.includes('/admissions/my/draft-uuid')) return Promise.resolve({ data: DRAFT })
+      return Promise.reject({ response: { status: 404 } })
+    })
+
+    const user = userEvent.setup()
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    await screen.findByRole('button', { name: /download/i })
+    await user.click(screen.getByRole('button', { name: /download/i }))
+
+    await waitFor(() =>
+      expect(mockWin.location.href).toBe('https://storage.googleapis.com/signed?tok=abc')
+    )
+    // The blank window must NOT be closed on success
+    expect(mockWin.close).not.toHaveBeenCalled()
+    expect(screen.queryByText(/download failed/i)).not.toBeInTheDocument()
+
+    window.open.mockRestore()
+  })
+
+  it('falls back to anchor click when popup is blocked (window.open returns null)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null) // popup blocked
+
+    api.get.mockImplementation(url => {
+      if (url.includes('/auth/me'))             return Promise.resolve({ data: PARENT_USER })
+      if (url.includes('/documents/doc-g/download')) {
+        const mockBlob = { text: () => Promise.resolve(JSON.stringify({ url: 'https://storage.googleapis.com/signed?tok=xyz', expires_in_seconds: 300 })) }
+        return Promise.resolve({ data: mockBlob, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/documents')) return Promise.resolve({ data: [
+        { id: 'doc-g', doc_type: 'birth_certificate', original_filename: 'birth.pdf',
+          file_size: 30000, uploaded_at: '2026-11-23T10:00:00Z' },
+      ]})
+      if (url.includes('/admissions/my/draft-uuid')) return Promise.resolve({ data: DRAFT })
+      return Promise.reject({ response: { status: 404 } })
+    })
+
+    const user = userEvent.setup()
+    render(<Setup initialEntries={['/applications/draft-uuid/edit']} />)
+    await screen.findByRole('button', { name: /download/i })
+    await user.click(screen.getByRole('button', { name: /download/i }))
+
+    // Popup was blocked but the anchor fallback runs — no inline error should appear
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
+      expect.stringContaining('doc-g/download'),
+      expect.any(Object),
+    ))
+    // Allow any post-click microtasks to settle
+    await new Promise(r => setTimeout(r, 50))
+    expect(screen.queryByText(/download failed/i)).not.toBeInTheDocument()
+
+    window.open.mockRestore()
   })
 })

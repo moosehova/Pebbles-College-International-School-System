@@ -80,7 +80,9 @@ export default function ApplicationDetail() {
     // Pre-open synchronously (before the await) so the browser treats this as a
     // direct user-gesture response and does not block the popup.
     let targetWin = null
-    try { targetWin = window.open('', '_blank', 'noopener,noreferrer') } catch { /* ignored */ }
+    // Do NOT pass noopener/noreferrer here — those flags cause window.open to return
+    // null in several browsers, making the pre-opened window unusable.
+    try { targetWin = window.open('', '_blank') } catch { /* ignored */ }
     try {
       const res = await api.get(`/admissions/my/${id}/documents/${doc.id}/download`, {
         responseType: 'blob',

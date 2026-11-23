@@ -84,7 +84,10 @@ export default function useAppDraft(existingId) {
     return res.data
   }
 
+  // Reset isMountedRef.current to true on each setup so React 18 StrictMode's
+  // mount→unmount→mount cycle does not permanently disable async state updates.
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
       isMountedRef.current = false
       clearTimeout(timerRef.current)

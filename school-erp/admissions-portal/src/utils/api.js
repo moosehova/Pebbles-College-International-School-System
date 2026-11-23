@@ -6,6 +6,11 @@ export const TOKEN_KEY = 'admissionsToken'
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api'
 
+// withCredentials: true is intentional. The backend's setAuthCookies() sets an
+// httpOnly cookie alongside the JWT body response. Without this flag the browser
+// discards that cookie. The portal uses Bearer (localStorage) as its primary auth
+// mechanism, but the cookie is still set server-side and needs to be receivable so
+// the CSRF cookie round-trip works for clients that rely on cookie auth.
 const api = axios.create({
   baseURL: API_BASE,
   withCredentials: true,

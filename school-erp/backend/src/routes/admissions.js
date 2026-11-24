@@ -39,6 +39,7 @@ router.get('/', authorize('admin', 'super_admin', 'admin_officer'), async (req, 
         (SELECT COUNT(*) FROM admission_documents d WHERE d.admission_id = a.id)::int AS document_count
       FROM admissions a
       WHERE a.school_id = $1
+        AND a.stage != 'draft'
     `;
     const p = [req.user.school_id];
 
@@ -244,8 +245,13 @@ router.get('/:id/documents/:docId/download', authorize('admin', 'super_admin', '
     if (!doc) return res.status(404).json({ error: 'Document not found' });
 
     if (FIREBASE_CONFIGURED) {
-      const url = await generateSignedDownloadUrl(doc.storage_path, 5 * 60 * 1000);
-      return res.json({ url, expires_in_seconds: 300 });
+      try {
+        const url = await generateSignedDownloadUrl(doc.storage_path, 5 * 60 * 1000);
+        return res.json({ url, expires_in_seconds: 300 });
+      } catch (storageErr) {
+        console.error('[admissions GET /:id/documents/:docId/download Firebase]', storageErr);
+        return res.status(503).json({ error: 'Document storage service temporarily unavailable' });
+      }
     }
 
     const localPath = path.join(__dirname, '..', '..', 'private-admissions', doc.storage_path);
@@ -412,6 +418,92 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
     res.status(500).json({ error: err.detail || err.message || 'Server error' });
   } finally {
     client.release();
+  }
+});
+
+// ─── GET /:id/document-requests — list all requests for an application ────────
+
+router.get('/:id/document-requests', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
+  try {
+    const check = await pool.query(
+      'SELECT id FROM admissions WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
+
+    const r = await pool.query(
+      `SELECT adr.*, u.first_name AS requested_by_first, u.last_name AS requested_by_last
+       FROM admission_document_requests adr
+       LEFT JOIN users u ON u.id = adr.requested_by
+       WHERE adr.admission_id = $1
+       ORDER BY adr.requested_at DESC`,
+      [req.params.id]
+    );
+    res.json(r.rows);
+  } catch (err) {
+    console.error('[admissions GET /:id/document-requests]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── POST /:id/document-requests — staff requests a document from the parent ──
+
+router.post('/:id/document-requests', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('doc_type').trim().notEmpty().withMessage('Document type is required'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  try {
+    const check = await pool.query(
+      'SELECT id FROM admissions WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
+
+    const { doc_type, note } = req.body;
+
+    const existing = await pool.query(
+      `SELECT id FROM admission_document_requests
+       WHERE admission_id=$1 AND doc_type=$2 AND status='open'`,
+      [req.params.id, doc_type]
+    );
+    if (existing.rows[0]) {
+      return res.status(409).json({
+        error: 'An open request for this document type already exists.',
+        existing_id: existing.rows[0].id,
+      });
+    }
+
+    const r = await pool.query(
+      `INSERT INTO admission_document_requests
+         (school_id, admission_id, doc_type, requested_by, note)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [req.user.school_id, req.params.id, doc_type, req.user.id, note || null]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (err) {
+    console.error('[admissions POST /:id/document-requests]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── PATCH /:id/document-requests/:reqId/cancel — cancel an open request ──────
+
+router.patch('/:id/document-requests/:reqId/cancel', authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
+  try {
+    const r = await pool.query(
+      `UPDATE admission_document_requests
+       SET status='cancelled', cancelled_at=NOW(), cancelled_by=$1
+       WHERE id=$2 AND admission_id=$3 AND school_id=$4 AND status='open'
+       RETURNING *`,
+      [req.user.id, req.params.reqId, req.params.id, req.user.school_id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Open request not found' });
+    res.json(r.rows[0]);
+  } catch (err) {
+    console.error('[admissions PATCH /:id/document-requests/:reqId/cancel]', err);
+    res.status(500).json({ error: 'Server error' });
   }
 });
 

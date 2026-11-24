@@ -47,6 +47,7 @@ const MIGRATION_FILES = [
   'add_token_revocation.sql',
   'add_admissions_extra_fields.sql',
   'add_sync_student_number_seq.sql',
+  'add_phase_25a_schema.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

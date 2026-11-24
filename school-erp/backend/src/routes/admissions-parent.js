@@ -90,6 +90,21 @@ async function logActivity(client, { schoolId, admissionId, action, actorId, act
   );
 }
 
+// Helper: log a storage orphan for operator review (called after DB rollback)
+async function logStorageOrphan({ school_id, admission_id, storage_path, original_filename, mime_type, file_size, error_detail }) {
+  try {
+    await pool.query(
+      `INSERT INTO admission_storage_orphans
+         (school_id, admission_id, storage_path, original_filename, mime_type, file_size, error_detail)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [school_id || null, admission_id || null, storage_path, original_filename || null,
+       mime_type || null, file_size || null, error_detail || null]
+    );
+  } catch (e) {
+    console.error('[logStorageOrphan] Failed to log orphan:', e.message);
+  }
+}
+
 // ── GET /api/admissions/my ───────────────────────────────
 // List all applications for the authenticated parent
 router.get('/', async (req, res) => {
@@ -203,7 +218,14 @@ router.get('/:id', async (req, res) => {
         (SELECT COUNT(*) FROM admission_documents d WHERE d.admission_id = a.id)::int AS document_count,
         (SELECT json_agg(d ORDER BY d.uploaded_at DESC)
          FROM admission_documents d WHERE d.admission_id = a.id) AS documents,
-        (SELECT json_agg(ass ORDER BY ass.scheduled_date)
+        (SELECT json_agg(json_build_object(
+           'id',             ass.id,
+           'scheduled_date', ass.scheduled_date,
+           'scheduled_time', ass.scheduled_time,
+           'location',       ass.location,
+           'attendance',     ass.attendance,
+           'outcome',        ass.outcome
+         ) ORDER BY ass.scheduled_date)
          FROM admission_assessments ass WHERE ass.admission_id = a.id) AS assessments
        FROM admissions a
        WHERE a.id = $1 AND a.parent_user_id = $2 AND a.school_id = $3`,
@@ -344,53 +366,119 @@ router.post('/:id/submit', [
 });
 
 // ── POST /api/admissions/my/:id/documents ────────────────
-// Upload a private admissions document
+// Upload a private admissions document.
+// Storage happens before the DB transaction so a rolled-back INSERT does not
+// prevent returning a response to the client. Any file saved to storage whose
+// DB INSERT is rolled back is recorded in admission_storage_orphans.
 router.post('/:id/documents', (req, res) => {
   docUpload.single('file')(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
     try {
-      // Verify ownership and that the application is in a valid stage for uploads
-      const check = await pool.query(
-        `SELECT id, stage, school_id FROM admissions
+      // Pre-flight: fast ownership + stage check before saving to storage
+      const preflight = await pool.query(
+        `SELECT id, stage FROM admissions
          WHERE id=$1 AND parent_user_id=$2 AND school_id=$3`,
         [req.params.id, req.user.id, req.user.school_id]
       );
-      const admission = check.rows[0];
+      const admission = preflight.rows[0];
       if (!admission) return res.status(404).json({ error: 'Application not found' });
 
-      const uploadableStages = ['draft','submitted','under_review','documents_required'];
+      const uploadableStages = ['draft', 'submitted', 'under_review', 'documents_required'];
       if (!uploadableStages.includes(admission.stage)) {
         return res.status(409).json({ error: 'Documents cannot be uploaded at this stage.' });
       }
 
       // Validate actual file content against expected magic bytes.
-      // Extension + MIME type checks in multer fileFilter catch browser mistakes;
-      // magic byte check catches deliberate forgeries.
       if (!validateFileMagicBytes(req.file.buffer, req.file.mimetype)) {
         return res.status(400).json({ error: 'File content does not match the declared type.' });
       }
 
       const doc_type = req.body.doc_type || 'other';
       const safeFilename = sanitizeFilename(req.file.originalname);
-      const storagePath = await savePrivateFile(
-        req.file,
-        `private-admissions/${req.params.id}`
-      );
 
-      const r = await pool.query(
-        `INSERT INTO admission_documents
-           (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, file_size, mime_type)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [
-          req.user.school_id, req.params.id, req.user.id,
-          doc_type, safeFilename, storagePath,
-          req.file.size, req.file.mimetype,
-        ]
-      );
+      // Save to storage. If this fails there is nothing to roll back in the DB.
+      let storagePath;
+      try {
+        storagePath = await savePrivateFile(req.file, `private-admissions/${req.params.id}`);
+      } catch (storageErr) {
+        console.error('[admissions-parent POST /:id/documents storage]', storageErr);
+        return res.status(500).json({ error: 'Upload failed' });
+      }
 
-      res.status(201).json(r.rows[0]);
+      // Transactional DB write: re-verify ownership/stage with FOR UPDATE,
+      // insert the document record, and fulfil any matching open request atomically.
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+
+        const recheck = await client.query(
+          `SELECT id, stage FROM admissions
+           WHERE id=$1 AND parent_user_id=$2 AND school_id=$3 FOR UPDATE`,
+          [req.params.id, req.user.id, req.user.school_id]
+        );
+        const recheckAdmission = recheck.rows[0];
+        if (!recheckAdmission) {
+          await client.query('ROLLBACK');
+          await logStorageOrphan({
+            school_id: req.user.school_id, admission_id: req.params.id,
+            storage_path: storagePath, original_filename: safeFilename,
+            mime_type: req.file.mimetype, file_size: req.file.size,
+            error_detail: 'Admission not found on transactional re-verification',
+          });
+          return res.status(404).json({ error: 'Application not found' });
+        }
+        if (!uploadableStages.includes(recheckAdmission.stage)) {
+          await client.query('ROLLBACK');
+          await logStorageOrphan({
+            school_id: req.user.school_id, admission_id: req.params.id,
+            storage_path: storagePath, original_filename: safeFilename,
+            mime_type: req.file.mimetype, file_size: req.file.size,
+            error_detail: `Stage '${recheckAdmission.stage}' not uploadable at transactional re-verification`,
+          });
+          return res.status(409).json({ error: 'Documents cannot be uploaded at this stage.' });
+        }
+
+        // Lock any open document request for this doc_type
+        const reqRow = await client.query(
+          `SELECT id FROM admission_document_requests
+           WHERE admission_id=$1 AND doc_type=$2 AND status='open' FOR UPDATE`,
+          [req.params.id, doc_type]
+        );
+
+        const r = await client.query(
+          `INSERT INTO admission_documents
+             (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, file_size, mime_type)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+          [req.user.school_id, req.params.id, req.user.id,
+           doc_type, safeFilename, storagePath, req.file.size, req.file.mimetype]
+        );
+
+        if (reqRow.rows[0]) {
+          await client.query(
+            `UPDATE admission_document_requests
+             SET status='fulfilled', fulfilled_at=NOW(), fulfilled_doc_id=$1
+             WHERE id=$2`,
+            [r.rows[0].id, reqRow.rows[0].id]
+          );
+        }
+
+        await client.query('COMMIT');
+        return res.status(201).json(r.rows[0]);
+      } catch (dbErr) {
+        await client.query('ROLLBACK');
+        console.error('[admissions-parent POST /:id/documents]', dbErr);
+        await logStorageOrphan({
+          school_id: req.user.school_id, admission_id: req.params.id,
+          storage_path: storagePath, original_filename: safeFilename,
+          mime_type: req.file.mimetype, file_size: req.file.size,
+          error_detail: dbErr.message,
+        });
+        return res.status(500).json({ error: 'Upload failed' });
+      } finally {
+        client.release();
+      }
     } catch (e) {
       console.error('[admissions-parent POST /:id/documents]', e);
       res.status(500).json({ error: 'Upload failed' });
@@ -435,11 +523,16 @@ router.get('/:id/documents/:docId/download', async (req, res) => {
     if (!doc) return res.status(404).json({ error: 'Document not found' });
 
     if (FIREBASE_CONFIGURED) {
-      const url = await generateSignedDownloadUrl(doc.storage_path, 5 * 60 * 1000);
-      return res.json({ url, expires_in_seconds: 300 });
+      try {
+        const url = await generateSignedDownloadUrl(doc.storage_path, 5 * 60 * 1000);
+        return res.json({ url, expires_in_seconds: 300 });
+      } catch (storageErr) {
+        console.error('[admissions-parent GET /:id/documents/:docId/download Firebase]', storageErr);
+        return res.status(503).json({ error: 'Document storage service temporarily unavailable' });
+      }
     }
 
-    // Local dev: stream from private-admissions/ — not inside uploads/
+    // Local dev: stream from private-admissions/
     const localPath = path.join(__dirname, '..', '..', 'private-admissions', doc.storage_path);
     if (!fs.existsSync(localPath)) return res.status(404).json({ error: 'File not found on disk' });
     res.set('Content-Type', doc.mime_type || 'application/octet-stream');
@@ -447,6 +540,30 @@ router.get('/:id/documents/:docId/download', async (req, res) => {
     fs.createReadStream(localPath).pipe(res);
   } catch (err) {
     console.error('[admissions-parent GET /:id/documents/:docId/download]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── GET /api/admissions/my/:id/document-requests ─────────
+// Parent views open/fulfilled/cancelled document requests for their application
+router.get('/:id/document-requests', async (req, res) => {
+  try {
+    const check = await pool.query(
+      'SELECT id FROM admissions WHERE id=$1 AND parent_user_id=$2 AND school_id=$3',
+      [req.params.id, req.user.id, req.user.school_id]
+    );
+    if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
+
+    const r = await pool.query(
+      `SELECT id, doc_type, status, requested_at, fulfilled_at, note
+       FROM admission_document_requests
+       WHERE admission_id = $1
+       ORDER BY requested_at DESC`,
+      [req.params.id]
+    );
+    res.json(r.rows);
+  } catch (err) {
+    console.error('[admissions-parent GET /:id/document-requests]', err);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -465,7 +582,15 @@ router.get('/:id/activity', async (req, res) => {
       `SELECT a.action, a.actor_role, a.note, a.created_at
        FROM admission_activity a
        WHERE a.admission_id = $1
-         AND a.action NOT IN ('internal_note')
+         AND a.action IN (
+           'submitted',
+           'note_added',
+           'approved',
+           'rejected',
+           'waitlisted',
+           'stage_changed_to_documents_required',
+           'stage_changed_to_assessment_scheduled'
+         )
        ORDER BY a.created_at ASC`,
       [req.params.id]
     );

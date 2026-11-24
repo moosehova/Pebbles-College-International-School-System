@@ -107,6 +107,7 @@ router.get('/messages', async (req, res) => {
        LEFT JOIN users tu ON tu.id = m.to_user_id
        WHERE m.school_id = $1
          AND (m.from_user_id = $2 OR m.to_user_id = $2)
+         AND m.admission_id IS NULL
        ORDER BY m.created_at DESC
        LIMIT 100`,
       [req.user.school_id, req.user.id]
@@ -145,7 +146,7 @@ router.post('/messages', [
 router.patch('/messages/:id/read', async (req, res) => {
   try {
     await pool.query(
-      'UPDATE messages SET is_read=true WHERE id=$1 AND to_user_id=$2',
+      'UPDATE messages SET is_read=true WHERE id=$1 AND to_user_id=$2 AND admission_id IS NULL',
       [req.params.id, req.user.id]
     );
     res.json({ ok: true });
@@ -168,6 +169,7 @@ router.get('/messages/school-inbox', async (req, res) => {
        LEFT JOIN users su ON su.id = m.from_user_id
        WHERE m.school_id = $1
          AND m.to_user_id IS NULL
+         AND m.admission_id IS NULL
        ORDER BY m.created_at DESC
        LIMIT 200`,
       [req.user.school_id]
@@ -189,7 +191,7 @@ router.get('/messages/:id/thread', async (req, res) => {
     const orig = await pool.query(
       `SELECT m.*, su.first_name AS from_first, su.last_name AS from_last, su.role AS from_role
        FROM messages m LEFT JOIN users su ON su.id = m.from_user_id
-       WHERE m.id = $1 AND m.school_id = $2`,
+       WHERE m.id = $1 AND m.school_id = $2 AND m.admission_id IS NULL`,
       [req.params.id, req.user.school_id]
     );
     if (!orig.rows.length) return res.status(404).json({ error: 'Not found' });
@@ -202,6 +204,7 @@ router.get('/messages/:id/thread', async (req, res) => {
        WHERE m.school_id = $1
          AND m.to_user_id = $2
          AND m.subject = $3
+         AND m.admission_id IS NULL
        ORDER BY m.created_at ASC`,
       [req.user.school_id, parent_user_id, orig.rows[0].subject]
     );
@@ -231,7 +234,7 @@ router.post('/messages/:id/reply', [
 
   try {
     const orig = await pool.query(
-      'SELECT * FROM messages WHERE id=$1 AND school_id=$2',
+      'SELECT * FROM messages WHERE id=$1 AND school_id=$2 AND admission_id IS NULL',
       [req.params.id, req.user.school_id]
     );
     if (!orig.rows.length) return res.status(404).json({ error: 'Not found' });

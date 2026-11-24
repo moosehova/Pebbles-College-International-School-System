@@ -39,7 +39,7 @@ jest.mock('../src/utils/storage', () => ({
 }));
 
 const request = require('supertest');
-const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
+const { app, loginAsAdmin, waitForMigrations, activateParent } = require('./helpers');
 const pool = require('../src/config/database');
 
 const RUN_ID = Date.now();
@@ -73,9 +73,7 @@ beforeAll(async () => {
   await request(app).post('/api/auth/register-parent').send({
     first_name: 'DocTest', last_name: 'Parent1', email: EMAIL_P1, password: 'DocT3st@Pass',
   });
-  const act1 = await pool.query(
-    `UPDATE users SET is_active = true WHERE email = $1 RETURNING id`, [EMAIL_P1]
-  );
+  const act1 = await activateParent(EMAIL_P1, 'DocT3st@Pass');
   userId1 = act1.rows[0]?.id;
   const l1 = await request(app).post('/api/auth/login').send({ email: EMAIL_P1, password: 'DocT3st@Pass' });
   bearerToken1 = l1.body.token;
@@ -84,9 +82,7 @@ beforeAll(async () => {
   await request(app).post('/api/auth/register-parent').send({
     first_name: 'DocTest', last_name: 'Parent2', email: EMAIL_P2, password: 'DocT3st@Pass',
   });
-  const act2 = await pool.query(
-    `UPDATE users SET is_active = true WHERE email = $1 RETURNING id`, [EMAIL_P2]
-  );
+  const act2 = await activateParent(EMAIL_P2, 'DocT3st@Pass');
   userId2 = act2.rows[0]?.id;
   const l2 = await request(app).post('/api/auth/login').send({ email: EMAIL_P2, password: 'DocT3st@Pass' });
   bearerToken2 = l2.body.token;

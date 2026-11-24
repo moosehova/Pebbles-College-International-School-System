@@ -8,7 +8,7 @@
  */
 const request = require('supertest');
 const { Pool } = require('pg');
-const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
+const { app, loginAsAdmin, waitForMigrations, activateParent } = require('./helpers');
 const pool = require('../src/config/database');
 
 const RUN_ID = Date.now();
@@ -33,9 +33,7 @@ beforeAll(async () => {
   await request(app).post('/api/auth/register-parent').send({
     first_name: 'Corr', last_name: 'Parent', email: EMAIL_P1, password: 'CorrT3st@Pass',
   });
-  const act = await pool.query(
-    `UPDATE users SET is_active=true WHERE email=$1 RETURNING id`, [EMAIL_P1]
-  );
+  const act = await activateParent(EMAIL_P1, 'CorrT3st@Pass');
   userId1 = act.rows[0]?.id;
 
   const l1 = await request(app).post('/api/auth/login')

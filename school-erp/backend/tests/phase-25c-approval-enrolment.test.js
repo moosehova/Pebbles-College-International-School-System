@@ -489,8 +489,8 @@ describe('Block 5 — POST /:id/enrol', () => {
     createdStudentIds.push(stuId);
 
     const admRow = await pool.query(
-      `INSERT INTO admissions (school_id, first_name, last_name, stage, student_id)
-       VALUES ($1, 'C25C', 'NoYear', 'enrolment_pending', $2) RETURNING id`,
+      `INSERT INTO admissions (school_id, first_name, last_name, status, stage, student_id)
+       VALUES ($1, 'C25C', 'NoYear', 'approved', 'enrolment_pending', $2) RETURNING id`,
       [noYearSchoolId, stuId]
     );
     createdAdmissionIds.push(admRow.rows[0].id);
@@ -651,5 +651,244 @@ describe('Block 7 — Parent Portal compatibility', () => {
       [SCHOOL_ID]
     );
     expect(parentRec.rowCount).toBe(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 8 — State-aware PATCH /stage validation
+//
+// Enrolled admissions are terminal. The 'approved' and 'enrolment_pending' stages
+// require status=approved + an existing student record — PATCH cannot manufacture
+// these states without going through the approval workflow.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 8 — State-aware PATCH /stage validation', () => {
+  test('enrolled admission cannot be moved backwards — returns 409', async () => {
+    const adm = await createAdmission();
+    // Approve with class → stage=enrolled
+    const appRes = await request(app)
+      .put(`/api/admissions/${adm.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'approved', class_id: classCurrentYearId });
+    expect(appRes.status).toBe(200);
+    expect(appRes.body.stage).toBe('enrolled');
+
+    // Any PATCH now returns 409
+    const res = await request(app)
+      .patch(`/api/admissions/${adm.id}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'under_review' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/enrolled/i);
+
+    // DB stage is still enrolled
+    const check = await pool.query('SELECT stage FROM admissions WHERE id=$1', [adm.id]);
+    expect(check.rows[0].stage).toBe('enrolled');
+  });
+
+  test('pending/submitted admission cannot be set to approved stage via PATCH — returns 409', async () => {
+    const adm = await createAdmission(); // status=pending, no student
+    const res = await request(app)
+      .patch(`/api/admissions/${adm.id}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'approved' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/approved/i);
+  });
+
+  test('pending/submitted admission cannot be set to enrolment_pending via PATCH — returns 409', async () => {
+    const adm = await createAdmission(); // status=pending, no student
+    const res = await request(app)
+      .patch(`/api/admissions/${adm.id}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'enrolment_pending' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/enrolment_pending/i);
+  });
+
+  test('approved admission with student can be set to approved stage via PATCH — returns 200', async () => {
+    const adm = await createAdmission();
+    const appRes = await approveAdmission(adm.id, adminToken); // sets status=approved, creates student
+    expect(appRes.status).toBe(200);
+    expect(appRes.body.stage).toBe('enrolment_pending');
+
+    // PATCH back to approved is now allowed (status=approved, student exists)
+    const res = await request(app)
+      .patch(`/api/admissions/${adm.id}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'approved' });
+    expect(res.status).toBe(200);
+    expect(res.body.stage).toBe('approved');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 9 — POST /enrol: admission status must be 'approved'
+//
+// Guards against direct DB manipulation that sets stage to 'enrolment_pending'
+// on a rejected or pending admission. Even with a valid stage, status must be
+// 'approved' before enrolment is permitted.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 9 — POST /enrol: status check', () => {
+  test('rejected admission with manipulated stage=enrolment_pending cannot be enrolled — returns 409', async () => {
+    // Create student directly
+    const stuRow = await pool.query(
+      `INSERT INTO students (school_id, first_name, last_name, student_number)
+       VALUES ($1, 'C25C', 'RejectedStu', 'C25CREJ${RUN_ID}') RETURNING id`,
+      [SCHOOL_ID]
+    );
+    createdStudentIds.push(stuRow.rows[0].id);
+    const stuId = stuRow.rows[0].id;
+
+    // Insert admission with status=rejected but stage manipulated to enrolment_pending
+    const admRow = await pool.query(
+      `INSERT INTO admissions (school_id, first_name, last_name, status, stage, student_id)
+       VALUES ($1, 'C25C', 'RejectedStu', 'rejected', 'enrolment_pending', $2) RETURNING id`,
+      [SCHOOL_ID, stuId]
+    );
+    createdAdmissionIds.push(admRow.rows[0].id);
+    const admId = admRow.rows[0].id;
+
+    const res = await request(app)
+      .post(`/api/admissions/${admId}/enrol`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ class_id: classCurrentYearId });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/status.*approved/i);
+
+    // Admission is unchanged
+    const check = await pool.query('SELECT stage FROM admissions WHERE id=$1', [admId]);
+    expect(check.rows[0].stage).toBe('enrolment_pending');
+    // No enrollment was created
+    const enr = await pool.query('SELECT id FROM enrollments WHERE student_id=$1', [stuId]);
+    expect(enr.rowCount).toBe(0);
+  });
+
+  test('pending admission with enrolment_pending stage and student cannot be enrolled — returns 409', async () => {
+    const stuRow = await pool.query(
+      `INSERT INTO students (school_id, first_name, last_name, student_number)
+       VALUES ($1, 'C25C', 'PendingStu', 'C25CPND${RUN_ID}') RETURNING id`,
+      [SCHOOL_ID]
+    );
+    createdStudentIds.push(stuRow.rows[0].id);
+    const stuId = stuRow.rows[0].id;
+
+    const admRow = await pool.query(
+      `INSERT INTO admissions (school_id, first_name, last_name, status, stage, student_id)
+       VALUES ($1, 'C25C', 'PendingStu', 'pending', 'enrolment_pending', $2) RETURNING id`,
+      [SCHOOL_ID, stuId]
+    );
+    createdAdmissionIds.push(admRow.rows[0].id);
+
+    const res = await request(app)
+      .post(`/api/admissions/${admRow.rows[0].id}/enrol`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ class_id: classCurrentYearId });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/status.*approved/i);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 10 — POST /enrol: student tenant integrity
+//
+// A student record whose school_id does not match the authenticated school must
+// be rejected — this guards against cross-school relationships from data
+// inconsistency or manipulation.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 10 — POST /enrol: cross-school student integrity', () => {
+  test('enrol when student.school_id is a different school returns 409', async () => {
+    // Create a valid enrolment_pending admission and student
+    const adm = await createAdmission();
+    const appRes = await approveAdmission(adm.id, adminToken);
+    expect(appRes.status).toBe(200);
+    const studentId = appRes.body.student_id;
+
+    // Move the student to School B to simulate cross-school inconsistency
+    await pool.query('UPDATE students SET school_id=$1 WHERE id=$2', [schoolBId, studentId]);
+
+    const res = await request(app)
+      .post(`/api/admissions/${adm.id}/enrol`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ class_id: classCurrentYearId });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/student.*school/i);
+
+    // Restore school_id so cleanup works cleanly
+    await pool.query('UPDATE students SET school_id=$1 WHERE id=$2', [SCHOOL_ID, studentId]);
+
+    // Admission stage must be unchanged
+    const check = await pool.query('SELECT stage FROM admissions WHERE id=$1', [adm.id]);
+    expect(check.rows[0].stage).toBe('enrolment_pending');
+    // No enrollment was created
+    const enr = await pool.query('SELECT id FROM enrollments WHERE student_id=$1', [studentId]);
+    expect(enr.rowCount).toBe(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 11 — DB state verification after rejected enrol requests
+//
+// After any failed POST /enrol, the admission stage must be unchanged and no
+// enrollment record may have been created.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 11 — DB state after rejected enrol requests', () => {
+  test('failed enrol (wrong-school class) leaves admission stage and enrollment count unchanged', async () => {
+    const { admId, studentId } = await (async () => {
+      const adm = await createAdmission();
+      const r = await approveAdmission(adm.id, adminToken);
+      return { admId: adm.id, studentId: r.body.student_id };
+    })();
+
+    const before = await pool.query('SELECT stage FROM admissions WHERE id=$1', [admId]);
+    const enrBefore = await pool.query('SELECT COUNT(*) FROM enrollments WHERE student_id=$1', [studentId]);
+
+    const res = await request(app)
+      .post(`/api/admissions/${admId}/enrol`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ class_id: classBId }); // wrong-school class
+    expect(res.status).toBe(400);
+
+    const after = await pool.query('SELECT stage FROM admissions WHERE id=$1', [admId]);
+    const enrAfter = await pool.query('SELECT COUNT(*) FROM enrollments WHERE student_id=$1', [studentId]);
+
+    expect(after.rows[0].stage).toBe(before.rows[0].stage);
+    expect(enrAfter.rows[0].count).toBe(enrBefore.rows[0].count);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 12 — Academic-year compatibility: class with NULL academic_year_id
+//
+// A class with academic_year_id=NULL is intentionally not constrained to a
+// specific year. POST /enrol assigns it to the resolved (or current) academic
+// year without error. This documents the intended behaviour explicitly.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 12 — Class with NULL academic_year_id uses resolved year (POST /enrol)', () => {
+  test('POST /enrol with class with no academic_year_id enrols using current year', async () => {
+    const adm = await createAdmission();
+    const appRes = await approveAdmission(adm.id, adminToken);
+    expect(appRes.status).toBe(200);
+    const studentId = appRes.body.student_id;
+
+    // classNoYearId has academic_year_id=NULL — should succeed using current year
+    const res = await request(app)
+      .post(`/api/admissions/${adm.id}/enrol`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ class_id: classNoYearId });
+    expect(res.status).toBe(201);
+    expect(res.body.stage).toBe('enrolled');
+
+    const enr = await pool.query(
+      'SELECT class_id, academic_year_id FROM enrollments WHERE student_id=$1',
+      [studentId]
+    );
+    expect(enr.rowCount).toBe(1);
+    expect(enr.rows[0].class_id).toBe(classNoYearId);
+    expect(enr.rows[0].academic_year_id).toBe(YEAR_ID);
   });
 });

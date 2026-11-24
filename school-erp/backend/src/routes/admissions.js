@@ -149,6 +149,24 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
       return res.status(404).json({ error: 'Application not found' });
     }
 
+    // Enrolled admissions are terminal — no backwards movement allowed.
+    if (admission.stage === 'enrolled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Cannot change the stage of an enrolled admission.' });
+    }
+
+    // 'approved' and 'enrolment_pending' are only valid when the admission has
+    // already been approved via PUT /status and a student record exists.
+    // This prevents stage manipulation that bypasses the approval workflow.
+    if (['approved', 'enrolment_pending'].includes(stage)) {
+      if (admission.status !== 'approved' || !admission.student_id) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          error: `Stage "${stage}" requires the admission to be approved and to have a student record.`,
+        });
+      }
+    }
+
     const result = await client.query(
       `UPDATE admissions SET stage=$1, reviewed_by=$2, reviewed_at=NOW()
        WHERE id=$3 AND school_id=$4 RETURNING *`,
@@ -483,7 +501,7 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[admissions PUT /:id/status]', err.message, err.detail || '');
-    res.status(500).json({ error: err.detail || err.message || 'Server error' });
+    res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();
   }
@@ -614,7 +632,7 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
       return res.status(404).json({ error: 'Application not found' });
     }
 
-    // Only approved or enrolment_pending admissions may be enrolled
+    // Only approved or enrolment_pending stage admissions may be enrolled
     if (!['approved', 'enrolment_pending'].includes(admission.stage)) {
       await client.query('ROLLBACK');
       return res.status(409).json({
@@ -622,10 +640,30 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
       });
     }
 
+    // Status must be 'approved' — guards against stage manipulation where status
+    // was set to rejected/pending but stage was forced to enrolment_pending directly.
+    if (admission.status !== 'approved') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: `Enrolment requires status "approved" (current: "${admission.status}").`,
+      });
+    }
+
     // Student must already exist from the approval step
     if (!admission.student_id) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'No student record found for this admission.' });
+    }
+
+    // Verify the student belongs to this school — guards against cross-school
+    // relationships that could arise from data inconsistency or manipulation.
+    const studentRes = await client.query(
+      'SELECT id, school_id FROM students WHERE id=$1',
+      [admission.student_id]
+    );
+    if (!studentRes.rows[0] || studentRes.rows[0].school_id !== req.user.school_id) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Student record is missing or does not belong to this school.' });
     }
 
     // Validate class belongs to this school
@@ -662,7 +700,10 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
       academicYearId = ayRes.rows[0].id;
     }
 
-    // Class must belong to the resolved academic year (when class has academic_year_id set)
+    // A class with academic_year_id=NULL is not constrained to a specific year —
+    // it may be used with any academic year. This is intentional: some schools create
+    // permanent grade-level classes that span years. A class with a non-null
+    // academic_year_id MUST match the resolved year (explicit or current).
     if (cls.academic_year_id && cls.academic_year_id !== academicYearId) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Class does not belong to the specified academic year.' });
@@ -737,7 +778,7 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[admissions POST /:id/enrol]', err.message, err.detail || '');
-    res.status(500).json({ error: err.detail || err.message || 'Server error' });
+    res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();
   }

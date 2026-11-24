@@ -115,19 +115,71 @@ async function fileExists(storagePath) {
 // Lists every storage path under the private admissions area, in the same
 // format stored in admission_documents.storage_path.
 // Returns an array of strings like 'private-admissions/{admission_id}/{filename}'.
+//
+// Throws with err.code set when the storage area is unavailable or listing
+// cannot be completed safely — callers must NOT treat a thrown error as an
+// empty listing.  Distinguishes three states:
+//   1. STORAGE_AREA_UNAVAILABLE  — base directory missing; infrastructure problem.
+//   2. [] (empty array)          — base directory present but no files yet.
+//   3. string[]                  — paths of every file found.
+//
+// For Firebase, listing is paginated and bounded at FIREBASE_LIST_MAX files.
+// If the limit is reached, STORAGE_LIST_LIMIT_EXCEEDED is thrown so callers
+// can record a storage_failure rather than claiming a complete scan.
+const FIREBASE_LIST_PAGE  = 1000;
+const FIREBASE_LIST_MAX   = 10000;
+
 async function listPrivateAdmissionFiles() {
   if (bucket) {
-    const [files] = await bucket.getFiles({ prefix: 'private-admissions/' });
-    return files.map(f => f.name);
+    const results = [];
+    let query = { prefix: 'private-admissions/', maxResults: FIREBASE_LIST_PAGE };
+
+    while (true) {
+      const [files, nextQuery] = await bucket.getFiles(query);
+      for (const f of files) results.push(f.name);
+      if (!nextQuery || results.length >= FIREBASE_LIST_MAX) break;
+      query = nextQuery;
+    }
+
+    if (results.length >= FIREBASE_LIST_MAX) {
+      const err = new Error('Storage file listing reached safety limit; listing may be incomplete');
+      err.code = 'STORAGE_LIST_LIMIT_EXCEEDED';
+      throw err;
+    }
+
+    return results;
   }
+
+  // Local-disk fallback.
   const localBase = path.join(localUploadDir, '..', 'private-admissions');
+
+  // The base directory is missing — treat as an infrastructure/availability problem.
+  if (!fs.existsSync(localBase)) {
+    const err = new Error('Private admissions storage area is not available');
+    err.code = 'STORAGE_AREA_UNAVAILABLE';
+    throw err;
+  }
+
+  // Files are stored under private-admissions/private-admissions/{adm_id}/{file}.
+  // If the inner directory doesn't exist yet no files have been uploaded — return
+  // an empty list (storage is available but genuinely empty).
   const listDir = path.join(localBase, 'private-admissions');
+  if (!fs.existsSync(listDir)) return [];
+
   return listLocalRecursive(listDir, localBase);
 }
 
 function listLocalRecursive(dir, base, results = []) {
-  if (!fs.existsSync(dir)) return results;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  // dir is known to exist on the first call; subdirectories may fail on EACCES etc.
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (fsErr) {
+    const err = new Error(`Storage directory read error (${fsErr.code || 'UNKNOWN'})`);
+    err.code = fsErr.code || 'STORAGE_READ_ERROR';
+    throw err;
+  }
+  for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       listLocalRecursive(fullPath, base, results);

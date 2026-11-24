@@ -167,6 +167,18 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
       }
     }
 
+    // An approved admission may only move between post-approval stages.
+    // Moving it back to pre-decision stages contradicts the student record and
+    // guardian link created at approval time.
+    if (admission.status === 'approved') {
+      if (!['approved', 'enrolment_pending'].includes(stage)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          error: 'An approved admission can only be moved between "approved" and "enrolment_pending" stages.',
+        });
+      }
+    }
+
     const result = await client.query(
       `UPDATE admissions SET stage=$1, reviewed_by=$2, reviewed_at=NOW()
        WHERE id=$3 AND school_id=$4 RETURNING *`,
@@ -316,6 +328,22 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
     if (!admission) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Application not found' });
+    }
+
+    // Enrolled admissions are terminal — no status changes permitted.
+    if (admission.stage === 'enrolled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Cannot change the status of an enrolled admission.' });
+    }
+
+    // An approved admission is locked — its student record, guardian link and
+    // enrolment cannot be invalidated by a status reversal.
+    if (admission.status === 'approved' && status !== 'approved') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'Cannot change the status of an already-approved admission.',
+        student_id: admission.student_id,
+      });
     }
 
     // Explicit guard: prevent double-approval and duplicate student creation.

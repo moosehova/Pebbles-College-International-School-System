@@ -892,3 +892,234 @@ describe('Block 12 — Class with NULL academic_year_id uses resolved year (POST
     expect(enr.rows[0].academic_year_id).toBe(YEAR_ID);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 13 — PUT /status: approved admission locked against reversal
+//
+// Once an admission is approved (status='approved'), changing it to rejected,
+// waitlisted or pending must be refused. The student record, guardian link and
+// any enrollment created at approval time must remain intact.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 13 — PUT /status: approved admission locked against reversal', () => {
+  let admId, studentId;
+
+  beforeAll(async () => {
+    // Use a portal parent so a guardian link is created on approval, giving us
+    // something concrete to verify is not destroyed.
+    const adm = await createAdmission({ parentUserId: activeParentUserId });
+    const appRes = await approveAdmission(adm.id, adminToken);
+    expect(appRes.status).toBe(200);
+    admId = adm.id;
+    studentId = appRes.body.student_id;
+  });
+
+  test('changing approved status to rejected returns 409', async () => {
+    const res = await request(app)
+      .put(`/api/admissions/${admId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'rejected' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/approved/i);
+  });
+
+  test('changing approved status to waitlisted returns 409', async () => {
+    const res = await request(app)
+      .put(`/api/admissions/${admId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'waitlisted' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/approved/i);
+  });
+
+  test('changing approved status to pending returns 409', async () => {
+    const res = await request(app)
+      .put(`/api/admissions/${admId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'pending' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/approved/i);
+  });
+
+  test('DB state is unchanged after each rejected reversal attempt', async () => {
+    // Verify status/stage/student_id are intact
+    const check = await pool.query(
+      'SELECT status, stage, student_id FROM admissions WHERE id=$1',
+      [admId]
+    );
+    expect(check.rows[0].status).toBe('approved');
+    expect(check.rows[0].student_id).toBe(studentId);
+
+    // Student record still exists
+    const stu = await pool.query('SELECT id FROM students WHERE id=$1', [studentId]);
+    expect(stu.rowCount).toBe(1);
+
+    // Guardian link still exists
+    const link = await pool.query(
+      `SELECT psl.id FROM parent_student_links psl
+       JOIN parents p ON p.id = psl.parent_id
+       WHERE p.user_id=$1 AND psl.student_id=$2`,
+      [activeParentUserId, studentId]
+    );
+    expect(link.rowCount).toBe(1);
+  });
+
+  test('valid approval workflows continue to work (re-approve attempt is still 409 idempotency)', async () => {
+    const res = await request(app)
+      .put(`/api/admissions/${admId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'approved' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/already been approved/i);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 14 — Enrolled admission is terminal for both endpoints
+//
+// An admission in stage='enrolled' must refuse all PUT /status and PATCH /stage
+// requests. DB state must be unchanged after any such attempt.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 14 — Enrolled admission is terminal', () => {
+  let admId, studentId, enrollmentId;
+
+  beforeAll(async () => {
+    const adm = await createAdmission();
+    // Approve with a class → stage transitions to 'enrolled' in one step
+    const appRes = await request(app)
+      .put(`/api/admissions/${adm.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'approved', class_id: classCurrentYearId });
+    expect(appRes.status).toBe(200);
+    expect(appRes.body.stage).toBe('enrolled');
+    admId = adm.id;
+    studentId = appRes.body.student_id;
+    if (appRes.body.student?.id) createdStudentIds.push(appRes.body.student.id);
+
+    // Grab the enrollment record ID for later verification
+    const enr = await pool.query(
+      'SELECT id FROM enrollments WHERE student_id=$1',
+      [studentId]
+    );
+    enrollmentId = enr.rows[0]?.id;
+  });
+
+  test('enrolled admission: PUT /status returns 409', async () => {
+    const res = await request(app)
+      .put(`/api/admissions/${admId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'approved' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/enrolled/i);
+  });
+
+  test('enrolled admission: PUT /status with rejected returns 409', async () => {
+    const res = await request(app)
+      .put(`/api/admissions/${admId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'rejected' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/enrolled/i);
+  });
+
+  test('enrolled admission: PATCH /stage returns 409', async () => {
+    const res = await request(app)
+      .patch(`/api/admissions/${admId}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'under_review' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/enrolled/i);
+  });
+
+  test('DB state is unchanged after all rejected endpoint calls', async () => {
+    const check = await pool.query(
+      'SELECT status, stage FROM admissions WHERE id=$1',
+      [admId]
+    );
+    expect(check.rows[0].status).toBe('approved');
+    expect(check.rows[0].stage).toBe('enrolled');
+
+    // Student record still exists
+    const stu = await pool.query('SELECT id FROM students WHERE id=$1', [studentId]);
+    expect(stu.rowCount).toBe(1);
+
+    // Enrollment record still exists
+    if (enrollmentId) {
+      const enr = await pool.query('SELECT id FROM enrollments WHERE id=$1', [enrollmentId]);
+      expect(enr.rowCount).toBe(1);
+    }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Block 15 — PATCH /stage locked for approved admissions
+//
+// When status='approved', only 'approved' and 'enrolment_pending' are valid
+// target stages. Any pre-decision or rejection stage must return 409.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe('Block 15 — PATCH /stage locked for approved admissions', () => {
+  let admId;
+
+  beforeAll(async () => {
+    const adm = await createAdmission();
+    const appRes = await approveAdmission(adm.id, adminToken); // sets status=approved, stage=enrolment_pending
+    expect(appRes.status).toBe(200);
+    admId = adm.id;
+  });
+
+  const contradictoryStages = [
+    'submitted', 'under_review', 'rejected', 'waitlisted',
+    'documents_required', 'assessment_scheduled', 'assessment_completed', 'decision_pending',
+  ];
+
+  for (const badStage of contradictoryStages) {
+    test(`approved admission: PATCH /stage to "${badStage}" returns 409`, async () => {
+      const res = await request(app)
+        .patch(`/api/admissions/${admId}/stage`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ stage: badStage });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/approved/i);
+    });
+  }
+
+  test('approved admission: PATCH /stage to "approved" returns 200', async () => {
+    const res = await request(app)
+      .patch(`/api/admissions/${admId}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'approved' });
+    expect(res.status).toBe(200);
+    expect(res.body.stage).toBe('approved');
+  });
+
+  test('approved admission: PATCH /stage to "enrolment_pending" returns 200', async () => {
+    const res = await request(app)
+      .patch(`/api/admissions/${admId}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'enrolment_pending' });
+    expect(res.status).toBe(200);
+    expect(res.body.stage).toBe('enrolment_pending');
+  });
+
+  test('DB stage is unchanged after rejected PATCH calls', async () => {
+    const before = await pool.query(
+      'SELECT status, stage FROM admissions WHERE id=$1',
+      [admId]
+    );
+
+    // Attempt a contradictory stage change
+    await request(app)
+      .patch(`/api/admissions/${admId}/stage`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ stage: 'submitted' });
+
+    const after = await pool.query(
+      'SELECT status, stage FROM admissions WHERE id=$1',
+      [admId]
+    );
+    expect(after.rows[0].stage).toBe(before.rows[0].stage);
+    expect(after.rows[0].status).toBe(before.rows[0].status);
+  });
+});

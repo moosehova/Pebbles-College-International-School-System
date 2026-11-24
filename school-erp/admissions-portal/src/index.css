@@ -667,6 +667,17 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   flex: 1;
 }
 
+.mobile-brand-logo {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 7px;
+  padding: 2px;
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+
 .mobile-logo-sub {
   color: rgba(255,255,255,.5);
   font-size: 0.75rem;

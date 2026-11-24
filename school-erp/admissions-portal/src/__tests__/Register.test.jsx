@@ -37,8 +37,8 @@ describe('Register page — rendering', () => {
     expect(screen.getByLabelText(/first name/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/last name/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/confirm password/i)).toBeInTheDocument()
+    // No password at registration: it is chosen after the email link is opened.
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
   })
 
   it('renders optional phone field', () => {
@@ -62,50 +62,23 @@ describe('Register page — validation', () => {
     await user.type(screen.getByLabelText(/first name/i), 'Jane')
     await user.type(screen.getByLabelText(/last name/i), 'Doe')
     await user.type(screen.getByLabelText(/email/i), 'not-an-email')
-    await user.type(screen.getByLabelText(/^password$/i), 'Password123')
-    await user.type(screen.getByLabelText(/confirm/i), 'Password123')
     await user.click(screen.getByRole('button', { name: /create account/i }))
     expect(await screen.findByText(/valid email/i)).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it('shows error when password is too short', async () => {
-    const user = userEvent.setup()
-    render(<Setup />)
-    await user.type(screen.getByLabelText(/first name/i), 'Jane')
-    await user.type(screen.getByLabelText(/last name/i), 'Doe')
-    await user.type(screen.getByLabelText(/email/i), 'jane@test.com')
-    await user.type(screen.getByLabelText(/^password$/i), 'short')
-    await user.click(screen.getByRole('button', { name: /create account/i }))
-    expect(await screen.findByText(/at least 8 characters/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalled()
-  })
 
-  it('shows error when passwords do not match', async () => {
-    const user = userEvent.setup()
-    render(<Setup />)
-    await user.type(screen.getByLabelText(/first name/i), 'Jane')
-    await user.type(screen.getByLabelText(/last name/i), 'Doe')
-    await user.type(screen.getByLabelText(/email/i), 'jane@test.com')
-    await user.type(screen.getByLabelText(/^password$/i), 'Password123')
-    await user.type(screen.getByLabelText(/confirm/i), 'DifferentPass1')
-    await user.click(screen.getByRole('button', { name: /create account/i }))
-    expect(await screen.findByText(/do not match/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalled()
-  })
 })
 
 describe('Register page — API interaction', () => {
   async function fillAndSubmit(user, overrides = {}) {
     const fields = {
       first: 'Jane', last: 'Doe', email: 'jane@test.com',
-      password: 'Password123!', confirm: 'Password123!', ...overrides,
+      ...overrides,
     }
     await user.type(screen.getByLabelText(/first name/i), fields.first)
     await user.type(screen.getByLabelText(/last name/i), fields.last)
     await user.type(screen.getByLabelText(/email/i), fields.email)
-    await user.type(screen.getByLabelText(/^password$/i), fields.password)
-    await user.type(screen.getByLabelText(/confirm/i), fields.confirm)
     await user.click(screen.getByRole('button', { name: /create account/i }))
   }
 
@@ -118,7 +91,6 @@ describe('Register page — API interaction', () => {
       first_name: 'Jane',
       last_name:  'Doe',
       email:      'jane@test.com',
-      password:   'Password123!',
     })))
   })
 
@@ -149,13 +121,32 @@ describe('Register page — API interaction', () => {
   })
 })
 
+describe('Register page — no registrant-chosen password', () => {
+  it('never sends a password to the API', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({ status: 201, data: { message: 'ok', emailSent: true } })
+    render(<Setup />)
+    await user.type(screen.getByLabelText(/first name/i), 'Jane')
+    await user.type(screen.getByLabelText(/last name/i), 'Doe')
+    await user.type(screen.getByLabelText(/email/i), 'jane@test.com')
+    await user.click(screen.getByRole('button', { name: /create account/i }))
+    await screen.findByText(/check your email/i)
+    const body = api.post.mock.calls[0][1]
+    expect(Object.keys(body)).not.toContain('password')
+    expect(JSON.stringify(body)).not.toMatch(/password/i)
+  })
+
+  it('tells the parent they will choose a password after confirming their email', async () => {
+    render(<Setup />)
+    expect(screen.getByText(/choose your password after confirming your email/i)).toBeInTheDocument()
+  })
+})
+
 describe('Register page — error reporting and retry', () => {
   async function fillAndSubmit(user) {
     await user.type(screen.getByLabelText(/first name/i), 'Jane')
     await user.type(screen.getByLabelText(/last name/i), 'Doe')
     await user.type(screen.getByLabelText(/email/i), 'jane@test.com')
-    await user.type(screen.getByLabelText(/^password$/i), 'Password123!')
-    await user.type(screen.getByLabelText(/confirm/i), 'Password123!')
     await user.click(screen.getByRole('button', { name: /create account/i }))
   }
 
@@ -174,11 +165,11 @@ describe('Register page — error reporting and retry', () => {
   it('understands the legacy express-validator `errors` array', async () => {
     const user = userEvent.setup()
     api.post.mockRejectedValueOnce({
-      response: { status: 400, data: { errors: [{ path: 'password', msg: 'Password must be at least 8 characters.' }] } },
+      response: { status: 400, data: { errors: [{ path: 'last_name', msg: 'Last name is too long.' }] } },
     })
     render(<Setup />)
     await fillAndSubmit(user)
-    expect(await screen.findByText('Password must be at least 8 characters.')).toBeInTheDocument()
+    expect(await screen.findByText('Last name is too long.')).toBeInTheDocument()
   })
 
   it('distinguishes a connectivity failure (no HTTP response) from a server failure', async () => {
@@ -261,11 +252,4 @@ describe('Register page — error reporting and retry', () => {
     expect(api.post).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects a password longer than 72 characters client-side', async () => {
-    const user = userEvent.setup()
-    render(<Setup />)
-    await user.type(screen.getByLabelText(/^password$/i), 'a'.repeat(73))
-    await user.click(screen.getByRole('button', { name: /create account/i }))
-    expect(await screen.findByText(/72 characters or fewer/i)).toBeInTheDocument()
-  })
 })

@@ -50,6 +50,7 @@ const MIGRATION_FILES = [
   'add_phase_25a_schema.sql',
   'add_phase_25a_corrections.sql',
   'add_phase_25b_schema.sql',
+  'add_phase_25b_corrections.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

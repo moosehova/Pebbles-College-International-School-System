@@ -19,9 +19,17 @@
  *   - Finding review update and admission_activity audit are committed atomically.
  *   - Resolving a reconciliation finding does NOT modify the original
  *     admission_storage_orphans row; that sync must be separately authorized.
- *   - Cursor-based continuation: POST /runs accepts an optional 'cursor' (UUID of the
- *     last document inspected in a previous partial scan) to continue where it left off.
- *     Cursor ownership is validated against the caller's school_id before use.
+ *
+ * Scan sessions (cursor-based continuation):
+ *   - POST /runs with no cursor starts a new session and returns a session_id.
+ *   - POST /runs with cursor + session_id continues a prior partial scan.
+ *   - The cursor is validated against the last run's cursor_next for that session;
+ *     arbitrary document UUIDs not issued as cursor_next are rejected.
+ *   - Unreferenced-file detection runs on the final page of any complete scan
+ *     (single-page or multi-page). The comparison queries the full school document
+ *     set in the DB in batches — no unlimited in-memory load.
+ *   - Storage listing errors are caught separately; unexpected DB errors in the
+ *     comparison propagate so the run fails rather than silently misfiling them.
  */
 
 const router = require('express').Router();
@@ -37,8 +45,13 @@ const RUNS_MAX_LIMIT = 100;
 
 // Per-run document limit. Configurable for tests via RECON_MAX_DOCS env var.
 // Scans that hit this limit are recorded as partial (scan_complete: false)
-// and do not run unreferenced-file detection (which requires a complete doc set).
+// and do not run unreferenced-file detection.
 let MAX_DOCS_PER_RUN = parseInt(process.env.RECON_MAX_DOCS) || 500;
+
+// Batch size for the unreferenced-file DB comparison.
+// Each batch queries admission_documents with a NOT EXISTS subquery — bounded
+// by storage file count (max FIREBASE_LIST_MAX = 10 000), not document count.
+const UNREF_BATCH_SIZE = 500;
 
 const VALID_FINDING_TYPES   = ['missing_file', 'unreferenced_file', 'orphan_record', 'storage_failure'];
 const VALID_REVIEW_STATUSES = ['pending', 'resolved', 'dismissed'];
@@ -52,16 +65,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // Allowlist of error codes that are safe to include in DB-stored finding details.
 // All other codes are mapped to the generic 'STORAGE_ERROR' sentinel.
-// - POSIX codes are standardized and contain no provider-specific information.
-// - Our own storage.js codes are defined and controlled by us.
 const SAFE_ERROR_CODES = new Set([
   'ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ETIMEDOUT', 'ECONNRESET', 'EIO',
   'STORAGE_AREA_UNAVAILABLE', 'STORAGE_LIST_LIMIT_EXCEEDED', 'STORAGE_READ_ERROR',
 ]);
 
 // Fixed context descriptions for DB-stored details.
-// Keys are internal; values are the human-readable string stored in finding.detail.
-// No user-controlled data (filenames, paths, admission IDs) is ever included here.
 const CONTEXT_DESCRIPTIONS = {
   document_check:  'checking document storage',
   storage_listing: 'listing storage area',
@@ -78,31 +87,59 @@ function safeStorageDetail(contextKey, err) {
   return `Storage check failed (${safeCode}) during ${context}. See server logs for diagnostic detail.`;
 }
 
-// ─── POST /runs — start a read-only reconciliation scan ──────────────────────
-// Accepts an optional JSON body:
-//   { cursor?: string }  — UUID of the last document inspected in a previous partial
-//                          scan.  When present, the scan continues from that point.
-//                          The cursor must belong to the caller's school (tenant isolation).
+// ─── POST /runs — start or continue a read-only reconciliation scan ──────────
+//
+// First run (no cursor): generates a new session_id and starts from the first
+//   document. Returns session_id in the response body.
+//
+// Continuation run (cursor + session_id): validates that cursor was issued as
+//   cursor_next by a prior completed partial run in the same session for this
+//   school. Resumes from the document after cursor.
+//
+// Unreferenced-file detection: runs on the final page of any complete scan
+//   (scan_complete = true), whether single-page or the last page of a session.
+//   The DB comparison queries admission_documents in batches — not from the
+//   current page docs — so multi-page sessions see the full document set.
+//
+// Error isolation: storage listing failures are caught and recorded as
+//   storage_failure findings (marking scan incomplete). Unexpected DB errors
+//   in the comparison propagate so the run correctly fails.
 
 router.post('/runs', [
-  body('cursor').optional().isUUID().withMessage('cursor must be a valid UUID'),
+  body('cursor').optional().matches(UUID_RE).withMessage('cursor must be a valid UUID'),
+  body('session_id').optional().matches(UUID_RE).withMessage('session_id must be a valid UUID'),
 ], async (req, res) => {
   const valErrors = validationResult(req);
   if (!valErrors.isEmpty()) return res.status(400).json({ errors: valErrors.array() });
 
-  const schoolId = req.user.school_id;
-  const cursor   = req.body?.cursor || null;
+  const schoolId  = req.user.school_id;
+  const cursor    = req.body?.cursor     || null;
+  const sessionId = req.body?.session_id || null;
 
-  // Validate cursor ownership before creating the run record — a cursor from
-  // another school must be rejected to preserve tenant isolation.
-  if (cursor) {
+  // cursor requires session_id — without it we cannot validate provenance.
+  if (cursor && !sessionId) {
+    return res.status(400).json({ error: 'session_id is required when cursor is provided' });
+  }
+
+  // Validate cursor provenance against the most recent partial run in this session.
+  // This rejects arbitrary document UUIDs: only a UUID that was recorded as
+  // cursor_next in a genuinely completed partial run for this school's session
+  // is accepted.
+  if (cursor && sessionId) {
     try {
-      const cursorCheck = await pool.query(
-        'SELECT id FROM admission_documents WHERE id = $1 AND school_id = $2',
-        [cursor, schoolId]
+      const priorRun = await pool.query(
+        `SELECT id FROM admission_reconciliation_runs
+         WHERE school_id  = $1
+           AND session_id = $2
+           AND status     = 'completed'
+           AND summary->>'cursor_next' = $3
+         LIMIT 1`,
+        [schoolId, sessionId, cursor]
       );
-      if (cursorCheck.rowCount === 0) {
-        return res.status(400).json({ error: 'Invalid cursor: document not found in this school' });
+      if (priorRun.rowCount === 0) {
+        return res.status(400).json({
+          error: 'Invalid cursor: not issued by a prior partial scan for this session',
+        });
       }
     } catch (err) {
       console.error('[reconciliation POST /runs cursor-check]', err);
@@ -110,14 +147,22 @@ router.post('/runs', [
     }
   }
 
+  // Create the run record.
+  //   First run:        session_id generated by DB (gen_random_uuid()).
+  //   Continuation run: client-supplied session_id forwarded.
   let runId;
+  let activeSessionId;
   try {
     const runRow = await pool.query(
-      `INSERT INTO admission_reconciliation_runs (school_id, run_by)
-       VALUES ($1, $2) RETURNING id`,
-      [schoolId, req.user.id]
+      cursor
+        ? `INSERT INTO admission_reconciliation_runs (school_id, run_by, session_id)
+           VALUES ($1, $2, $3) RETURNING id, session_id`
+        : `INSERT INTO admission_reconciliation_runs (school_id, run_by, session_id)
+           VALUES ($1, $2, gen_random_uuid()) RETURNING id, session_id`,
+      cursor ? [schoolId, req.user.id, sessionId] : [schoolId, req.user.id]
     );
-    runId = runRow.rows[0].id;
+    runId          = runRow.rows[0].id;
+    activeSessionId = runRow.rows[0].session_id;
   } catch (err) {
     console.error('[reconciliation POST /runs create]', err);
     return res.status(500).json({ error: 'Failed to start reconciliation run' });
@@ -132,6 +177,7 @@ router.post('/runs', [
     docs_inspected:    0,
     docs_total:        0,
     cursor_next:       null,
+    session_id:        activeSessionId,
   };
 
   try {
@@ -143,8 +189,9 @@ router.post('/runs', [
     // COUNT(*) OVER () is a window function evaluated before LIMIT — it always
     // reflects the full set matching the WHERE clause, not just the returned page.
     //
-    // When a cursor is supplied, only documents with id > cursor are included;
-    // docs_total then reflects the remaining count after the cursor position.
+    // For cursor runs, docs_total reflects the remaining count after the cursor.
+    // scan_complete = (docs returned >= docs_total) covers both single-page and
+    // the final page of a multi-page session.
     let docsQuery, docsParams;
     if (cursor) {
       docsQuery = `
@@ -173,8 +220,6 @@ router.post('/runs', [
     summary.docs_total     = docsTotal;
     summary.docs_inspected = docs.length;
     summary.scan_complete  = docs.length >= docsTotal;
-    // Provide a resumption cursor when the scan is partial so callers can
-    // continue from the last inspected document in a subsequent run.
     summary.cursor_next    = summary.scan_complete
       ? null
       : (docs.length > 0 ? docs[docs.length - 1].id : null);
@@ -206,11 +251,8 @@ router.post('/runs', [
           } catch (insertErr) {
             if (insertErr.code === '23503') {
               // Document deleted between our SELECT and this INSERT — expected race.
-              // Skip gracefully; do not abort the entire reconciliation run.
               console.error(`[reconciliation] skipping stale document ${doc.id} (FK violation on missing_file insert)`);
             } else {
-              // Unexpected database error (outage, malformed query, etc.) — rethrow
-              // so the run correctly fails rather than silently hiding the problem.
               throw insertErr;
             }
           }
@@ -220,8 +262,6 @@ router.post('/runs', [
       }
 
       if (storageCheckErr) {
-        // fileExists threw — genuine storage error (permissions, network, etc.)
-        // Record a storage_failure finding; do NOT create a missing_file finding.
         try {
           const ins = await pool.query(
             `INSERT INTO admission_reconciliation_findings
@@ -237,7 +277,6 @@ router.post('/runs', [
           if (ins.rowCount > 0) summary.storage_failure++;
         } catch (insertErr) {
           if (insertErr.code === '23503') {
-            // Document deleted between our SELECT and this INSERT — expected race.
             console.error(`[reconciliation] skipping stale document ${doc.id} (FK violation on storage_failure insert)`);
           } else {
             throw insertErr;
@@ -246,51 +285,29 @@ router.post('/runs', [
       }
     }
 
-    // ── 3. Unreferenced-file detection (complete, cursor-less scans only) ────
-    // Skip when this is a cursor-continuation run (we lack the full doc set)
-    // or when the page was truncated (dbPathSet would be incomplete, causing
-    // false unreferenced-file findings for documents we never loaded).
-    if (!cursor && summary.scan_complete) {
+    // ── 3. Unreferenced-file detection ────────────────────────────────────────
+    // Runs whenever the document scan is complete (scan_complete = true).
+    // This covers both single-page scans and the final page of a multi-page
+    // session — the trigger is completion, not the absence of a cursor.
+    //
+    // The DB comparison queries admission_documents in batches using NOT EXISTS
+    // subqueries. This correctly reflects the full school document set regardless
+    // of which page was just scanned, and avoids loading all document paths into
+    // Node.js memory.
+    //
+    // Error isolation:
+    //   - Storage listing errors → storage_failure finding + scan_complete = false.
+    //     The listing is a storage operation; its failure is a storage event.
+    //   - Unexpected DB errors in the comparison (admissions query, finding INSERT,
+    //     NOT EXISTS batch query) are NOT caught here — they propagate to the outer
+    //     try/catch so the run is recorded as failed rather than completing with a
+    //     misleadingly successful summary.
+    if (summary.scan_complete) {
+      // ── 3a. Storage listing — isolate storage errors ─────────────────────
+      let allStoragePaths = null;
       try {
-        const allStoragePaths = await storage.listPrivateAdmissionFiles();
-        const dbPathSet = new Set(docs.map(d => d.storage_path));
-
-        const admResult = await pool.query(
-          'SELECT id FROM admissions WHERE school_id = $1',
-          [schoolId]
-        );
-        const schoolAdmissionIds = new Set(admResult.rows.map(r => r.id));
-
-        for (const storagePath of allStoragePaths) {
-          if (dbPathSet.has(storagePath)) continue;
-
-          // Extract admission_id from canonical path: private-admissions/{adm_id}/{file}
-          const parts         = storagePath.split('/');
-          const admIdFromPath = parts.length >= 3 ? parts[1] : null;
-
-          if (!admIdFromPath || !UUID_RE.test(admIdFromPath)) continue;
-          if (!schoolAdmissionIds.has(admIdFromPath)) continue;
-
-          const ins = await pool.query(
-            `INSERT INTO admission_reconciliation_findings
-               (school_id, run_id, finding_type, admission_id,
-                storage_path, detail)
-             VALUES ($1, $2, 'unreferenced_file', $3, $4, $5)
-             ON CONFLICT (school_id, storage_path)
-               WHERE finding_type = 'unreferenced_file'
-                 AND review_status = 'pending'
-                 AND storage_path IS NOT NULL
-             DO NOTHING
-             RETURNING id`,
-            [
-              schoolId, runId, admIdFromPath, storagePath,
-              `File in storage has no matching document record (admission: ${admIdFromPath}).`,
-            ]
-          );
-          if (ins.rowCount > 0) summary.unreferenced_file++;
-        }
+        allStoragePaths = await storage.listPrivateAdmissionFiles();
       } catch (listErr) {
-        // Storage listing failed — record as storage_failure and mark scan incomplete.
         const ins = await pool.query(
           `INSERT INTO admission_reconciliation_findings
              (school_id, run_id, finding_type, detail)
@@ -300,6 +317,62 @@ router.post('/runs', [
         );
         if (ins.rowCount > 0) summary.storage_failure++;
         summary.scan_complete = false;
+        // allStoragePaths remains null — skip the comparison
+      }
+
+      // ── 3b. DB comparison — let unexpected errors propagate ───────────────
+      if (allStoragePaths !== null) {
+        // All admission IDs for this school — used to scope unreferenced paths
+        // to this tenant only.
+        const admResult = await pool.query(
+          'SELECT id FROM admissions WHERE school_id = $1',
+          [schoolId]
+        );
+        const schoolAdmissionIds = new Set(admResult.rows.map(r => r.id));
+
+        // Process storage paths in bounded batches. For each batch, a single
+        // NOT EXISTS query identifies paths absent from admission_documents
+        // across the ENTIRE school document set (not just the current page).
+        for (let i = 0; i < allStoragePaths.length; i += UNREF_BATCH_SIZE) {
+          const batch = allStoragePaths.slice(i, i + UNREF_BATCH_SIZE);
+
+          const unrefResult = await pool.query(
+            `SELECT sp FROM unnest($1::text[]) AS sp
+             WHERE NOT EXISTS (
+               SELECT 1 FROM admission_documents
+               WHERE school_id = $2 AND storage_path = sp
+             )`,
+            [batch, schoolId]
+          );
+
+          for (const { sp: storagePath } of unrefResult.rows) {
+            const parts         = storagePath.split('/');
+            const admIdFromPath = parts.length >= 3 ? parts[1] : null;
+
+            if (!admIdFromPath || !UUID_RE.test(admIdFromPath)) continue;
+            if (!schoolAdmissionIds.has(admIdFromPath)) continue;
+
+            // Any error here (DB outage, constraint violation, etc.) propagates
+            // to the outer handler — not silently recorded as a storage_failure.
+            const ins = await pool.query(
+              `INSERT INTO admission_reconciliation_findings
+                 (school_id, run_id, finding_type, admission_id,
+                  storage_path, detail)
+               VALUES ($1, $2, 'unreferenced_file', $3, $4, $5)
+               ON CONFLICT (school_id, storage_path)
+                 WHERE finding_type = 'unreferenced_file'
+                   AND review_status = 'pending'
+                   AND storage_path IS NOT NULL
+               DO NOTHING
+               RETURNING id`,
+              [
+                schoolId, runId, admIdFromPath, storagePath,
+                `File in storage has no matching document record (admission: ${admIdFromPath}).`,
+              ]
+            );
+            if (ins.rowCount > 0) summary.unreferenced_file++;
+          }
+        }
       }
     }
 
@@ -338,7 +411,12 @@ router.post('/runs', [
       [summary, runId]
     );
 
-    res.status(201).json({ run_id: runId, status: 'completed', summary });
+    res.status(201).json({
+      run_id:     runId,
+      session_id: activeSessionId,
+      status:     'completed',
+      summary,
+    });
 
   } catch (err) {
     await pool.query(
@@ -515,7 +593,6 @@ router.patch('/findings/:id', [
 
 module.exports = router;
 // Test-only helpers — allow setting a smaller MAX_DOCS_PER_RUN in a test suite
-// without reloading the module. These are intentionally not documented as part
-// of the public API.
+// without reloading the module.
 module.exports._setMaxDocsForTest = (n) => { MAX_DOCS_PER_RUN = n; };
 module.exports._resetMaxDocs      = ()  => { MAX_DOCS_PER_RUN = parseInt(process.env.RECON_MAX_DOCS) || 500; };

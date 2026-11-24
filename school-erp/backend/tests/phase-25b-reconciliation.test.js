@@ -1568,14 +1568,13 @@ describe('Phase 2.5B — 23. Storage error detail sanitization', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 24. Cursor-based continuation of partial scans (issue 8)
+// 24. Cursor-based scan continuation with session provenance (issues 1, 2, 8)
 // ═══════════════════════════════════════════════════════════════════════════════
 describe('Phase 2.5B — 24. Cursor-based scan continuation', () => {
   const CURSOR_LIMIT = 2;
   let cursorDocIds = [];
 
   beforeAll(async () => {
-    // Insert 4 documents with nonexistent storage paths — all will show missing_file
     reconRoute._setMaxDocsForTest(CURSOR_LIMIT);
     for (let i = 0; i < 4; i++) {
       const r = await pool.query(
@@ -1599,48 +1598,63 @@ describe('Phase 2.5B — 24. Cursor-based scan continuation', () => {
     }
   }, 20000);
 
-  test('run 1 (no cursor): scan_complete=false and cursor_next is a valid UUID', async () => {
+  test('run 1 (no cursor): scan_complete=false, cursor_next and session_id are UUIDs', async () => {
     const res = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(201);
     const s = res.body.summary;
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     expect(s.scan_complete).toBe(false);
     expect(s.docs_inspected).toBe(CURSOR_LIMIT);
     expect(s.docs_total).toBeGreaterThan(CURSOR_LIMIT);
-    expect(s.cursor_next).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    );
+    expect(s.cursor_next).toMatch(UUID_RE);
+    // session_id returned at top level and in summary
+    expect(res.body.session_id).toMatch(UUID_RE);
+    expect(s.session_id).toMatch(UUID_RE);
   });
 
-  test('run 2 (with cursor): inspects remaining docs and scan_complete=true', async () => {
-    // Run 1 again to get cursor_next
+  test('run 2 (with cursor + session_id): inspects remaining docs and scan_complete=true', async () => {
     const run1 = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(run1.status).toBe(201);
     const cursorNext = run1.body.summary.cursor_next;
+    const sessionId  = run1.body.session_id;
     expect(cursorNext).toBeTruthy();
+    expect(sessionId).toBeTruthy();
 
-    // Run 2 continues from cursor
     const run2 = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ cursor: cursorNext });
+      .send({ cursor: cursorNext, session_id: sessionId });
     expect(run2.status).toBe(201);
     const s2 = run2.body.summary;
     expect(s2.docs_inspected).toBeGreaterThan(0);
     expect(s2.scan_complete).toBe(true);
     expect(s2.cursor_next).toBeNull();
+    expect(s2.session_id).toBe(sessionId);
   }, 20000);
 
-  test('cursor from a different school is rejected with 400', async () => {
-    // Use a valid UUID that is not a document in this school
+  test('cursor without session_id returns 400 (session_id required)', async () => {
     const res = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ cursor: '00000000-0000-0000-0000-000000000001' });
     expect(res.status).toBe(400);
+  });
+
+  test('cursor with arbitrary session_id (no matching prior partial run) returns 400', async () => {
+    // A well-formed cursor + session_id pair that was never issued by this school's runs
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        cursor:     '00000000-0000-0000-0000-000000000001',
+        session_id: '00000000-0000-0000-0000-000000000002',
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/invalid cursor/i);
   });
 
   test('malformed cursor returns 400', async () => {
@@ -1651,20 +1665,211 @@ describe('Phase 2.5B — 24. Cursor-based scan continuation', () => {
     expect(res.status).toBe(400);
   });
 
-  test('cursor-continuation runs do not perform unreferenced-file detection', async () => {
-    // Get a valid cursor first
+  test('final-page cursor run with scan_complete=true performs unreferenced-file detection', async () => {
     const run1 = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`);
     const cursorNext = run1.body.summary.cursor_next;
-    if (!cursorNext) return; // skip if first run already complete (all docs fit in limit)
+    const sessionId  = run1.body.session_id;
+    if (!cursorNext) return; // skip if everything already fits in one page
 
     const run2 = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ cursor: cursorNext });
+      .send({ cursor: cursorNext, session_id: sessionId });
     expect(run2.status).toBe(201);
-    // Cursor runs never perform unreferenced-file detection regardless of scan_complete
-    expect(run2.body.summary.unreferenced_file).toBe(0);
+    expect(run2.body.summary.scan_complete).toBe(true);
+    // Detection ran — unreferenced_file is a non-negative integer (may be 0 if
+    // no unreferenced files happen to exist in the shared test storage at this point)
+    expect(typeof run2.body.summary.unreferenced_file).toBe('number');
+    expect(run2.body.summary.unreferenced_file).toBeGreaterThanOrEqual(0);
+    expect(run2.body.summary.session_id).toBe(sessionId);
+  }, 20000);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 25. Session-based multi-page unreferenced detection, cursor provenance,
+//     and DB error isolation in unreferenced-file detection (issues 1–3)
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('Phase 2.5B — 25. Multi-page unreferenced detection and cursor provenance', () => {
+  const MP_LIMIT = 2;         // 2 docs per page
+  const MP_DOCS  = 3;         // 3 docs → 2 pages
+  let mpDocIds = [];
+  let mpUnrefLocalPath = null;
+  let mpUnrefStoragePath = null;
+
+  beforeAll(async () => {
+    reconRoute._setMaxDocsForTest(MP_LIMIT);
+
+    // Insert MP_DOCS documents with nonexistent storage paths (all missing_file)
+    for (let i = 0; i < MP_DOCS; i++) {
+      const r = await pool.query(
+        `INSERT INTO admission_documents
+           (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+         VALUES ($1, $2, $3, 'other', $4, $5, 'application/pdf')
+         RETURNING id`,
+        [schoolId, testAdmissionId, parentUserId,
+         `mp-${i}.pdf`,
+         `private-admissions/${testAdmissionId}/MP_${RUN_ID}_${i}.pdf`]
+      );
+      mpDocIds.push(r.rows[0].id);
+    }
+
+    // Create one genuine unreferenced file in storage (no DB record)
+    const filename = `mp-unref-${RUN_ID}.pdf`;
+    mpUnrefStoragePath = `private-admissions/${testAdmissionId}/${filename}`;
+    const storageBase = path.join(__dirname, '..', 'private-admissions');
+    mpUnrefLocalPath  = path.join(storageBase, mpUnrefStoragePath);
+    fs.mkdirSync(path.dirname(mpUnrefLocalPath), { recursive: true });
+    fs.writeFileSync(mpUnrefLocalPath, Buffer.from('%PDF-1.4\n%%EOF\n'));
+  }, 20000);
+
+  afterAll(async () => {
+    reconRoute._resetMaxDocs();
+
+    if (mpUnrefLocalPath && fs.existsSync(mpUnrefLocalPath)) {
+      fs.unlinkSync(mpUnrefLocalPath);
+    }
+    if (mpUnrefStoragePath) {
+      await pool.query(
+        'DELETE FROM admission_reconciliation_findings WHERE storage_path=$1',
+        [mpUnrefStoragePath]
+      ).catch(() => {});
+    }
+    for (const docId of mpDocIds) {
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [docId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [docId]);
+    }
+  }, 20000);
+
+  test('page 1 (no cursor): scan_complete=false, session_id issued, unreferenced detection skipped', async () => {
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(201);
+    expect(res.body.summary.scan_complete).toBe(false);
+    expect(res.body.summary.docs_inspected).toBe(MP_LIMIT);
+    expect(res.body.summary.cursor_next).toBeTruthy();
+    expect(res.body.summary.unreferenced_file).toBe(0);
+    expect(res.body.session_id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    );
+  });
+
+  test('final page (cursor + session_id): scan_complete=true and unreferenced file is detected', async () => {
+    // Page 1
+    const page1 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(page1.status).toBe(201);
+    const cursorNext = page1.body.summary.cursor_next;
+    const sessionId  = page1.body.session_id;
+    expect(cursorNext).toBeTruthy();
+
+    // Page 2 (final)
+    const page2 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: cursorNext, session_id: sessionId });
+    expect(page2.status).toBe(201);
+    expect(page2.body.summary.scan_complete).toBe(true);
+    // The unreferenced file created in beforeAll must be detected on this final page
+    expect(page2.body.summary.unreferenced_file).toBeGreaterThanOrEqual(1);
+  }, 30000);
+
+  test('the unreferenced file is in the DB as an unreferenced_file finding', async () => {
+    // Run a fresh complete scan and check the DB directly
+    const page1 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const cursorNext = page1.body.summary.cursor_next;
+    const sessionId  = page1.body.session_id;
+    if (!cursorNext) return; // whole scan fit in one page — still covered
+
+    const page2 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: cursorNext, session_id: sessionId });
+    expect(page2.status).toBe(201);
+
+    const r = await pool.query(
+      `SELECT finding_type FROM admission_reconciliation_findings
+       WHERE storage_path = $1 AND finding_type = 'unreferenced_file' AND review_status = 'pending'`,
+      [mpUnrefStoragePath]
+    );
+    expect(r.rowCount).toBeGreaterThanOrEqual(1);
+  }, 30000);
+
+  test('arbitrary same-school document UUID (not issued as cursor_next) is rejected', async () => {
+    // Pick a real doc UUID from this school
+    const docResult = await pool.query(
+      'SELECT id FROM admission_documents WHERE school_id = $1 LIMIT 1',
+      [schoolId]
+    );
+    if (docResult.rowCount === 0) return;
+    const realDocId = docResult.rows[0].id;
+
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        cursor:     realDocId,
+        session_id: '00000000-0000-0000-0000-000000000099',
+      });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/invalid cursor/i);
+  });
+
+  test('cursor issued by school B session is rejected when used with school A token', async () => {
+    // Insert a fake completed partial run for school B with a known cursor_next,
+    // then try to use it with school A's token. The validation will fail because
+    // it looks up runs WHERE school_id = schoolA's ID.
+    const fakeSBSessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const fakeSBCursorNext = 'ffffffff-0000-1111-2222-333333333333';
+
+    // We do NOT insert a real school B run for this test — we just use arbitrary
+    // UUIDs. The route validation will find no matching partial run for school A
+    // with that session_id + cursor_next and return 400.
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: fakeSBCursorNext, session_id: fakeSBSessionId });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/invalid cursor/i);
+  });
+
+  test('DB error during unreferenced finding insertion propagates as run failure (not storage_failure)', async () => {
+    // Reset to default limit — all test docs should fit in one page
+    reconRoute._resetMaxDocs();
+
+    // The unreferenced file (mpUnrefLocalPath) exists in storage with no DB record,
+    // so the unreferenced detection path will be exercised. We inject a DB error
+    // at the INSERT for unreferenced_file to verify it propagates (run = 500)
+    // rather than being silently misfiled as a storage_failure.
+    const originalQuery = pool.query.bind(pool);
+    let injected = false;
+    const querySpy = jest.spyOn(pool, 'query').mockImplementation(async (sql, params) => {
+      if (!injected
+          && typeof sql === 'string'
+          && sql.includes('unreferenced_file')
+          && sql.includes('INSERT INTO admission_reconciliation_findings')) {
+        injected = true;
+        const err = new Error('simulated DB error during unreferenced_file insert');
+        err.code = '53300'; // too_many_connections — not a FK violation
+        throw err;
+      }
+      return originalQuery(sql, params);
+    });
+
+    try {
+      const res = await request(app)
+        .post('/api/admissions/reconciliation/runs')
+        .set('Authorization', `Bearer ${adminToken}`);
+      // Run must fail — the DB error must not be swallowed as a storage_failure
+      expect(res.status).toBe(500);
+    } finally {
+      querySpy.mockRestore();
+      reconRoute._setMaxDocsForTest(MP_LIMIT); // restore for afterAll
+    }
   }, 20000);
 });

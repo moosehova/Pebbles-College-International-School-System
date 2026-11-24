@@ -3,7 +3,7 @@ export default function AuthLayout({ children }) {
     <div className="auth-shell">
       {/* Left branding panel */}
       <div className="auth-brand">
-        <div className="auth-brand-logo">P</div>
+        <img className="auth-brand-logo" src="/pebbles-logo.svg" alt="Pebbles College International School logo" />
         <div className="auth-brand-name">Pebbles College<br />International School</div>
         <div className="auth-brand-tagline">Lusaka, Zambia</div>
         <div className="auth-brand-divider" />

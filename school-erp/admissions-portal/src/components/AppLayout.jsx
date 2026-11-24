@@ -60,7 +60,7 @@ export default function AppLayout() {
           <span className="hamburger-line" />
           <span className="hamburger-line" />
         </button>
-        <span className="mobile-logo">Pebbles College</span>
+        <img className="mobile-brand-logo" src="/pebbles-logo.svg" alt="Pebbles College International School" />
         <span className="mobile-logo-sub">Admissions</span>
       </header>
 
@@ -80,7 +80,7 @@ export default function AppLayout() {
         aria-label="Main navigation"
       >
         <div className="sidebar-brand">
-          <div className="sidebar-brand-mark" aria-hidden="true">P</div>
+          <img className="sidebar-brand-mark" src="/pebbles-logo.svg" alt="" />
           <div>
             <span className="sidebar-brand-name">Pebbles College</span>
             <span className="sidebar-brand-sub">International School</span>

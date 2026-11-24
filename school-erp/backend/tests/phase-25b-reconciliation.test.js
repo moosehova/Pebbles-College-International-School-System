@@ -29,7 +29,7 @@
 const request  = require('supertest');
 const path     = require('path');
 const fs       = require('fs');
-const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
+const { app, loginAsAdmin, waitForMigrations, activateParent } = require('./helpers');
 const pool     = require('../src/config/database');
 const storage  = require('../src/utils/storage');
 const reconRoute = require('../src/routes/admissions-reconciliation');
@@ -52,9 +52,7 @@ beforeAll(async () => {
   await request(app).post('/api/auth/register-parent').send({
     first_name: 'Recon', last_name: 'Parent', email: EMAIL_P, password: 'ReconT3st@Pass',
   });
-  const actRow = await pool.query(
-    `UPDATE users SET is_active=true WHERE email=$1 RETURNING id`, [EMAIL_P]
-  );
+  const actRow = await activateParent(EMAIL_P, 'ReconT3st@Pass');
   parentUserId = actRow.rows[0]?.id;
 
   const pLogin = await request(app).post('/api/auth/login')

@@ -9,7 +9,7 @@
  * runs, and afterAll cleans up all created rows.
  */
 const request = require('supertest');
-const { app, loginAsAdmin, extractCookie, waitForMigrations } = require('./helpers');
+const { app, loginAsAdmin, extractCookie, waitForMigrations, activateParent } = require('./helpers');
 const pool = require('../src/config/database');
 
 // ── Unique identifiers for this run ──────────────────────────────────────────
@@ -47,10 +47,7 @@ beforeAll(async () => {
   await request(app).post('/api/auth/register-parent').send({
     first_name: 'Test', last_name: 'Parent', email: EMAIL_P1, password: 'Adm1ssion@Test',
   });
-  const act1 = await pool.query(
-    `UPDATE users SET is_active = true WHERE email = $1 RETURNING id`,
-    [EMAIL_P1]
-  );
+  const act1 = await activateParent(EMAIL_P1, 'Adm1ssion@Test');
   userId1 = act1.rows[0]?.id;
 
   const login1 = await request(app).post('/api/auth/login')
@@ -61,10 +58,7 @@ beforeAll(async () => {
   await request(app).post('/api/auth/register-parent').send({
     first_name: 'Other', last_name: 'Parent', email: EMAIL_P2, password: 'Adm1ssion@Test',
   });
-  const act2 = await pool.query(
-    `UPDATE users SET is_active = true WHERE email = $1 RETURNING id`,
-    [EMAIL_P2]
-  );
+  const act2 = await activateParent(EMAIL_P2, 'Adm1ssion@Test');
   userId2 = act2.rows[0]?.id;
 
   const login2 = await request(app).post('/api/auth/login')

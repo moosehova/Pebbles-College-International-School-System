@@ -5,9 +5,12 @@
 // Also safe to run standalone:  node scripts/run-migrations.js
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 
-const startMigrations = require('../src/utils/runMigrations');
+const { applyMigrations } = require('../src/utils/runMigrations');
 
-startMigrations()
+// Explicit operator command: applies migrations regardless of RUNTIME_MIGRATIONS
+// (which only governs application startup). EXPECTED_DATABASE_HOST, when set,
+// is enforced when the database module loads.
+applyMigrations()
   .then(() => {
     console.log('[run-migrations] All runtime migrations applied.');
     process.exit(0);

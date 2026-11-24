@@ -13,6 +13,7 @@ const { Pool } = require('pg');
 
 const app     = require('./src/index');
 const appPool = require('./src/config/database');
+require('./src/config/dbGuard').assertExpectedDatabaseHost(); // fail closed before opening this extra pool
 const pool    = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
 const SCHOOL_ID         = '11111111-1111-1111-1111-111111111111';

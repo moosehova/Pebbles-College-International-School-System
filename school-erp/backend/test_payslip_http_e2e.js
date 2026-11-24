@@ -65,6 +65,7 @@ const adminToken = jwt.sign(
 const authHeader = `Bearer ${adminToken}`;
 
 // Separate pool for direct assertion queries (INSERT/SELECT on document_issuances etc.)
+require('./src/config/dbGuard').assertExpectedDatabaseHost(); // fail closed before opening this extra pool
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
 // ── 3. Helpers ─────────────────────────────────────────────────────────────────

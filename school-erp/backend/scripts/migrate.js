@@ -6,12 +6,15 @@ const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 const { syncSchema } = require('./syncSchema');
+const { assertExpectedDatabaseHost } = require('../src/config/dbGuard');
 
 async function main() {
   if (!process.env.DATABASE_URL) {
     console.log('[migrate] No DATABASE_URL set, skipping.');
     return;
   }
+  // Fail closed (before connecting) if EXPECTED_DATABASE_HOST is set and differs.
+  assertExpectedDatabaseHost();
 
   const client = new Client({
     connectionString: process.env.DATABASE_URL,

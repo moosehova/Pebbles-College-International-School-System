@@ -47,6 +47,7 @@
  */
 
 const { spawnSync } = require('child_process');
+const { assertExpectedDatabaseHost } = require('../src/config/dbGuard');
 const path = require('path');
 
 // ─── Production migration check ───────────────────────────────────────────────
@@ -65,6 +66,7 @@ async function checkProductionMigrations() {
     );
   }
 
+  assertExpectedDatabaseHost(); // fail closed before connecting if the host is not the expected one
   const { MIGRATION_FILES } = require('../src/utils/runMigrations');
   const { Client } = require('pg');
 

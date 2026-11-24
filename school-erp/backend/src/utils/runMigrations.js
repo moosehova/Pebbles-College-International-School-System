@@ -28,6 +28,7 @@
 const fs   = require('fs');
 const path = require('path');
 const pool = require('../config/database');
+const { runtimeMigrationsEnabled } = require('../config/runtimeFlags');
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', '..', 'migrations');
 
@@ -56,9 +57,23 @@ const MIGRATION_FILES = [
 // ─── Singleton ───────────────────────────────────────────────────────────────
 let _promise = null;
 
+// Runtime entry point (app startup / serverless cold start). With
+// RUNTIME_MIGRATIONS=off it returns immediately and never touches the database.
 function startMigrations() {
+  if (!runtimeMigrationsEnabled()) {
+    console.log('[migrations] RUNTIME_MIGRATIONS=off — skipping startup migrations.');
+    return Promise.resolve();
+  }
   if (!_promise) _promise = runMigrations();
   return _promise;
+}
+
+// Explicit, deliberate entry point for operator scripts (scripts/run-migrations.js,
+// scripts/migrate-test-database.js). Not affected by RUNTIME_MIGRATIONS — the
+// caller has chosen to migrate — but still subject to the EXPECTED_DATABASE_HOST
+// guard enforced when config/database.js loads.
+function applyMigrations() {
+  return runMigrations();
 }
 
 // module.exports must be assigned BEFORE properties are added.
@@ -66,6 +81,7 @@ function startMigrations() {
 // property because the reassignment replaces the whole exports object.
 module.exports = startMigrations;
 module.exports.startMigrations = startMigrations;
+module.exports.applyMigrations = applyMigrations;
 module.exports.MIGRATION_FILES = MIGRATION_FILES;
 
 // ─────────────────────────────────────────────────────────────────────────────

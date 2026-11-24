@@ -6,6 +6,7 @@ const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const { buildCorsPolicy } = require('./config/cors');
 
 const authRoutes = require('./routes/auth');
 const studentRoutes = require('./routes/students');
@@ -57,31 +58,14 @@ app.set('trust proxy', 1);
 
 // Security
 app.use(helmet());
-// Support multiple allowed origins via comma-separated FRONTEND_URL
-// e.g. "https://crm.pebbleseducation.com.au,https://pebbles-college.vercel.app"
-const _allowedOrigins = [
-  ...(process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
-  'https://pebbleseducation.com.au',
-  'https://www.pebbleseducation.com.au',
-  'https://admissions.pebbleseducation.com.au',
-  'https://portal.pebbleseducation.com.au',
-  'https://crm.pebbleseducation.com.au',
-  // Local dev ports
-  'http://localhost:5174',
-  'http://localhost:5175',
-];
-
-// Allow all Vercel preview URLs for this project (e.g. pebbles-college-international-schoo-phi.vercel.app,
-// pebbles-college-international-schoo-git-main-user.vercel.app, etc.)
-const _vercelPreviewPattern = /^https:\/\/pebbles-college-international-schoo[a-z0-9-]*\.vercel\.app$/;
-
+// CORS origin policy lives in config/cors.js. Default behaviour is unchanged;
+// CORS_ALLOW_SCHOOL_DEFAULTS=false restricts the backend to explicitly
+// configured exact origins (FRONTEND_URL, ADMISSIONS_URL, ADMISSIONS_PREVIEW_ORIGINS).
+const corsPolicy = buildCorsPolicy();
 app.use(cors({
   origin: (origin, cb) => {
-    // Allow server-to-server requests (no origin), any explicitly listed origin,
-    // or any Vercel preview deployment URL for this project.
-    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin)) {
-      return cb(null, true);
-    }
+    // Allow server-to-server requests (no origin) and approved origins only.
+    if (corsPolicy.isAllowed(origin)) return cb(null, true);
     cb(new Error(`CORS: origin ${origin} not allowed`));
   },
   credentials: true,
@@ -97,6 +81,8 @@ app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', authLimiter);
 app.use('/api/auth/register-parent', authLimiter);
 app.use('/api/auth/verify-email', authLimiter);
+app.use('/api/auth/complete-registration', authLimiter);
+app.use('/api/auth/check-verification-token', authLimiter);
 app.use('/api/auth/resend-verification', authLimiter);
 app.use(limiter);
 

@@ -75,21 +75,30 @@ const _allowedOrigins = [
 // pebbles-college-international-schoo-git-main-user.vercel.app, etc.)
 const _vercelPreviewPattern = /^https:\/\/pebbles-college-international-schoo[a-z0-9-]*\.vercel\.app$/;
 
-// The Admissions Portal is a separate Vercel project, so its hostnames do not
-// share the prefix above. Its requests arrive via a vercel.json rewrite, which
-// still forwards the browser's Origin header. Allow its deployment hostnames
-// (production alias + previews). The exact production origin should also be
-// pinned via ADMISSIONS_URL, which is added to the allowlist below.
-const _admissionsPreviewPattern = /^https:\/\/pebbles-admissions-portal[a-z0-9-]*\.vercel\.app$/;
-if (process.env.ADMISSIONS_URL) {
-  try { _allowedOrigins.push(new URL(process.env.ADMISSIONS_URL).origin); } catch { /* malformed — ignore */ }
+// The Admissions Portal is a separate Vercel project. Its origins are approved
+// EXACTLY, from configuration — never by hostname pattern, because anyone can
+// create a Vercel project with a similar name.
+//   ADMISSIONS_URL               stable Admissions Portal URL (its origin is used)
+//   ADMISSIONS_PREVIEW_ORIGINS   optional, comma-separated exact origins for
+//                                specific preview deployments, only where needed
+function _toOrigin(value) {
+  try {
+    const u = new URL(String(value).trim());
+    const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) return null;
+    return u.origin;
+  } catch { return null; }
+}
+for (const raw of [process.env.ADMISSIONS_URL, ...(process.env.ADMISSIONS_PREVIEW_ORIGINS || '').split(',')]) {
+  const origin = raw && _toOrigin(raw);
+  if (origin && !_allowedOrigins.includes(origin)) _allowedOrigins.push(origin);
 }
 
 app.use(cors({
   origin: (origin, cb) => {
     // Allow server-to-server requests (no origin), any explicitly listed origin,
     // or any Vercel preview deployment URL for this project.
-    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin) || _admissionsPreviewPattern.test(origin)) {
+    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin)) {
       return cb(null, true);
     }
     cb(new Error(`CORS: origin ${origin} not allowed`));
@@ -107,6 +116,8 @@ app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', authLimiter);
 app.use('/api/auth/register-parent', authLimiter);
 app.use('/api/auth/verify-email', authLimiter);
+app.use('/api/auth/complete-registration', authLimiter);
+app.use('/api/auth/check-verification-token', authLimiter);
 app.use('/api/auth/resend-verification', authLimiter);
 app.use(limiter);
 

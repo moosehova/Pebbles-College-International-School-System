@@ -14,6 +14,7 @@ const pool = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const { savePrivateFile, generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/storage');
 const { sendMail } = require('../utils/mailer');
+const { ADMISSION_DOC_TYPES } = require('../utils/docTypes');
 
 const ALLOWED_DOC_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
 const ALLOWED_DOC_MIMETYPES = ['application/pdf', 'image/jpeg', 'image/png'];
@@ -396,6 +397,11 @@ router.post('/:id/documents', (req, res) => {
       }
 
       const doc_type = req.body.doc_type || 'other';
+      if (!ADMISSION_DOC_TYPES.includes(doc_type)) {
+        return res.status(400).json({
+          error: `Unsupported document type. Accepted: ${ADMISSION_DOC_TYPES.join(', ')}`,
+        });
+      }
       const safeFilename = sanitizeFilename(req.file.originalname);
 
       // Save to storage. If this fails there is nothing to roll back in the DB.
@@ -409,7 +415,19 @@ router.post('/:id/documents', (req, res) => {
 
       // Transactional DB write: re-verify ownership/stage with FOR UPDATE,
       // insert the document record, and fulfil any matching open request atomically.
-      const client = await pool.connect();
+      let client;
+      try {
+        client = await pool.connect();
+      } catch (connectErr) {
+        console.error('[admissions-parent POST /:id/documents pool.connect]', connectErr);
+        await logStorageOrphan({
+          school_id: req.user.school_id, admission_id: req.params.id,
+          storage_path: storagePath, original_filename: safeFilename,
+          mime_type: req.file.mimetype, file_size: req.file.size,
+          error_detail: `pool.connect() failed: ${connectErr.message}`,
+        });
+        return res.status(500).json({ error: 'Upload failed' });
+      }
       try {
         await client.query('BEGIN');
 

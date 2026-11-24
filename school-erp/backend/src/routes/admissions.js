@@ -23,6 +23,8 @@ const VALID_STAGES = [
   'waitlisted', 'enrolment_pending', 'enrolled',
 ];
 
+const { ADMISSION_DOC_TYPES } = require('../utils/docTypes');
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function validationFail(res, errors) {
@@ -463,6 +465,12 @@ router.post('/:id/document-requests', authorize('admin', 'super_admin', 'admin_o
 
     const { doc_type, note } = req.body;
 
+    if (!ADMISSION_DOC_TYPES.includes(doc_type)) {
+      return res.status(400).json({
+        error: `Unsupported document type. Accepted: ${ADMISSION_DOC_TYPES.join(', ')}`,
+      });
+    }
+
     const existing = await pool.query(
       `SELECT id FROM admission_document_requests
        WHERE admission_id=$1 AND doc_type=$2 AND status='open'`,
@@ -483,6 +491,9 @@ router.post('/:id/document-requests', authorize('admin', 'super_admin', 'admin_o
     );
     res.status(201).json(r.rows[0]);
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'An open request for this document type already exists.' });
+    }
     console.error('[admissions POST /:id/document-requests]', err);
     res.status(500).json({ error: 'Server error' });
   }

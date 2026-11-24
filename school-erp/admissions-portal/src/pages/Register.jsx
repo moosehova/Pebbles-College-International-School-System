@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import AuthLayout from '../components/AuthLayout'
 import api from '../utils/api'
+import { classifyRegistrationError, isApiJson, ERROR_KIND } from '../utils/apiErrors'
 
 function EyeIcon({ open }) {
   return open
@@ -34,6 +35,7 @@ export default function Register() {
   const [error, setError]         = useState('')
   const [loading, setLoading]     = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [emailDelayed, setEmailDelayed] = useState(false)
 
   const navigate = useNavigate()
 
@@ -52,6 +54,7 @@ export default function Register() {
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) errs.email = 'Enter a valid email address.'
     if (!form.password)          errs.password   = 'Password is required.'
     else if (form.password.length < 8) errs.password = 'Password must be at least 8 characters.'
+    else if (form.password.length > 72) errs.password = 'Password must be 72 characters or fewer.'
     if (form.password && form.confirm !== form.password) errs.confirm = 'Passwords do not match.'
     return errs
   }
@@ -62,23 +65,30 @@ export default function Register() {
     const errs = validate()
     if (Object.keys(errs).length) { setFieldErrors(errs); return }
 
+    setFieldErrors({})
     setLoading(true)
     try {
-      await api.post('/auth/register-parent', {
+      const res = await api.post('/auth/register-parent', {
         first_name: form.first_name.trim(),
         last_name:  form.last_name.trim(),
         email:      form.email.trim().toLowerCase(),
         password:   form.password,
         phone:      form.phone.trim() || undefined,
       })
+      if (!isApiJson(res?.data)) {
+        // e.g. the host returned index.html for /api — not a real registration.
+        setError(classifyRegistrationError({ response: { status: 404, data: '' } }).message)
+        return
+      }
+      // Account exists, but the verification email could not be sent right now.
+      setEmailDelayed(res.data.emailSent === false)
       setSubmitted(true)
     } catch (err) {
-      const msg = err.response?.data?.error || ''
-      if (err.response?.status === 409) {
-        setError(msg || 'An account already exists with this email address.')
-      } else {
-        setError(msg || 'Registration failed. Please try again.')
+      const { kind, message, fieldErrors: serverFieldErrors } = classifyRegistrationError(err)
+      if (kind === ERROR_KIND.VALIDATION && Object.keys(serverFieldErrors).length) {
+        setFieldErrors(fe => ({ ...fe, ...serverFieldErrors }))
       }
+      setError(message)
     } finally {
       setLoading(false)
     }
@@ -90,13 +100,28 @@ export default function Register() {
         <div className="state-card">
           <div className="state-icon success">✉️</div>
           <h2>Check your email</h2>
-          <p>
-            We&apos;ve sent a verification link to <strong>{form.email}</strong>.
-            Click the link in the email to activate your account.
-          </p>
-          <p style={{ fontSize: '0.8375rem', marginBottom: '1.5rem' }}>
-            The link expires in 24 hours. Check your spam folder if you don&apos;t see it.
-          </p>
+          {emailDelayed ? (
+            <>
+              <p>
+                Your account for <strong>{form.email}</strong> has been created, but we
+                couldn&apos;t send the verification email just now.
+              </p>
+              <p style={{ fontSize: '0.8375rem', marginBottom: '1.5rem' }}>
+                You don&apos;t need to register again. Wait a few minutes, then use
+                &ldquo;Resend verification email&rdquo; below.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                We&apos;ve sent a verification link to <strong>{form.email}</strong>.
+                Click the link in the email to activate your account.
+              </p>
+              <p style={{ fontSize: '0.8375rem', marginBottom: '1.5rem' }}>
+                The link expires in 24 hours. Check your spam folder if you don&apos;t see it.
+              </p>
+            </>
+          )}
           <button className="btn btn-primary" onClick={() => navigate('/resend-verification', { state: { email: form.email } })}>
             Resend verification email
           </button>
@@ -172,12 +197,14 @@ export default function Register() {
           <input
             id="phone"
             type="tel"
-            className="form-input"
+            className={`form-input${fieldErrors.phone ? ' error' : ''}`}
             placeholder="+260 97 000 0000"
             value={form.phone}
             onChange={set('phone')}
             autoComplete="tel"
+            maxLength={20}
           />
+          {fieldErrors.phone && <p className="field-error">{fieldErrors.phone}</p>}
         </div>
 
         <div className="form-group">

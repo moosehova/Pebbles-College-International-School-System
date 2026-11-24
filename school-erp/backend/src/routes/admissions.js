@@ -9,6 +9,10 @@ const { generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/sto
 
 router.use(authenticate);
 
+// Format-only UUID regex — validator.js isUUID() rejects seeded UUIDs whose
+// variant nibble (4th group first hex) is not 8/9/a/b (RFC 4122 non-compliant).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Status → canonical stage mapping for the legacy approval flow.
 const STATUS_TO_STAGE = {
   approved:   'approved',
@@ -20,7 +24,9 @@ const STATUS_TO_STAGE = {
 const VALID_STAGES = [
   'submitted', 'under_review', 'documents_required', 'assessment_scheduled',
   'assessment_completed', 'decision_pending', 'approved', 'rejected',
-  'waitlisted', 'enrolment_pending', 'enrolled',
+  'waitlisted', 'enrolment_pending',
+  // 'enrolled' is intentionally excluded: only a successful enrolment transaction
+  // may set this stage. PATCH /stage cannot set it directly.
 ];
 
 const { ADMISSION_DOC_TYPES } = require('../utils/docTypes');
@@ -304,6 +310,7 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
     }
 
     let student = null;
+    let enrolledInClass = false;
     if (status === 'approved') {
       const seqRes = await client.query("SELECT nextval('student_number_seq')");
       const num = String(seqRes.rows[0].nextval).padStart(4, '0');
@@ -322,21 +329,43 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
       student = studentRes.rows[0];
 
       if (class_id) {
+        // Validate class belongs to this school
+        const classRes = await client.query(
+          'SELECT id, academic_year_id FROM classes WHERE id=$1 AND school_id=$2',
+          [class_id, req.user.school_id]
+        );
+        if (!classRes.rows[0]) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'Class not found or does not belong to this school.' });
+        }
+        const cls = classRes.rows[0];
+
+        // Require a current academic year — do not silently skip enrolment
         const yearRes = await client.query(
           'SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true',
           [req.user.school_id]
         );
-        const academicYearId = yearRes.rows[0]?.id ?? null;
-        if (academicYearId) {
-          const termRes = await client.query(
-            'SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true',
-            [academicYearId]
-          );
-          await client.query(
-            'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
-            [student.id, class_id, academicYearId, termRes.rows[0]?.id ?? null]
-          );
+        if (!yearRes.rows[0]) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'No current academic year. Cannot enrol without one.' });
         }
+        const academicYearId = yearRes.rows[0].id;
+
+        // Class must belong to this academic year (when class has academic_year_id set)
+        if (cls.academic_year_id && cls.academic_year_id !== academicYearId) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'Class does not belong to the current academic year.' });
+        }
+
+        const termRes = await client.query(
+          'SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true',
+          [academicYearId]
+        );
+        await client.query(
+          'INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id) VALUES ($1,$2,$3,$4)',
+          [student.id, class_id, academicYearId, termRes.rows[0]?.id ?? null]
+        );
+        enrolledInClass = true;
       }
 
       // Link to guardian record. Priority:
@@ -380,10 +409,47 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
           [parentId, student.id]
         );
       }
+
+      // Portal access verification for portal-submitted applications.
+      // Verifies user_id, school_id, role='parent', is_active=true.
+      // Does not create or modify credentials; logs a failure event if check fails.
+      // Contact-only guardian records (no parent_user_id) are not checked here.
+      if (admission.parent_user_id) {
+        const puRes = await client.query(
+          'SELECT id, school_id, role, is_active FROM users WHERE id=$1',
+          [admission.parent_user_id]
+        );
+        const pu = puRes.rows[0];
+        const portalOk = pu &&
+                         pu.school_id === req.user.school_id &&
+                         pu.role === 'parent' &&
+                         pu.is_active === true;
+        if (!portalOk) {
+          await client.query(
+            `INSERT INTO admission_activity
+               (school_id, admission_id, action, actor_id, actor_role, metadata)
+             VALUES ($1,$2,'portal_access_check_failed',$3,$4,$5)`,
+            [
+              req.user.school_id, req.params.id,
+              req.user.id, req.user.role,
+              JSON.stringify({
+                parent_user_id: admission.parent_user_id,
+                found: !!pu,
+                role: pu?.role ?? null,
+                is_active: pu?.is_active ?? null,
+                school_match: pu ? pu.school_id === req.user.school_id : null,
+              }),
+            ]
+          );
+        }
+      }
     }
 
     // Map status to its canonical stage and update both fields atomically.
-    const newStage = STATUS_TO_STAGE[status] || admission.stage;
+    // Approved: enrolled when class was placed in this transaction, enrolment_pending otherwise.
+    const newStage = status === 'approved'
+      ? (enrolledInClass ? 'enrolled' : 'enrolment_pending')
+      : (STATUS_TO_STAGE[status] || admission.stage);
     const result = await client.query(
       `UPDATE admissions
        SET status=$1, stage=$2, notes=$3, reviewed_by=$4, reviewed_at=NOW(),
@@ -515,6 +581,165 @@ router.patch('/:id/document-requests/:reqId/cancel', authorize('admin', 'super_a
   } catch (err) {
     console.error('[admissions PATCH /:id/document-requests/:reqId/cancel]', err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── POST /:id/enrol — assign class and complete enrolment ───────────────────
+// Transitions an approved or enrolment_pending admission to enrolled.
+// Validates class ownership, academic-year ownership, class-to-year consistency,
+// and term-to-year consistency. Protects against concurrent and repeated calls
+// via FOR UPDATE row locking and ON CONFLICT on the enrollments unique index.
+
+router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('class_id').matches(UUID_RE).withMessage('class_id must be a valid UUID'),
+  body('academic_year_id').optional().matches(UUID_RE).withMessage('academic_year_id must be a valid UUID'),
+  body('term_id').optional().matches(UUID_RE).withMessage('term_id must be a valid UUID'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { class_id, academic_year_id: reqYearId, term_id: reqTermId } = req.body;
+
+    // Lock the admission row to prevent concurrent enrolment attempts
+    const admRes = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const admission = admRes.rows[0];
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found' });
+    }
+
+    // Only approved or enrolment_pending admissions may be enrolled
+    if (!['approved', 'enrolment_pending'].includes(admission.stage)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: `Enrolment requires stage "approved" or "enrolment_pending" (current: "${admission.stage}").`,
+      });
+    }
+
+    // Student must already exist from the approval step
+    if (!admission.student_id) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'No student record found for this admission.' });
+    }
+
+    // Validate class belongs to this school
+    const classRes = await client.query(
+      'SELECT id, academic_year_id FROM classes WHERE id=$1 AND school_id=$2',
+      [class_id, req.user.school_id]
+    );
+    if (!classRes.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Class not found or does not belong to this school.' });
+    }
+    const cls = classRes.rows[0];
+
+    // Resolve academic year
+    let academicYearId = reqYearId || null;
+    if (academicYearId) {
+      const ayRes = await client.query(
+        'SELECT id FROM academic_years WHERE id=$1 AND school_id=$2',
+        [academicYearId, req.user.school_id]
+      );
+      if (!ayRes.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Academic year not found or does not belong to this school.' });
+      }
+    } else {
+      const ayRes = await client.query(
+        'SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true',
+        [req.user.school_id]
+      );
+      if (!ayRes.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'No current academic year. Provide academic_year_id explicitly.' });
+      }
+      academicYearId = ayRes.rows[0].id;
+    }
+
+    // Class must belong to the resolved academic year (when class has academic_year_id set)
+    if (cls.academic_year_id && cls.academic_year_id !== academicYearId) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Class does not belong to the specified academic year.' });
+    }
+
+    // Resolve term
+    let termId = reqTermId || null;
+    if (termId) {
+      // Validate supplied term belongs to the resolved academic year
+      const termRes = await client.query(
+        'SELECT id FROM terms WHERE id=$1 AND academic_year_id=$2',
+        [termId, academicYearId]
+      );
+      if (!termRes.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Term does not belong to the specified academic year.' });
+      }
+    } else {
+      const termRes = await client.query(
+        'SELECT id FROM terms WHERE academic_year_id=$1 AND is_current=true',
+        [academicYearId]
+      );
+      termId = termRes.rows[0]?.id ?? null;
+    }
+
+    // Insert enrollment — ON CONFLICT DO NOTHING handles duplicate/concurrent attempts
+    const enrRes = await client.query(
+      `INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (student_id, class_id, academic_year_id) DO NOTHING
+       RETURNING id`,
+      [admission.student_id, class_id, academicYearId, termId]
+    );
+    if (enrRes.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Student is already enrolled in this class for the specified academic year.' });
+    }
+
+    // Transition stage to enrolled
+    const updRes = await client.query(
+      `UPDATE admissions SET stage='enrolled', reviewed_by=$1, reviewed_at=NOW()
+       WHERE id=$2 AND school_id=$3 RETURNING *`,
+      [req.user.id, req.params.id, req.user.school_id]
+    );
+
+    await client.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, metadata)
+       VALUES ($1,$2,'enrolled',$3,$4,$5)`,
+      [
+        req.user.school_id, req.params.id,
+        req.user.id, req.user.role,
+        JSON.stringify({
+          class_id,
+          academic_year_id: academicYearId,
+          term_id: termId,
+          enrollment_id: enrRes.rows[0].id,
+        }),
+      ]
+    );
+
+    await client.query('COMMIT');
+
+    logAudit(req, {
+      action: 'enrolled', entityType: 'admission', entityId: req.params.id,
+      entityLabel: `${admission.first_name} ${admission.last_name}`,
+      before: { stage: admission.stage },
+      after: { stage: 'enrolled', class_id, academic_year_id: academicYearId },
+    });
+
+    res.status(201).json({ ...updRes.rows[0], enrollment_id: enrRes.rows[0].id });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions POST /:id/enrol]', err.message, err.detail || '');
+    res.status(500).json({ error: err.detail || err.message || 'Server error' });
+  } finally {
+    client.release();
   }
 });
 

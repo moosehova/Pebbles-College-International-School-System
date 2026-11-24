@@ -130,7 +130,8 @@ describe('approval integrity — single student creation', () => {
 
     const admission = await getAdmissionRow(admissionId);
     expect(admission.status).toBe('approved');
-    expect(admission.stage).toBe('approved');
+    // Phase 2.5C: approval without class_id sets stage to enrolment_pending
+    expect(admission.stage).toBe('enrolment_pending');
   });
 });
 
@@ -177,8 +178,8 @@ describe('approval integrity — enrollment rollback (FK violation)', () => {
     // hit the FK constraint, and ROLLBACK the entire transaction.
     const res = await approveApplication(admissionId, { class_id: nonExistentClassId });
 
-    // Route must return 500 (the FK violation propagates as an internal error)
-    expect(res.status).toBe(500);
+    // Phase 2.5C: class ownership check runs before INSERT, so unknown class → 400 not 500
+    expect(res.status).toBe(400);
 
     // ── DB assertions: prove nothing was committed ──
     const admission = await getAdmissionRow(admissionId);
@@ -373,9 +374,9 @@ describe('approval integrity — duplicate prevention', () => {
     // admission.student_id is set
     expect(admission.student_id).toBeTruthy();
 
-    // status and stage are approved
+    // Phase 2.5C: concurrent approval without class_id → enrolment_pending
     expect(admission.status).toBe('approved');
-    expect(admission.stage).toBe('approved');
+    expect(admission.stage).toBe('enrolment_pending');
 
     // exactly one student record
     const sr = await pool.query(
@@ -476,7 +477,8 @@ describe('approval integrity — approval with class assignment', () => {
     const admission = await getAdmissionRow(admissionId);
     expect(admission.student_id).toBeTruthy();
     expect(admission.status).toBe('approved');
-    expect(admission.stage).toBe('approved');
+    // Phase 2.5C: approval with class_id creates enrollment → stage is 'enrolled'
+    expect(admission.stage).toBe('enrolled');
 
     // Exactly one student
     const sr = await pool.query('SELECT id FROM students WHERE id = $1', [admission.student_id]);

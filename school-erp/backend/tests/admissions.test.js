@@ -395,7 +395,7 @@ describe('admissions — approval and student creation', () => {
       .send({ status: 'approved', notes: 'Welcome to Pebbles College!' });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('approved');
-    expect(res.body.stage).toBe('approved');     // stage updated consistently
+    expect(res.body.stage).toBe('enrolment_pending'); // Phase 2.5C: no class_id → enrolment_pending
     expect(res.body.student).toBeTruthy();
     expect(res.body.student.student_number).toMatch(/^STU-\d{4}-\d{4}$/);
     createdStudentId = res.body.student.id;
@@ -407,7 +407,7 @@ describe('admissions — approval and student creation', () => {
       [approvedAdmissionId]
     );
     expect(r.rows[0].status).toBe('approved');
-    expect(r.rows[0].stage).toBe('approved');
+    expect(r.rows[0].stage).toBe('enrolment_pending'); // Phase 2.5C: no class_id → enrolment_pending
   });
 
   test('approving the same application a second time returns 409', async () => {

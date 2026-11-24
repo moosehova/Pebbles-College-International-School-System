@@ -2,8 +2,11 @@
 // Removes all demo data, keeps only super_admin accounts.
 require('dotenv').config();
 const { Client } = require('pg');
+const { assertExpectedDatabaseHost } = require('../src/config/dbGuard');
 
 async function main() {
+  // Destructive: fail closed BEFORE connecting if EXPECTED_DATABASE_HOST is set and differs.
+  assertExpectedDatabaseHost();
   const client = new Client({
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },

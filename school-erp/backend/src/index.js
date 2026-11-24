@@ -75,11 +75,21 @@ const _allowedOrigins = [
 // pebbles-college-international-schoo-git-main-user.vercel.app, etc.)
 const _vercelPreviewPattern = /^https:\/\/pebbles-college-international-schoo[a-z0-9-]*\.vercel\.app$/;
 
+// The Admissions Portal is a separate Vercel project, so its hostnames do not
+// share the prefix above. Its requests arrive via a vercel.json rewrite, which
+// still forwards the browser's Origin header. Allow its deployment hostnames
+// (production alias + previews). The exact production origin should also be
+// pinned via ADMISSIONS_URL, which is added to the allowlist below.
+const _admissionsPreviewPattern = /^https:\/\/pebbles-admissions-portal[a-z0-9-]*\.vercel\.app$/;
+if (process.env.ADMISSIONS_URL) {
+  try { _allowedOrigins.push(new URL(process.env.ADMISSIONS_URL).origin); } catch { /* malformed — ignore */ }
+}
+
 app.use(cors({
   origin: (origin, cb) => {
     // Allow server-to-server requests (no origin), any explicitly listed origin,
     // or any Vercel preview deployment URL for this project.
-    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin)) {
+    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin) || _admissionsPreviewPattern.test(origin)) {
       return cb(null, true);
     }
     cb(new Error(`CORS: origin ${origin} not allowed`));

@@ -154,26 +154,29 @@ BEGIN
 END$$;
 
 -- admission_documents: existed before Phase 2.5A — check for legacy violations
--- before applying. Raises a NOTICE (not an exception) so the migration still
--- completes; a DBA must clean up legacy rows and re-run to add the constraint.
+-- before applying. Fails transactionally if unsupported values are present so
+-- the migration stays pending and retries on next startup; a DBA must fix the
+-- offending rows first, then re-run.
 DO $$
 DECLARE
-  v_count INTEGER;
+  v_count  INTEGER;
+  v_values TEXT;
 BEGIN
-  SELECT COUNT(*) INTO v_count
-  FROM admission_documents
-  WHERE doc_type NOT IN (
+  SELECT COUNT(*), STRING_AGG(DISTINCT doc_type, ', ' ORDER BY doc_type)
+  INTO   v_count, v_values
+  FROM   admission_documents
+  WHERE  doc_type NOT IN (
     'birth_certificate','passport','national_id','school_report',
     'immunization_record','guardian_id','utility_bill',
     'recommendation_letter','other'
   );
 
   IF v_count > 0 THEN
-    RAISE NOTICE
-      'Phase 2.5A corrections: % admission_documents row(s) have a doc_type '
-      'outside the canonical allowlist. The adoc_doc_type_check constraint '
-      'has NOT been applied. Update those rows and re-run this migration.',
-      v_count;
+    RAISE EXCEPTION
+      'Phase 2.5A corrections BLOCKED: % admission_documents row(s) have '
+      'unsupported doc_type values: [%]. Fix or remove these rows and '
+      're-run this migration.',
+      v_count, v_values;
   ELSE
     IF NOT EXISTS (
       SELECT 1 FROM pg_constraint WHERE conname = 'adoc_doc_type_check'

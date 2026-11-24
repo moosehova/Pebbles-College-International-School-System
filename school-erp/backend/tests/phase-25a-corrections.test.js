@@ -150,35 +150,54 @@ describe('Phase 2.5A corrections — 2. Concurrent duplicate requests', () => {
 // 3. Cross-school composite FK integrity (DB-level)
 // ═══════════════════════════════════════════════════════════════════════════════
 describe('Phase 2.5A corrections — 3. Cross-school composite FK integrity', () => {
-  // A well-formed UUID that belongs to no admission in this school
+  // A well-formed UUID that does not belong to any admission in this school
   const ALIEN_ADMISSION_ID = '00000000-0000-0000-0000-000000000001';
-  const FAKE_SCHOOL_ID     = '00000000-0000-0000-0000-00000000sch1';
+  // A real second school inserted in beforeAll so the simple school_id FK passes
+  // and the composite tenant FK (school_id, admission_id) is proven responsible.
+  let fakeSchoolId;
 
-  test('DB rejects admission_document_requests row with mismatched school_id', async () => {
+  beforeAll(async () => {
+    const r = await pool.query(
+      `INSERT INTO schools (name) VALUES ($1) RETURNING id`,
+      ['Alien School (phase-25a-corrections test)']
+    );
+    fakeSchoolId = r.rows[0].id;
+  }, 10000);
+
+  afterAll(async () => {
+    if (fakeSchoolId) {
+      await pool.query('DELETE FROM schools WHERE id = $1', [fakeSchoolId]);
+    }
+  }, 10000);
+
+  test('DB rejects admission_document_requests row with mismatched school_id (23503 fk_adr_school_admission)', async () => {
+    // fakeSchoolId exists in schools → simple FK passes.
+    // testAdmissionId exists in admissions but belongs to a different school_id.
     // The composite FK (school_id, admission_id) → admissions(school_id, id)
-    // must prevent inserting a request where school_id != admission.school_id.
+    // must be the reason for rejection: code 23503, constraint fk_adr_school_admission.
     await expect(
       pool.query(
         `INSERT INTO admission_document_requests
            (school_id, admission_id, doc_type, requested_by)
          VALUES ($1, $2, 'national_id',
            (SELECT id FROM users WHERE email='admin@pebblescollege.edu.zm' LIMIT 1))`,
-        [FAKE_SCHOOL_ID, testAdmissionId]
+        [fakeSchoolId, testAdmissionId]
       )
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: '23503', constraint: 'fk_adr_school_admission' });
   });
 
-  test('DB rejects admission_documents row with mismatched school_id', async () => {
-    // The composite FK (school_id, admission_id) → admissions(school_id, id)
-    // must prevent inserting a document where school_id != admission.school_id.
+  test('DB rejects admission_documents row with mismatched school_id (23503 fk_adoc_school_admission)', async () => {
+    // Same pattern: fakeSchoolId exists in schools, testAdmissionId exists in
+    // admissions, but the pair (fakeSchoolId, testAdmissionId) does not exist in
+    // admissions — composite FK fk_adoc_school_admission must reject with 23503.
     await expect(
       pool.query(
         `INSERT INTO admission_documents
            (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path)
-         VALUES ($1, $2, $3, 'other', 'test.pdf', 'private-admissions/fake/test.pdf')`,
-        [FAKE_SCHOOL_ID, testAdmissionId, userId1]
+         VALUES ($1, $2, $3, 'other', 'test.pdf', 'private-admissions/fake-school-test/test.pdf')`,
+        [fakeSchoolId, testAdmissionId, userId1]
       )
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: '23503', constraint: 'fk_adoc_school_admission' });
   });
 
   test('application-level: staff cannot access an admission from a different school', async () => {

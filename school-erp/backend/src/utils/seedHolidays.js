@@ -1,4 +1,5 @@
 const pool = require('../config/database');
+const { runtimeMigrationsEnabled } = require('../config/runtimeFlags');
 
 function easterDate(y) {
   const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25);
@@ -35,6 +36,11 @@ function holidaysForYear(year) {
 }
 
 async function seedHolidays() {
+  // Startup write: never runs when runtime startup writes are disabled.
+  if (!runtimeMigrationsEnabled()) {
+    console.log('[seedHolidays] RUNTIME_MIGRATIONS=off — skipping startup seeding.');
+    return;
+  }
   try {
     const schools = await pool.query('SELECT id FROM schools');
     if (!schools.rows.length) return;

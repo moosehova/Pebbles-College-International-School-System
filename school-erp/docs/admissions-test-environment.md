@@ -3,16 +3,18 @@
 Code under test: branch `admissions-v1-prototype`. Pin the exact commit when deploying and record it.
 Nothing here touches the shared school backend, its database, `main`, the Parent Portal or the public website.
 
-**Status:** documentation only. No project, database, deployment or migration has been created or run.
+**Status:** safeguards A1/A2 implemented in code and tested locally. No Vercel project, database, Firebase project, deployment or migration has been created or run against any real environment.
 
-## 0. Open approval items (must be decided before infrastructure is created)
+## 0. Safeguards (approved and implemented)
 
-| # | Item | Why | Default if not approved |
-|---|------|-----|--------------------------|
-| A1 | Add env flag `CORS_ALLOW_SCHOOL_DEFAULTS` (default `true` = unchanged behaviour) | Lets the test backend drop the school-wide Vercel wildcard and the hard-coded production origins (section 3) | Test backend keeps trusting every origin the wildcard matches |
-| A2 | Add env guards `EXPECTED_DATABASE_HOST` and `RUNTIME_MIGRATIONS=off` (defaults unchanged) | Makes "first request cannot migrate the wrong database" enforced by code, not only by procedure (section 5) | Procedure-only guarantee (section 5.2) |
+| # | Safeguard | Default | Test backend setting |
+|---|-----------|---------|----------------------|
+| A1 | `CORS_ALLOW_SCHOOL_DEFAULTS` (`src/config/cors.js`) | `true` — behaviour identical to before | `false` |
+| A2a | `EXPECTED_DATABASE_HOST` (`src/config/dbGuard.js`) | unset — not enforced (legacy) | the verified test database host |
+| A2b | `RUNTIME_MIGRATIONS` (`src/config/runtimeFlags.js`) | unset — runs at startup (legacy) | `off` |
+| A2c | `npm run migrate:test-db` (`scripts/migrate-test-database.js`) | n/a | the only way the test database is migrated |
 
-Both are small, backward-compatible code changes to shared backend files. They are **not** made yet.
+Defaults leave the shared production backend's behaviour unchanged. Tests: `cors-school-defaults*.test.js`, `db-guard.test.js`, `runtime-migrations-off.test.js`, `migrate-test-database.test.js`.
 
 ## 1. Isolation boundaries (all must hold before anything is deployed)
 
@@ -77,10 +79,10 @@ Permits any `https://<label>.vercel.app` whose label **starts with** `pebbles-co
 - Because CORS is `credentials: true`, any page on a matched hostname can make credentialed calls. `/auth/me` returns the CSRF token in its JSON body, so a malicious matching origin could read it and then perform cookie-authenticated state changes. Vercel project hostnames are first-come, so this is exploitable by anyone who can register a free matching name.
 - This is a **pre-existing exposure of the shared backend as well**, independent of this work. It is out of scope to change here; it should be raised separately (replace the pattern with exact origins).
 
-**Recommendation**
-1. Test backend (needs approval A1): set `CORS_ALLOW_SCHOOL_DEFAULTS=false`. Then only `FRONTEND_URL`, `ADMISSIONS_URL` and `ADMISSIONS_PREVIEW_ORIGINS` are allowed — no wildcard, no hard-coded production domains. Default stays `true`, so the shared backend and every existing school origin behave exactly as today.
-2. Until A1 is approved the test backend inherits the wildcard. If proceeding anyway, accept it explicitly: the test database holds only fake data and credentials are separate, but treat the test backend URL as not hardened.
-3. Test CORS with the checklist in section 9 either way.
+**Resolution (implemented, A1).** `CORS_ALLOW_SCHOOL_DEFAULTS` accepts `true/false/1/0/yes/no/on/off` (case-insensitive); unset or empty means `true`; any other value is a startup error (a security flag is never guessed).
+- `true` (default): exactly the previous behaviour — raw `FRONTEND_URL` entries (or `http://localhost:5173`), the hard-coded school origins, the school Vercel pattern, plus the exact Admissions origins. Existing school origins are not affected.
+- `false` (test backend): **only** exact origins from `FRONTEND_URL` (https, or http for localhost), `ADMISSIONS_URL` and `ADMISSIONS_PREVIEW_ORIGINS` are accepted. No wildcard, no hard-coded production domains, no localhost defaults. Invalid `FRONTEND_URL` entries are reported in the log, not silently dropped. If nothing is configured every browser origin is refused (logged). Requests with no `Origin` header (server-to-server) are still allowed in both modes.
+- The shared backend's wildcard exposure is unchanged and out of scope here; raise it separately.
 
 ## 4. Demo / seeded accounts — safe disablement (tested)
 
@@ -109,36 +111,53 @@ Check the printed host/db is the test database **before** trusting the result. T
 
 Verification (all must hold; all were observed in a local rehearsal): `SELECT email,role,is_active,left(password_hash,4) FROM users` shows the demo admin inactive with `!dis…` and exactly one active test staff user; login with `Admin@1234` → 401 for both accounts; random password → 200 for the staff account; `POST /api/auth/demo-login` → 404.
 
-## 5. Migration startup behaviour — guaranteeing the first request cannot migrate the wrong database
+## 5. Migration startup behaviour and the database guard
 
-Facts (verified in `src/index.js`, `src/utils/runMigrations.js`, `scripts/deploy-setup.js`):
-- On a serverless cold start, `index.js` calls `startMigrations()` and `seedHolidays()` **unconditionally** against whatever `DATABASE_URL` is set. `startMigrations` applies every unapplied file in `MIGRATION_FILES` (16 files). `seedHolidays` also writes (idempotent calendar rows).
-- There is **no environment, host or flag gate** in the code today.
-- If `DATABASE_URL` is unset, `pg` falls back to `localhost:5432`, which does not exist on Vercel — the backend simply cannot reach any database.
-- When all 16 files are already in `schema_migrations`, the migration runner applies nothing (observed: second run is a no-op).
-- Build step: `VERCEL_ENV=production` ⇒ read-only check that fails the build if any migration is pending; `preview` ⇒ skips all DB work; anything else fails closed.
+### 5.1 What the code now enforces (A2)
+- **`EXPECTED_DATABASE_HOST`** — comma-separated exact hostnames (bare hostnames only: a URL, credentials, port or path is rejected without echoing it). When set, the hostname parsed from `DATABASE_URL` must equal one entry (case-insensitive). Otherwise `config/database.js` throws **while loading, before any `pg.Pool` exists**, so the app cannot start, migrate or seed. A missing or unparseable `DATABASE_URL` while the variable is set also fails closed. The same check runs in `scripts/migrate.js`, `scripts/deploy-setup.js` (production build check) and `scripts/run-migrations.js`. There is **no bypass flag**. Unset = not enforced, which is only acceptable for the legacy/shared setup — the test project must set it. Pooled (`-pooler`) and direct Neon hostnames differ; list both or set the host of the URL actually in use.
+- **`RUNTIME_MIGRATIONS=off`** — `startMigrations()` returns immediately and `seedHolidays()` returns immediately: **no connection, no query** at startup or cold start. Both functions check the flag themselves, so no caller can bypass it. Any other value than on/off is a startup error.
+- **Startup-write inventory (reviewed).** The only database writes the app performs on its own at load are (1) the migration runner (`CREATE TABLE IF NOT EXISTS schema_migrations` + each pending file) and (2) `seedHolidays` (`INSERT INTO calendar_events`). Everything else at load is in-memory (a pruning timer in `routes/public.js`, a payment-sandbox timer that only fires when invoked) or non-writing (Firebase client init). Both writers are gated by the flag.
 
-### 5.1 Procedure (works with today's code; mandatory regardless of A2)
-1. Create the Vercel project with **no `DATABASE_URL`** (and no other database variable). Set the project's **Production Branch** to `admissions-v1-prototype` so builds run in Production scope and execute the read-only pending-migration check.
-2. Create the database; record host and database name. Confirm the host differs from the production host (the production endpoint host is the `NEON_EXPECTED_HOST` value configured for the production migration workflow; ask the owner for it and compare — never guess).
-3. From a trusted machine with `DATABASE_URL` set to the test database only, run `node scripts/migrate.js`, then `node scripts/run-migrations.js`, then the section 4 rotation. Confirm `SELECT count(*) FROM schema_migrations` = **16** and `VERCEL_ENV=production node scripts/deploy-setup.js` prints "All migrations are applied".
-4. Only now add `DATABASE_URL` to the Vercel project — scoped to the **single environment** used by the branch deployment, and **not** to any other project. Never copy it to another project or use "shared environment variables".
-5. Deploy the pinned commit. The Production-scope build re-checks 16/16 read-only; the first request then finds nothing pending.
-6. Prove it: `SELECT count(*), max(applied_at) FROM schema_migrations` before the first request and after — identical.
+### 5.2 The deliberate migration command
+```bash
+cd school-erp/backend
+# dry run — read-only: verifies the host, reports database name and pending migrations
+EXPECTED_DATABASE_HOST=<test-db-host> DATABASE_URL=<test-db-url> npm run migrate:test-db
+# apply — requires the flag AND the host typed again
+EXPECTED_DATABASE_HOST=<test-db-host> DATABASE_URL=<test-db-url> \
+  npm run migrate:test-db -- --apply --confirm-host=<test-db-host>
+```
+Contract: `EXPECTED_DATABASE_HOST` is **required** (missing ⇒ refuse); mismatch ⇒ exit non-zero **before any connection**; `--apply` without a matching typed `--confirm-host` ⇒ refuse; apply runs `schema.sql` (`scripts/migrate.js`) then every runtime migration (independent of `RUNTIME_MIGRATIONS`, which only governs app startup), then verifies all 16 are recorded; it never seeds demo data, truncates or rotates credentials. Tests prove a mismatch leaves a scratch database with zero tables.
 
-### 5.2 Why this is a guarantee, and its limits
-The runtime can only reach the database named in the project's `DATABASE_URL`; by steps 1–4 that value is set only after the database is verified and fully migrated, so a cold start has nothing to apply. The limit is that this is **procedural**: a later mistaken edit of `DATABASE_URL` would let cold-start migrations run on that database.
+### 5.3 Mandatory procedure
+1. Create the Vercel project with **no `DATABASE_URL`**. Set its Production Branch to `admissions-v1-prototype` so builds run the read-only pending-migration check.
+2. Create the database; record host and database name. Compare the host with production's (`NEON_EXPECTED_HOST` of the production migration workflow — ask the owner; never guess).
+3. From a trusted machine run the dry run, then `--apply --confirm-host=…` (5.2). Confirm `SELECT count(*) FROM schema_migrations` = 16.
+4. Run the section 4 demo-admin rotation (still before the backend can reach the database).
+5. Only now add to the Vercel project, scoped to the single environment used: `DATABASE_URL`, `EXPECTED_DATABASE_HOST` (same host), `RUNTIME_MIGRATIONS=off`, `CORS_ALLOW_SCHOOL_DEFAULTS=false`. Never add `DATABASE_URL` to any other project or a shared variable group.
+6. Deploy the pinned commit. Verify `schema_migrations` count and `max(applied_at)` are unchanged after the first request.
 
-### 5.3 Code-enforced hardening (needs approval A2; not made)
-Backward-compatible, off by default: `EXPECTED_DATABASE_HOST` (refuse to create the connection pool if the `DATABASE_URL` host differs) and `RUNTIME_MIGRATIONS=off` (skip cold-start migrations; `seedHolidays` skipped too). The test project would set both. Add a unit test for each.
+### 5.4 Residual limits
+Operator scripts outside this path that open their own database client (`truncate-all.js`, `reset-pebbles-demo.js`, `seed-*.js`, `fix-demo-emails.js`, `migrate-demo-gaps.js`, …) are **not** host-guarded. They only run via `deploy-setup.js` in a development scope or by hand, never in Vercel Production/Preview builds. Do not run them against the test database.
 
 ## 6. Backend environment variables (names only; set on the NEW project only)
-Required: `DATABASE_URL`, `JWT_SECRET` (new, ≥48 random bytes), `NODE_ENV=production`, `ADMISSIONS_URL`.
+Required: `DATABASE_URL`, `EXPECTED_DATABASE_HOST`, `JWT_SECRET` (new, ≥48 random bytes), `NODE_ENV=production`, `ADMISSIONS_URL`, `RUNTIME_MIGRATIONS=off`, `CORS_ALLOW_SCHOOL_DEFAULTS=false`.
 Conditionally: `FRONTEND_URL` (only if a test ERP frontend exists), `ADMISSIONS_PREVIEW_ORIGINS`, `JWT_EXPIRES_IN`, `MAIL_FROM`.
-Storage (all four, from a TEST Firebase project): `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`. Without them uploads use the local filesystem, which is read-only on Vercel, so document uploads fail with 500.
-After approvals: `CORS_ALLOW_SCHOOL_DEFAULTS=false`, `EXPECTED_DATABASE_HOST`, `RUNTIME_MIGRATIONS=off`.
 Leave UNSET: `DEMO_MODE`, `TRUNCATE_DEMO`, `PARENT_PORTAL_URL`, `RESEND_API_KEY`, `SMTP_*`, `LENCO_*`, `TWILIO_*`, `META_WHATSAPP_*`.
 Not used by the code: `CSRF_SECRET` — CSRF is a random double-submit cookie token; there is no secret.
+
+### 6.1 Firebase test storage (separate project — to be provided by the owner)
+Four variables, all from a **dedicated Firebase test project** and a **private test bucket** (never the production project, never a bucket in it):
+
+| Variable | Content |
+|---|---|
+| `FIREBASE_PROJECT_ID` | the TEST project's id |
+| `FIREBASE_CLIENT_EMAIL` | a service-account email belonging to the test project |
+| `FIREBASE_PRIVATE_KEY` | that service account's private key (literal `\n` escapes) |
+| `FIREBASE_STORAGE_BUCKET` | the test bucket name |
+
+Rules: set them directly in the new Vercel project (the values never go through chat or the repo); the service account must have access to the test bucket only; the bucket must not be public (Admissions documents are stored private and served by short-lived signed URL only). Before use, compare the project id and bucket against the production Firebase values with the owner and record the comparison.
+**Until the isolated Firebase project exists, document-upload testing stays BLOCKED.** Do not set any `FIREBASE_*` value, and do not try a fallback: with none set the app uses local disk, which is read-only on Vercel, so uploads fail with HTTP 500 — an acceptable "blocked" state. There is no code path that selects production storage unless production credentials are supplied.
 
 ## 7. Email inspection
 With no provider configured the mailer logs the message, including the verification link, to the test backend's Vercel runtime logs. Use only `@test.internal` addresses. The runtime logs therefore contain live test tokens — fine for fake accounts; do not reuse this setup with real addresses.
@@ -147,8 +166,9 @@ With no provider configured the mailer logs the message, including the verificat
 The Admissions `vercel.json` rewrites `/api/*` to a backend URL. Point it at the TEST backend URL (one-line change) only once that URL exists, and never at the shared backend. Keep Vercel Authentication enabled on the preview. `VITE_API_URL` stays unset.
 
 ## 9. Verification checklist
-- `GET /health`; DB connectivity; `schema_migrations` = 16 before and after first request.
-- CORS preflight: allowed for the exact Admissions origin(s); refused for any other origin, a look-alike, an `http` downgrade, and (once A1 applies) a school-pattern hostname; no-Origin requests still work.
+- `GET /health`; DB connectivity; `schema_migrations` = 16 before and after first request; app logs show `RUNTIME_MIGRATIONS=off — skipping`.
+- Guard: deploying with a deliberately wrong `EXPECTED_DATABASE_HOST` on a throwaway deployment must fail at load (never test this against a database you care about — the failure happens before any connection).
+- CORS preflight: allowed for the exact Admissions origin(s); refused for any other origin, a look-alike, an `http` downgrade, and (once A1 applies) a school-pattern hostname and a hard-coded school domain (with `CORS_ALLOW_SCHOOL_DEFAULTS=false`); no-Origin requests still work.
 - Demo controls: old admin password → 401; `demo-login` → 404.
 - Register → inactive in DB → link in logs → set password → login → refresh → logout/login.
 - Application draft/save/refresh/submit; upload (private storage path, signed URL only).

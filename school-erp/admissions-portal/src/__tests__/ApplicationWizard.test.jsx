@@ -843,15 +843,15 @@ describe('Download — Firebase signed-URL success', () => {
   it('falls back to anchor click when popup is blocked (window.open returns null)', async () => {
     vi.spyOn(window, 'open').mockReturnValue(null) // popup blocked
 
-    // Capture every <a> element created so we can verify the fallback anchor
-    // was constructed with the signed URL and had click() called on it.
-    let anchorClickedWith = null
+    // Capture the fallback anchor when click() fires so we can assert on its
+    // href, target, and rel attributes as they were set at the moment of click.
+    let clickedAnchor = null
     const origCreateElement = document.createElement.bind(document)
     vi.spyOn(document, 'createElement').mockImplementation(tag => {
       const el = origCreateElement(tag)
       if (tag === 'a') {
         Object.defineProperty(el, 'click', {
-          value: vi.fn(() => { anchorClickedWith = el.href }),
+          value: vi.fn(() => { clickedAnchor = el }),
           configurable: true,
           writable: true,
         })
@@ -878,10 +878,11 @@ describe('Download — Firebase signed-URL success', () => {
     await screen.findByRole('button', { name: /download/i })
     await user.click(screen.getByRole('button', { name: /download/i }))
 
-    // Fallback anchor must be created and clicked with the signed URL
-    await waitFor(() =>
-      expect(anchorClickedWith).toBe('https://storage.googleapis.com/signed?tok=xyz')
-    )
+    // Fallback anchor must be created and clicked; verify URL, target, and rel
+    await waitFor(() => expect(clickedAnchor).not.toBeNull())
+    expect(clickedAnchor.href).toBe('https://storage.googleapis.com/signed?tok=xyz')
+    expect(clickedAnchor.target).toBe('_blank')
+    expect(clickedAnchor.rel).toBe('noopener noreferrer')
     expect(screen.queryByText(/download failed/i)).not.toBeInTheDocument()
 
     window.open.mockRestore()

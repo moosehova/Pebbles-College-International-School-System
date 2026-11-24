@@ -1698,6 +1698,16 @@ describe('Phase 2.5B — 25. Multi-page unreferenced detection and cursor proven
   let mpUnrefLocalPath = null;
   let mpUnrefStoragePath = null;
 
+  // School B state: genuine cross-school cursor provenance test
+  let mpSchoolBId = null;
+  let mpSchoolBAdminUserId = null;
+  let mpSchoolBParentId = null;
+  let mpSchoolBAdmissionId = null;
+  let mpSchoolBAdminToken = null;
+  let mpSchoolBDocIds = [];
+  let mpSchoolBSessionId = null;
+  let mpSchoolBCursorNext = null;
+
   beforeAll(async () => {
     reconRoute._setMaxDocsForTest(MP_LIMIT);
 
@@ -1722,10 +1732,84 @@ describe('Phase 2.5B — 25. Multi-page unreferenced detection and cursor proven
     mpUnrefLocalPath  = path.join(storageBase, mpUnrefStoragePath);
     fs.mkdirSync(path.dirname(mpUnrefLocalPath), { recursive: true });
     fs.writeFileSync(mpUnrefLocalPath, Buffer.from('%PDF-1.4\n%%EOF\n'));
-  }, 20000);
+
+    // ── School B setup: genuine cross-school cursor test ─────────────────────
+    // Creates a real School B with admin, documents, and a partial scan so the
+    // test can submit a server-issued cursor+session_id pair to School A's token.
+    const scB = await pool.query(
+      `INSERT INTO schools (name) VALUES ('MP Cross-School B (phase-25b test)') RETURNING id`
+    );
+    mpSchoolBId = scB.rows[0].id;
+
+    const passHashB = require('bcryptjs').hashSync('MpB@Pass1234', 10);
+    const uBAdmin = await pool.query(
+      `INSERT INTO users (school_id, email, password_hash, role, is_active)
+       VALUES ($1, $2, $3, 'admin', true) RETURNING id`,
+      [mpSchoolBId, `recon-mp-b-${RUN_ID}@test.internal`, passHashB]
+    );
+    mpSchoolBAdminUserId = uBAdmin.rows[0].id;
+
+    const uBParent = await pool.query(
+      `INSERT INTO users (school_id, email, password_hash, role, is_active)
+       VALUES ($1, $2, $3, 'parent', true) RETURNING id`,
+      [mpSchoolBId, `recon-mp-bp-${RUN_ID}@test.internal`, passHashB]
+    );
+    mpSchoolBParentId = uBParent.rows[0].id;
+
+    const loginB = await request(app).post('/api/auth/login')
+      .send({ email: `recon-mp-b-${RUN_ID}@test.internal`, password: 'MpB@Pass1234' });
+    mpSchoolBAdminToken = loginB.body.token;
+    expect(mpSchoolBAdminToken).toBeDefined();
+
+    const admB = await pool.query(
+      `INSERT INTO admissions (school_id, parent_user_id, first_name, last_name)
+       VALUES ($1, $2, 'BKid', 'Test') RETURNING id`,
+      [mpSchoolBId, mpSchoolBParentId]
+    );
+    mpSchoolBAdmissionId = admB.rows[0].id;
+
+    // Create MP_DOCS docs for School B — with MP_LIMIT=2 the first run will be partial
+    for (let i = 0; i < MP_DOCS; i++) {
+      const r = await pool.query(
+        `INSERT INTO admission_documents
+           (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+         VALUES ($1, $2, $3, 'other', $4, $5, 'application/pdf')
+         RETURNING id`,
+        [mpSchoolBId, mpSchoolBAdmissionId, mpSchoolBParentId,
+         `mp-b-${i}.pdf`,
+         `private-admissions/${mpSchoolBAdmissionId}/MP_B_${RUN_ID}_${i}.pdf`]
+      );
+      mpSchoolBDocIds.push(r.rows[0].id);
+    }
+
+    // Start a genuine partial scan as School B admin — captures real cursor_next + session_id
+    const bRun1 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${mpSchoolBAdminToken}`);
+    expect(bRun1.status).toBe(201);
+    mpSchoolBSessionId  = bRun1.body.session_id;
+    mpSchoolBCursorNext = bRun1.body.summary.cursor_next;
+    expect(mpSchoolBCursorNext).toBeTruthy(); // 3 docs > MP_LIMIT=2 → must be partial
+  }, 30000);
 
   afterAll(async () => {
     reconRoute._resetMaxDocs();
+
+    // School B cleanup — delete in FK-safe order
+    for (const docId of mpSchoolBDocIds) {
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [docId]).catch(() => {});
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [docId]).catch(() => {});
+    }
+    if (mpSchoolBAdmissionId) {
+      await pool.query('DELETE FROM admissions WHERE id=$1', [mpSchoolBAdmissionId]).catch(() => {});
+    }
+    if (mpSchoolBId) {
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE school_id=$1', [mpSchoolBId]).catch(() => {});
+      await pool.query('DELETE FROM admission_reconciliation_runs WHERE school_id=$1', [mpSchoolBId]).catch(() => {});
+    }
+    if (mpSchoolBParentId)    await pool.query('DELETE FROM users WHERE id=$1', [mpSchoolBParentId]).catch(() => {});
+    if (mpSchoolBAdminUserId) await pool.query('DELETE FROM users WHERE id=$1', [mpSchoolBAdminUserId]).catch(() => {});
+    if (mpSchoolBId)          await pool.query('DELETE FROM schools WHERE id=$1', [mpSchoolBId]).catch(() => {});
 
     if (mpUnrefLocalPath && fs.existsSync(mpUnrefLocalPath)) {
       fs.unlinkSync(mpUnrefLocalPath);
@@ -1820,22 +1904,31 @@ describe('Phase 2.5B — 25. Multi-page unreferenced detection and cursor proven
     expect(res.body.error).toMatch(/invalid cursor/i);
   });
 
-  test('cursor issued by school B session is rejected when used with school A token', async () => {
-    // Insert a fake completed partial run for school B with a known cursor_next,
-    // then try to use it with school A's token. The validation will fail because
-    // it looks up runs WHERE school_id = schoolA's ID.
-    const fakeSBSessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-    const fakeSBCursorNext = 'ffffffff-0000-1111-2222-333333333333';
+  test('genuine School B cursor+session rejected with School A token (provenance scoped by school_id)', async () => {
+    // mpSchoolBCursorNext and mpSchoolBSessionId were returned by a real School B
+    // partial scan run in beforeAll. These are genuine server-issued values, not
+    // forgeries. Using them with School A's admin token must return 400 because
+    // the provenance query filters WHERE school_id = schoolA.
+    expect(mpSchoolBCursorNext).toBeTruthy();
+    expect(mpSchoolBSessionId).toBeTruthy();
 
-    // We do NOT insert a real school B run for this test — we just use arbitrary
-    // UUIDs. The route validation will find no matching partial run for school A
-    // with that session_id + cursor_next and return 400.
     const res = await request(app)
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ cursor: fakeSBCursorNext, session_id: fakeSBSessionId });
+      .send({
+        cursor:     mpSchoolBCursorNext,
+        session_id: mpSchoolBSessionId,
+      });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/invalid cursor/i);
+
+    // Verify no continuation run was silently created for School A
+    const runs = await pool.query(
+      `SELECT id FROM admission_reconciliation_runs
+       WHERE school_id = $1 AND session_id = $2`,
+      [schoolId, mpSchoolBSessionId]
+    );
+    expect(runs.rowCount).toBe(0);
   });
 
   test('DB error during unreferenced finding insertion propagates as run failure (not storage_failure)', async () => {
@@ -1872,4 +1965,35 @@ describe('Phase 2.5B — 25. Multi-page unreferenced detection and cursor proven
       reconRoute._setMaxDocsForTest(MP_LIMIT); // restore for afterAll
     }
   }, 20000);
+
+  test('cursor replay is supported and cannot skip uninspected documents', async () => {
+    // The provenance query accepts any completed partial run that issued this cursor,
+    // so re-sending a prior cursor_next is valid (replay). Because the page query
+    // uses WHERE id > cursor ORDER BY id, replay re-scans the same document range
+    // rather than advancing past uninspected documents.
+    reconRoute._setMaxDocsForTest(MP_LIMIT);
+
+    const p1 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(p1.status).toBe(201);
+    const { cursor_next, session_id } = p1.body.summary;
+    if (!cursor_next) return; // skip if single-page — MP_LIMIT ensures pagination
+
+    // First continuation
+    const p2a = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: cursor_next, session_id });
+    expect(p2a.status).toBe(201);
+
+    // Replay the same cursor — must succeed and produce the same docs_inspected count
+    const p2b = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: cursor_next, session_id });
+    expect(p2b.status).toBe(201);
+    expect(p2b.body.summary.docs_inspected).toBe(p2a.body.summary.docs_inspected);
+    expect(p2b.body.summary.scan_complete).toBe(p2a.body.summary.scan_complete);
+  }, 30000);
 });

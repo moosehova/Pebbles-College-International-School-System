@@ -93,8 +93,10 @@ function safeStorageDetail(contextKey, err) {
 //   document. Returns session_id in the response body.
 //
 // Continuation run (cursor + session_id): validates that cursor was issued as
-//   cursor_next by a prior completed partial run in the same session for this
-//   school. Resumes from the document after cursor.
+//   cursor_next by any completed partial run in the same session for this school.
+//   Cursor replay is intentionally supported: re-sending a prior cursor re-scans
+//   the same document range (WHERE id > cursor ORDER BY id), so it cannot skip
+//   uninspected documents. Resumes from the document after cursor.
 //
 // Unreferenced-file detection: runs on the final page of any complete scan
 //   (scan_complete = true), whether single-page or the last page of a session.
@@ -121,10 +123,12 @@ router.post('/runs', [
     return res.status(400).json({ error: 'session_id is required when cursor is provided' });
   }
 
-  // Validate cursor provenance against the most recent partial run in this session.
-  // This rejects arbitrary document UUIDs: only a UUID that was recorded as
-  // cursor_next in a genuinely completed partial run for this school's session
-  // is accepted.
+  // Validate cursor provenance: accept any completed run in this session that
+  // issued this cursor as cursor_next.  Cursor replay is intentionally supported —
+  // re-sending a prior cursor uses WHERE id > cursor ORDER BY id so it re-scans
+  // the same range and cannot skip uninspected documents.  What is enforced: the
+  // cursor must have been genuinely issued by the server for this school+session,
+  // preventing arbitrary document UUIDs from being used as cursors.
   if (cursor && sessionId) {
     try {
       const priorRun = await pool.query(

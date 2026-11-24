@@ -18,6 +18,7 @@ const payrollRoutes = require('./routes/payroll');
 const loansRoutes = require('./routes/loans');
 const admissionsRoutes = require('./routes/admissions');
 const admissionsParentRoutes = require('./routes/admissions-parent');
+const admissionsReconciliationRoutes = require('./routes/admissions-reconciliation');
 const noticesRoutes = require('./routes/notices');
 const dashboardRoutes = require('./routes/dashboard');
 const timetableRoutes = require('./routes/timetable');
@@ -129,6 +130,7 @@ app.use('/api/fees', feesRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/loans', loansRoutes);
 app.use('/api/admissions/my', admissionsParentRoutes); // parent-facing — must be before the staff route
+app.use('/api/admissions/reconciliation', admissionsReconciliationRoutes); // must be before /:id staff route
 app.use('/api/admissions', admissionsRoutes);
 app.use('/api/notices', noticesRoutes);
 app.use('/api/dashboard', dashboardRoutes);

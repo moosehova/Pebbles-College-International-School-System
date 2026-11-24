@@ -100,4 +100,46 @@ async function generateSignedDownloadUrl(storagePath, expiryMs = 5 * 60 * 1000) 
   return null;
 }
 
-module.exports = { saveUploadedFile, savePrivateFile, generateSignedDownloadUrl, FIREBASE_CONFIGURED };
+// Checks whether a private file at storagePath exists in the backend store.
+// Returns true/false. Throws on genuine access failures (permissions, network),
+// NOT on simply missing files.
+async function fileExists(storagePath) {
+  if (bucket) {
+    const [exists] = await bucket.file(storagePath).exists();
+    return exists;
+  }
+  const localPath = path.join(localUploadDir, '..', 'private-admissions', storagePath);
+  return fs.existsSync(localPath);
+}
+
+// Lists every storage path under the private admissions area, in the same
+// format stored in admission_documents.storage_path.
+// Returns an array of strings like 'private-admissions/{admission_id}/{filename}'.
+async function listPrivateAdmissionFiles() {
+  if (bucket) {
+    const [files] = await bucket.getFiles({ prefix: 'private-admissions/' });
+    return files.map(f => f.name);
+  }
+  const localBase = path.join(localUploadDir, '..', 'private-admissions');
+  const listDir = path.join(localBase, 'private-admissions');
+  return listLocalRecursive(listDir, localBase);
+}
+
+function listLocalRecursive(dir, base, results = []) {
+  if (!fs.existsSync(dir)) return results;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      listLocalRecursive(fullPath, base, results);
+    } else {
+      results.push(path.relative(base, fullPath).replace(/\\/g, '/'));
+    }
+  }
+  return results;
+}
+
+module.exports = {
+  saveUploadedFile, savePrivateFile, generateSignedDownloadUrl,
+  fileExists, listPrivateAdmissionFiles,
+  FIREBASE_CONFIGURED,
+};

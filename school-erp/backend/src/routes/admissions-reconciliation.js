@@ -19,6 +19,9 @@
  *   - Finding review update and admission_activity audit are committed atomically.
  *   - Resolving a reconciliation finding does NOT modify the original
  *     admission_storage_orphans row; that sync must be separately authorized.
+ *   - Cursor-based continuation: POST /runs accepts an optional 'cursor' (UUID of the
+ *     last document inspected in a previous partial scan) to continue where it left off.
+ *     Cursor ownership is validated against the caller's school_id before use.
  */
 
 const router = require('express').Router();
@@ -47,19 +50,65 @@ router.use(authorize('admin', 'super_admin'));
 // UUID regex for safe path extraction from storage paths
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Allowlist of error codes that are safe to include in DB-stored finding details.
+// All other codes are mapped to the generic 'STORAGE_ERROR' sentinel.
+// - POSIX codes are standardized and contain no provider-specific information.
+// - Our own storage.js codes are defined and controlled by us.
+const SAFE_ERROR_CODES = new Set([
+  'ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ETIMEDOUT', 'ECONNRESET', 'EIO',
+  'STORAGE_AREA_UNAVAILABLE', 'STORAGE_LIST_LIMIT_EXCEEDED', 'STORAGE_READ_ERROR',
+]);
+
+// Fixed context descriptions for DB-stored details.
+// Keys are internal; values are the human-readable string stored in finding.detail.
+// No user-controlled data (filenames, paths, admission IDs) is ever included here.
+const CONTEXT_DESCRIPTIONS = {
+  document_check:  'checking document storage',
+  storage_listing: 'listing storage area',
+};
+
 // Returns a safe, staff-readable storage error description suitable for DB storage.
-// Sensitive provider detail (bucket names, raw paths, credentials) is logged
-// server-side only and never included in the returned string.
-function safeStorageDetail(context, err) {
-  const code = err.code || 'UNKNOWN';
-  console.error(`[reconciliation][storage] context="${context}" code=${code}:`, err.message);
-  return `Storage check failed (${code}) during ${context}. See server logs for diagnostic detail.`;
+// Sensitive provider detail (bucket names, raw paths, credentials, raw error messages)
+// is logged server-side only and never included in the returned string.
+function safeStorageDetail(contextKey, err) {
+  const rawCode = err.code;
+  const safeCode = (rawCode && SAFE_ERROR_CODES.has(rawCode)) ? rawCode : 'STORAGE_ERROR';
+  const context  = CONTEXT_DESCRIPTIONS[contextKey] || 'storage operation';
+  console.error(`[reconciliation][storage] context="${contextKey}" rawCode=${rawCode}:`, err.message);
+  return `Storage check failed (${safeCode}) during ${context}. See server logs for diagnostic detail.`;
 }
 
 // ─── POST /runs — start a read-only reconciliation scan ──────────────────────
+// Accepts an optional JSON body:
+//   { cursor?: string }  — UUID of the last document inspected in a previous partial
+//                          scan.  When present, the scan continues from that point.
+//                          The cursor must belong to the caller's school (tenant isolation).
 
-router.post('/runs', async (req, res) => {
+router.post('/runs', [
+  body('cursor').optional().isUUID().withMessage('cursor must be a valid UUID'),
+], async (req, res) => {
+  const valErrors = validationResult(req);
+  if (!valErrors.isEmpty()) return res.status(400).json({ errors: valErrors.array() });
+
   const schoolId = req.user.school_id;
+  const cursor   = req.body?.cursor || null;
+
+  // Validate cursor ownership before creating the run record — a cursor from
+  // another school must be rejected to preserve tenant isolation.
+  if (cursor) {
+    try {
+      const cursorCheck = await pool.query(
+        'SELECT id FROM admission_documents WHERE id = $1 AND school_id = $2',
+        [cursor, schoolId]
+      );
+      if (cursorCheck.rowCount === 0) {
+        return res.status(400).json({ error: 'Invalid cursor: document not found in this school' });
+      }
+    } catch (err) {
+      console.error('[reconciliation POST /runs cursor-check]', err);
+      return res.status(500).json({ error: 'Failed to validate cursor' });
+    }
+  }
 
   let runId;
   try {
@@ -82,27 +131,53 @@ router.post('/runs', async (req, res) => {
     scan_complete:     true,
     docs_inspected:    0,
     docs_total:        0,
+    cursor_next:       null,
   };
 
   try {
-    // ── 1. Count total docs, then load a bounded page ────────────────────────
-    const totalResult = await pool.query(
-      `SELECT COUNT(*)::int AS n FROM admission_documents WHERE school_id = $1`,
-      [schoolId]
-    );
-    summary.docs_total = totalResult.rows[0].n;
+    // ── 1. Load a bounded, consistent snapshot of documents ──────────────────
+    // A single query obtains both the total count and the page of documents,
+    // preventing the race condition where a document could be inserted or deleted
+    // between a separate COUNT query and the page SELECT.
+    //
+    // COUNT(*) OVER () is a window function evaluated before LIMIT — it always
+    // reflects the full set matching the WHERE clause, not just the returned page.
+    //
+    // When a cursor is supplied, only documents with id > cursor are included;
+    // docs_total then reflects the remaining count after the cursor position.
+    let docsQuery, docsParams;
+    if (cursor) {
+      docsQuery = `
+        SELECT id, admission_id, storage_path, original_filename, doc_type,
+               COUNT(*) OVER () AS docs_total
+        FROM admission_documents
+        WHERE school_id = $1 AND id > $2
+        ORDER BY id
+        LIMIT $3`;
+      docsParams = [schoolId, cursor, MAX_DOCS_PER_RUN];
+    } else {
+      docsQuery = `
+        SELECT id, admission_id, storage_path, original_filename, doc_type,
+               COUNT(*) OVER () AS docs_total
+        FROM admission_documents
+        WHERE school_id = $1
+        ORDER BY id
+        LIMIT $2`;
+      docsParams = [schoolId, MAX_DOCS_PER_RUN];
+    }
 
-    const docsResult = await pool.query(
-      `SELECT id, admission_id, storage_path, original_filename, doc_type
-       FROM admission_documents WHERE school_id = $1
-       ORDER BY id
-       LIMIT $2`,
-      [schoolId, MAX_DOCS_PER_RUN]
-    );
+    const docsResult = await pool.query(docsQuery, docsParams);
     const docs = docsResult.rows;
+    const docsTotal = docs.length > 0 ? parseInt(docs[0].docs_total) : 0;
+
+    summary.docs_total     = docsTotal;
     summary.docs_inspected = docs.length;
-    // A partial scan cannot safely claim unreferenced-file detection is complete
-    summary.scan_complete  = docs.length >= summary.docs_total;
+    summary.scan_complete  = docs.length >= docsTotal;
+    // Provide a resumption cursor when the scan is partial so callers can
+    // continue from the last inspected document in a subsequent run.
+    summary.cursor_next    = summary.scan_complete
+      ? null
+      : (docs.length > 0 ? docs[docs.length - 1].id : null);
 
     // ── 2. Check each document record for a missing / inaccessible file ──────
     for (const doc of docs) {
@@ -124,13 +199,20 @@ router.post('/runs', async (req, res) => {
                RETURNING id`,
               [
                 schoolId, runId, doc.id, doc.admission_id, doc.storage_path,
-                `Document record "${doc.original_filename}" (${doc.doc_type}) has no corresponding file in storage.`,
+                `Document record (${doc.doc_type}) has no corresponding file in storage.`,
               ]
             );
             if (ins.rowCount > 0) summary.missing_file++;
           } catch (insertErr) {
-            // Document deleted after we read it; skip — do not crash the whole run.
-            console.error(`[reconciliation] skipping stale document ${doc.id} (${insertErr.code})`);
+            if (insertErr.code === '23503') {
+              // Document deleted between our SELECT and this INSERT — expected race.
+              // Skip gracefully; do not abort the entire reconciliation run.
+              console.error(`[reconciliation] skipping stale document ${doc.id} (FK violation on missing_file insert)`);
+            } else {
+              // Unexpected database error (outage, malformed query, etc.) — rethrow
+              // so the run correctly fails rather than silently hiding the problem.
+              throw insertErr;
+            }
           }
         }
       } catch (err) {
@@ -149,21 +231,26 @@ router.post('/runs', async (req, res) => {
              RETURNING id`,
             [
               schoolId, runId, doc.id, doc.admission_id, doc.storage_path,
-              safeStorageDetail(`checking document "${doc.original_filename}"`, storageCheckErr),
+              safeStorageDetail('document_check', storageCheckErr),
             ]
           );
           if (ins.rowCount > 0) summary.storage_failure++;
         } catch (insertErr) {
-          // Document deleted after we read it; skip — do not crash the whole run.
-          console.error(`[reconciliation] skipping stale document ${doc.id} (${insertErr.code})`);
+          if (insertErr.code === '23503') {
+            // Document deleted between our SELECT and this INSERT — expected race.
+            console.error(`[reconciliation] skipping stale document ${doc.id} (FK violation on storage_failure insert)`);
+          } else {
+            throw insertErr;
+          }
         }
       }
     }
 
-    // ── 3. Unreferenced-file detection (complete scans only) ─────────────────
-    // Skipped when docs were truncated — the DB path set would be incomplete,
-    // causing false unreferenced-file findings for documents we never loaded.
-    if (summary.scan_complete) {
+    // ── 3. Unreferenced-file detection (complete, cursor-less scans only) ────
+    // Skip when this is a cursor-continuation run (we lack the full doc set)
+    // or when the page was truncated (dbPathSet would be incomplete, causing
+    // false unreferenced-file findings for documents we never loaded).
+    if (!cursor && summary.scan_complete) {
       try {
         const allStoragePaths = await storage.listPrivateAdmissionFiles();
         const dbPathSet = new Set(docs.map(d => d.storage_path));
@@ -209,7 +296,7 @@ router.post('/runs', async (req, res) => {
              (school_id, run_id, finding_type, detail)
            VALUES ($1, $2, 'storage_failure', $3)
            RETURNING id`,
-          [schoolId, runId, safeStorageDetail('listing storage files', listErr)]
+          [schoolId, runId, safeStorageDetail('storage_listing', listErr)]
         );
         if (ins.rowCount > 0) summary.storage_failure++;
         summary.scan_complete = false;
@@ -361,9 +448,12 @@ router.patch('/findings/:id', [
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   const { review_status, review_note } = req.body;
-  const client = await pool.connect();
 
+  // pool.connect() is inside the try so a connection acquisition failure is
+  // handled gracefully and returns a controlled 500 response.
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
 
     // 1. Update the finding — must be pending and belong to this school.
@@ -415,11 +505,11 @@ router.patch('/findings/:id', [
     res.json(finding);
 
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    if (client) await client.query('ROLLBACK').catch(() => {});
     console.error('[reconciliation PATCH /findings/:id]', err);
     res.status(500).json({ error: 'Server error' });
   } finally {
-    client.release();
+    if (client) client.release();
   }
 });
 

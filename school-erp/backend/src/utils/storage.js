@@ -101,15 +101,26 @@ async function generateSignedDownloadUrl(storagePath, expiryMs = 5 * 60 * 1000) 
 }
 
 // Checks whether a private file at storagePath exists in the backend store.
-// Returns true/false. Throws on genuine access failures (permissions, network),
-// NOT on simply missing files.
+// Returns true  — file exists and is accessible.
+// Returns false — file definitively does not exist (ENOENT).
+// Throws        — any other error (EACCES, EIO, network failure, etc.) that
+//                 must NOT be silently treated as a missing file; callers must
+//                 record a storage_failure finding rather than missing_file.
 async function fileExists(storagePath) {
   if (bucket) {
     const [exists] = await bucket.file(storagePath).exists();
     return exists;
   }
   const localPath = path.join(localUploadDir, '..', 'private-admissions', storagePath);
-  return fs.existsSync(localPath);
+  try {
+    fs.statSync(localPath);
+    return true;
+  } catch (err) {
+    if (err.code === 'ENOENT') return false;
+    // Permission errors, I/O errors, etc. — rethrow so the caller records
+    // a storage_failure finding instead of a false missing_file finding.
+    throw err;
+  }
 }
 
 // Lists every storage path under the private admissions area, in the same
@@ -124,8 +135,9 @@ async function fileExists(storagePath) {
 //   3. string[]                  — paths of every file found.
 //
 // For Firebase, listing is paginated and bounded at FIREBASE_LIST_MAX files.
-// If the limit is reached, STORAGE_LIST_LIMIT_EXCEEDED is thrown so callers
-// can record a storage_failure rather than claiming a complete scan.
+// If more files exist beyond the limit (a next page remains), STORAGE_LIST_LIMIT_EXCEEDED
+// is thrown so callers can record a storage_failure rather than claiming a complete scan.
+// Exactly FIREBASE_LIST_MAX files with no next page is a successful, complete listing.
 const FIREBASE_LIST_PAGE  = 1000;
 const FIREBASE_LIST_MAX   = 10000;
 
@@ -133,15 +145,20 @@ async function listPrivateAdmissionFiles() {
   if (bucket) {
     const results = [];
     let query = { prefix: 'private-admissions/', maxResults: FIREBASE_LIST_PAGE };
+    let hitLimit = false;
 
     while (true) {
       const [files, nextQuery] = await bucket.getFiles(query);
       for (const f of files) results.push(f.name);
-      if (!nextQuery || results.length >= FIREBASE_LIST_MAX) break;
+      if (!nextQuery) break;                        // natural end — all pages consumed
+      if (results.length >= FIREBASE_LIST_MAX) {
+        hitLimit = true;                            // more pages exist beyond our limit
+        break;
+      }
       query = nextQuery;
     }
 
-    if (results.length >= FIREBASE_LIST_MAX) {
+    if (hitLimit) {
       const err = new Error('Storage file listing reached safety limit; listing may be incomplete');
       err.code = 'STORAGE_LIST_LIMIT_EXCEEDED';
       throw err;
@@ -195,3 +212,8 @@ module.exports = {
   fileExists, listPrivateAdmissionFiles,
   FIREBASE_CONFIGURED,
 };
+
+// Test-only helpers — allow injecting a mock Firebase bucket and clearing it.
+// Never call these in production code.
+module.exports._setBucketForTest  = (b) => { bucket = b; };
+module.exports._clearBucketForTest = ()  => { bucket = null; };

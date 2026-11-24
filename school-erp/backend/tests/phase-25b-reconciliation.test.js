@@ -14,12 +14,17 @@
  * 11.  Resolving an orphan_record finding does NOT modify admission_storage_orphans
  * 12.  Admission activity logged when finding has admission_id
  * 13.  Atomic PATCH — failed activity audit insert rolls back finding review update
- * 14.  Cross-school isolation — school B findings invisible to school A
+ * 14.  Cross-school isolation — real school B admin cannot read/modify school A data
  * 15.  Reconciliation never deletes or modifies files
  * 16.  Bounded scan — partial scan reported; unreferenced detection skipped
  * 17.  Storage outage — missing base dir / listing failure → storage_failure
  * 18.  storage.listPrivateAdmissionFiles distinguishes unavailable vs empty
  * 19.  Raw storage errors / private paths not exposed in API responses
+ * 20.  fileExists correctly classifies ENOENT vs permission errors
+ * 21.  Non-FK database errors during finding insertion are not silently swallowed
+ * 22.  Firebase listing 10 000-file boundary (exactly at limit vs over limit)
+ * 23.  safeStorageDetail — original filename not stored in finding detail
+ * 24.  Cursor-based continuation of partial scans
  */
 const request  = require('supertest');
 const path     = require('path');
@@ -240,7 +245,7 @@ describe('Phase 2.5B — 3. Missing-file finding', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
     const finding = res.body.findings.find(f => f.document_id === missingDocId);
-    expect(finding).toBeDefined(); // fail loudly if fixture finding missing
+    expect(finding).toBeDefined();
     expect(finding).not.toHaveProperty('storage_path');
   });
 });
@@ -393,7 +398,6 @@ describe('Phase 2.5B — 6. Storage failure finding', () => {
       expect(res.status).toBe(201);
       expect(res.body.summary.storage_failure).toBeGreaterThanOrEqual(1);
 
-      // The failing document must NOT also produce a missing_file finding
       const missing = await pool.query(
         `SELECT id FROM admission_reconciliation_findings
          WHERE document_id=$1 AND finding_type='missing_file'`, [failDocId]
@@ -447,10 +451,8 @@ describe('Phase 2.5B — 7. Deduplication and counter accuracy', () => {
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(201);
-    // ON CONFLICT DO NOTHING → 0 new rows inserted for the same pending finding
     expect(res.body.summary.missing_file).toBe(0);
 
-    // But the DB still has exactly one pending finding for this document
     const r = await pool.query(
       `SELECT COUNT(*) FROM admission_reconciliation_findings
        WHERE document_id=$1 AND finding_type='missing_file' AND review_status='pending'`,
@@ -607,7 +609,7 @@ describe('Phase 2.5B — 10. Review status update', () => {
   }, 10000);
 
   test('PATCH with review_status=resolved updates the finding', async () => {
-    expect(patchFindingId).toBeDefined(); // fail loudly if fixture missing
+    expect(patchFindingId).toBeDefined();
     const res = await request(app)
       .patch(`/api/admissions/reconciliation/findings/${patchFindingId}`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -632,7 +634,7 @@ describe('Phase 2.5B — 10. Review status update', () => {
     const res = await request(app)
       .patch(`/api/admissions/reconciliation/findings/${patchFindingId || '00000000-0000-0000-0000-000000000001'}`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ review_status: 'pending' }); // 'pending' is not an allowed update value
+      .send({ review_status: 'pending' });
     expect(res.status).toBe(400);
   });
 
@@ -684,7 +686,7 @@ describe('Phase 2.5B — 11. No orphan side-effect', () => {
   }, 10000);
 
   test('resolving an orphan_record finding does NOT set orphan.reviewed = true', async () => {
-    expect(noSideEffectFindingId).toBeDefined(); // fail loudly if fixture missing
+    expect(noSideEffectFindingId).toBeDefined();
 
     const before = await pool.query(
       'SELECT reviewed FROM admission_storage_orphans WHERE id=$1', [noSideEffectOrphanId]
@@ -698,10 +700,8 @@ describe('Phase 2.5B — 11. No orphan side-effect', () => {
     expect(res.status).toBe(200);
     expect(res.body.review_status).toBe('resolved');
 
-    // Allow any fire-and-forget writes to settle (there should be none for orphan)
     await new Promise(r => setTimeout(r, 300));
 
-    // Orphan row must STILL be unreviewed — reconciliation does not modify it
     const after = await pool.query(
       'SELECT reviewed FROM admission_storage_orphans WHERE id=$1', [noSideEffectOrphanId]
     );
@@ -746,7 +746,7 @@ describe('Phase 2.5B — 12. Activity audit trail', () => {
   }, 10000);
 
   test('resolving a finding with admission_id creates an admission_activity entry', async () => {
-    expect(activityFindingId).toBeDefined(); // fail loudly if fixture missing
+    expect(activityFindingId).toBeDefined();
 
     await request(app)
       .patch(`/api/admissions/reconciliation/findings/${activityFindingId}`)
@@ -801,12 +801,8 @@ describe('Phase 2.5B — 13. Atomic PATCH transaction', () => {
   }, 10000);
 
   test('failed activity audit insert rolls back the finding review update', async () => {
-    expect(atomicFindingId).toBeDefined(); // fail loudly if fixture missing
+    expect(atomicFindingId).toBeDefined();
 
-    // Add a temporary CHECK (false) constraint so any INSERT into
-    // admission_activity fails with a constraint violation.  PostgreSQL DDL
-    // is transactional; the constraint is dropped in the finally clause even
-    // if the assertion itself fails.  No mocking required.
     try {
       await pool.query(
         `ALTER TABLE admission_activity
@@ -820,7 +816,6 @@ describe('Phase 2.5B — 13. Atomic PATCH transaction', () => {
 
       expect(res.status).toBe(500);
 
-      // Transaction must have rolled back — finding is still pending
       const r = await pool.query(
         'SELECT review_status FROM admission_reconciliation_findings WHERE id=$1',
         [atomicFindingId]
@@ -836,57 +831,164 @@ describe('Phase 2.5B — 13. Atomic PATCH transaction', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 14. Cross-school isolation
+// 14. Cross-school isolation — real school B admin, bidirectional
 // ═══════════════════════════════════════════════════════════════════════════════
 describe('Phase 2.5B — 14. Cross-school isolation', () => {
-  let alienSchoolId, alienRunId;
+  let schoolBId;
+  let schoolBAdminUserId;
+  let schoolBAdminToken;
+  let schoolBRunId;
+  let schoolBFindingId;
+
+  // A finding that belongs to School A — used to verify School B cannot modify it
+  let schoolAFindingId;
+  let schoolADocId;
 
   beforeAll(async () => {
+    // ── Create School B with a real admin user ────────────────────────────────
     const sc = await pool.query(
-      `INSERT INTO schools (name) VALUES ('Alien Recon School (phase-25b test)') RETURNING id`
+      `INSERT INTO schools (name) VALUES ('Isolation School B (phase-25b test)') RETURNING id`
     );
-    alienSchoolId = sc.rows[0].id;
+    schoolBId = sc.rows[0].id;
 
-    const run = await pool.query(
+    const emailB = `recon-b-admin-${RUN_ID}@test.internal`;
+    const passHash = require('bcryptjs').hashSync('IsoB@Pass1234', 10);
+    const userB = await pool.query(
+      `INSERT INTO users (school_id, email, password_hash, role, is_active)
+       VALUES ($1, $2, $3, 'admin', true) RETURNING id`,
+      [schoolBId, emailB, passHash]
+    );
+    schoolBAdminUserId = userB.rows[0].id;
+
+    const loginB = await request(app).post('/api/auth/login')
+      .send({ email: emailB, password: 'IsoB@Pass1234' });
+    schoolBAdminToken = loginB.body.token;
+    expect(schoolBAdminToken).toBeDefined();
+
+    // ── Create a School B run and finding (direct DB insert for speed) ────────
+    const runB = await pool.query(
       `INSERT INTO admission_reconciliation_runs (school_id, run_by, status)
        VALUES ($1, $2, 'completed') RETURNING id`,
-      [alienSchoolId, adminUserId]
+      [schoolBId, schoolBAdminUserId]
     );
-    alienRunId = run.rows[0].id;
+    schoolBRunId = runB.rows[0].id;
 
-    await pool.query(
+    const findingB = await pool.query(
       `INSERT INTO admission_reconciliation_findings
          (school_id, run_id, finding_type, detail)
-       VALUES ($1, $2, 'missing_file', 'Alien school finding — must not be visible to other schools')`,
-      [alienSchoolId, alienRunId]
+       VALUES ($1, $2, 'missing_file', 'School B finding — must not be visible to School A')
+       RETURNING id`,
+      [schoolBId, schoolBRunId]
     );
-  }, 15000);
+    schoolBFindingId = findingB.rows[0].id;
+
+    // ── Create a School A finding for the cross-school PATCH test ─────────────
+    const dA = await pool.query(
+      `INSERT INTO admission_documents
+         (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+       VALUES ($1, $2, $3, 'other', 'iso-test.pdf', $4, 'application/pdf')
+       RETURNING id`,
+      [schoolId, testAdmissionId, parentUserId,
+       `private-admissions/${testAdmissionId}/ISO_${RUN_ID}.pdf`]
+    );
+    schoolADocId = dA.rows[0].id;
+
+    // Create a finding for the School A document via a real run
+    await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    const fA = await pool.query(
+      `SELECT id FROM admission_reconciliation_findings
+       WHERE document_id=$1 AND review_status='pending' LIMIT 1`, [schoolADocId]
+    );
+    schoolAFindingId = fA.rows[0]?.id;
+  }, 30000);
 
   afterAll(async () => {
-    if (alienRunId) await pool.query('DELETE FROM admission_reconciliation_runs WHERE id=$1', [alienRunId]);
-    if (alienSchoolId) await pool.query('DELETE FROM schools WHERE id=$1', [alienSchoolId]);
-  }, 10000);
+    if (schoolBRunId)   await pool.query('DELETE FROM admission_reconciliation_runs WHERE id=$1', [schoolBRunId]);
+    if (schoolBAdminUserId) await pool.query('DELETE FROM users WHERE id=$1', [schoolBAdminUserId]);
+    if (schoolBId)      await pool.query('DELETE FROM schools WHERE id=$1', [schoolBId]);
+    if (schoolADocId) {
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [schoolADocId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [schoolADocId]);
+    }
+  }, 15000);
 
-  test('GET /findings for school A does not include school B findings', async () => {
+  test('School A admin cannot see School B findings', async () => {
     const res = await request(app)
       .get('/api/admissions/reconciliation/findings')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
     const alienFindings = res.body.findings.filter(
-      f => f.detail && f.detail.includes('Alien school finding')
+      f => f.id === schoolBFindingId
     );
     expect(alienFindings.length).toBe(0);
   });
 
-  test('GET /runs for school A does not include school B runs', async () => {
+  test('School A admin cannot see School B runs', async () => {
     const res = await request(app)
       .get('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    const dbCount = await pool.query(
-      'SELECT COUNT(*) FROM admission_reconciliation_runs WHERE school_id=$1', [schoolId]
+    const alienRuns = res.body.runs.filter(r => r.id === schoolBRunId);
+    expect(alienRuns.length).toBe(0);
+  });
+
+  test('School B admin cannot see School A findings', async () => {
+    const res = await request(app)
+      .get('/api/admissions/reconciliation/findings')
+      .set('Authorization', `Bearer ${schoolBAdminToken}`);
+    expect(res.status).toBe(200);
+    const schoolAFindings = res.body.findings.filter(
+      f => f.id === schoolAFindingId
     );
-    expect(res.body.total).toBe(parseInt(dbCount.rows[0].count));
+    expect(schoolAFindings.length).toBe(0);
+  });
+
+  test('School B admin cannot see School A runs', async () => {
+    const res = await request(app)
+      .get('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${schoolBAdminToken}`);
+    expect(res.status).toBe(200);
+    const schoolARuns = res.body.runs.filter(r => r.school_id === schoolId);
+    expect(schoolARuns.length).toBe(0);
+  });
+
+  test('School B admin PATCH on School A finding returns 404', async () => {
+    expect(schoolAFindingId).toBeDefined();
+    const res = await request(app)
+      .patch(`/api/admissions/reconciliation/findings/${schoolAFindingId}`)
+      .set('Authorization', `Bearer ${schoolBAdminToken}`)
+      .send({ review_status: 'resolved', review_note: 'Cross-school PATCH attempt' });
+    expect(res.status).toBe(404);
+  });
+
+  test('School A finding is unchanged after School B PATCH attempt', async () => {
+    expect(schoolAFindingId).toBeDefined();
+    const r = await pool.query(
+      'SELECT review_status FROM admission_reconciliation_findings WHERE id=$1',
+      [schoolAFindingId]
+    );
+    expect(r.rows[0]?.review_status).toBe('pending');
+  });
+
+  test('GET /findings total matches DB count for each school independently', async () => {
+    const resA = await request(app)
+      .get('/api/admissions/reconciliation/findings')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const dbCountA = await pool.query(
+      'SELECT COUNT(*) FROM admission_reconciliation_findings WHERE school_id=$1', [schoolId]
+    );
+    expect(resA.body.total).toBe(parseInt(dbCountA.rows[0].count));
+
+    const resB = await request(app)
+      .get('/api/admissions/reconciliation/findings')
+      .set('Authorization', `Bearer ${schoolBAdminToken}`);
+    const dbCountB = await pool.query(
+      'SELECT COUNT(*) FROM admission_reconciliation_findings WHERE school_id=$1', [schoolBId]
+    );
+    expect(resB.body.total).toBe(parseInt(dbCountB.rows[0].count));
   });
 });
 
@@ -924,7 +1026,6 @@ describe('Phase 2.5B — 16. Bounded scan', () => {
   let partialDocIds = [];
 
   beforeAll(async () => {
-    // Reduce limit to 2 and insert 3 documents so the scan is forced partial
     reconRoute._setMaxDocsForTest(PARTIAL_LIMIT);
     for (let i = 0; i < 3; i++) {
       const r = await pool.query(
@@ -963,7 +1064,6 @@ describe('Phase 2.5B — 16. Bounded scan', () => {
       .post('/api/admissions/reconciliation/runs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(res.body.summary.scan_complete).toBe(false);
-    // unreferenced_file must be 0 because we skipped that detection
     expect(res.body.summary.unreferenced_file).toBe(0);
   });
 
@@ -997,7 +1097,7 @@ describe('Phase 2.5B — 17. Storage outage handling', () => {
       expect(res.status).toBe(201);
       expect(res.body.summary.storage_failure).toBeGreaterThanOrEqual(1);
       expect(res.body.summary.scan_complete).toBe(false);
-      expect(res.body.summary.unreferenced_file).toBe(0); // no false unreferenced findings
+      expect(res.body.summary.unreferenced_file).toBe(0);
     } finally {
       listSpy.mockRestore();
       existsSpy.mockRestore();
@@ -1051,7 +1151,6 @@ describe('Phase 2.5B — 18. Storage.listPrivateAdmissionFiles availability stat
   test('throws STORAGE_AREA_UNAVAILABLE when base directory does not exist', async () => {
     const realExistsSync = fs.existsSync.bind(fs);
     const existsSyncSpy = jest.spyOn(fs, 'existsSync').mockImplementation((p) => {
-      // Return false for the base private-admissions directory
       if (typeof p === 'string'
           && p.endsWith('private-admissions')
           && !p.includes('private-admissions' + path.sep + 'private-admissions')) {
@@ -1144,7 +1243,6 @@ describe('Phase 2.5B — 19. Storage error sanitization', () => {
       const sensitiveFindings = findRes.body.findings.filter(
         f => f.document_id === sensitiveDocId
       );
-      // If a finding was created, its detail must not contain the raw error message
       sensitiveFindings.forEach(f => {
         expect(f.detail).not.toContain('my-secret-bucket');
         expect(f.detail).not.toContain('credentials invalid');
@@ -1171,4 +1269,402 @@ describe('Phase 2.5B — 19. Storage error sanitization', () => {
       }
     });
   });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 20. fileExists correctly classifies ENOENT vs permission errors (issue 1)
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('Phase 2.5B — 20. fileExists error classification', () => {
+  test('ENOENT returns false (file is genuinely missing)', async () => {
+    const statSyncSpy = jest.spyOn(fs, 'statSync').mockImplementation(() => {
+      const err = new Error('ENOENT: no such file or directory');
+      err.code = 'ENOENT';
+      throw err;
+    });
+    try {
+      const result = await storage.fileExists('private-admissions/test/missing.pdf');
+      expect(result).toBe(false);
+    } finally {
+      statSyncSpy.mockRestore();
+    }
+  });
+
+  test('EACCES throws instead of returning false (must not become a false missing_file)', async () => {
+    const statSyncSpy = jest.spyOn(fs, 'statSync').mockImplementation(() => {
+      const err = new Error('EACCES: permission denied');
+      err.code = 'EACCES';
+      throw err;
+    });
+    try {
+      await expect(
+        storage.fileExists('private-admissions/test/locked.pdf')
+      ).rejects.toMatchObject({ code: 'EACCES' });
+    } finally {
+      statSyncSpy.mockRestore();
+    }
+  });
+
+  test('EACCES from fileExists produces storage_failure finding, not missing_file', async () => {
+    const eaccesDocId_r = await pool.query(
+      `INSERT INTO admission_documents
+         (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+       VALUES ($1, $2, $3, 'other', 'eacces-test.pdf', $4, 'application/pdf')
+       RETURNING id`,
+      [schoolId, testAdmissionId, parentUserId,
+       `private-admissions/${testAdmissionId}/EACCES_${RUN_ID}.pdf`]
+    );
+    const eaccesDocId = eaccesDocId_r.rows[0].id;
+
+    const statSyncSpy = jest.spyOn(fs, 'statSync').mockImplementation(() => {
+      const err = new Error('EACCES: permission denied');
+      err.code = 'EACCES';
+      throw err;
+    });
+
+    try {
+      const res = await request(app)
+        .post('/api/admissions/reconciliation/runs')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(201);
+
+      // Must be storage_failure, not missing_file
+      const sf = await pool.query(
+        `SELECT finding_type FROM admission_reconciliation_findings
+         WHERE document_id=$1 AND finding_type='storage_failure'`, [eaccesDocId]
+      );
+      expect(sf.rowCount).toBeGreaterThanOrEqual(1);
+
+      const mf = await pool.query(
+        `SELECT id FROM admission_reconciliation_findings
+         WHERE document_id=$1 AND finding_type='missing_file'`, [eaccesDocId]
+      );
+      expect(mf.rowCount).toBe(0);
+    } finally {
+      statSyncSpy.mockRestore();
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [eaccesDocId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [eaccesDocId]);
+    }
+  }, 20000);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 21. Non-FK database errors during finding insertion are not silently swallowed
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('Phase 2.5B — 21. Non-FK DB error propagation', () => {
+  test('FK violation (23503) on stale document does NOT abort the reconciliation run', async () => {
+    // Inject a 23503 error for the first missing_file INSERT attempt via a spy.
+    // This simulates a document being deleted between our SELECT and the INSERT.
+    let injected = false;
+    const originalQuery = pool.query.bind(pool);
+    const querySpy = jest.spyOn(pool, 'query').mockImplementation(async function(sql, params) {
+      if (!injected && typeof sql === 'string'
+          && sql.includes("'missing_file'") && sql.includes('ON CONFLICT')) {
+        injected = true;
+        const err = new Error('insert violates foreign key constraint "admission_reconciliation_findings_document_id_fkey"');
+        err.code = '23503';
+        throw err;
+      }
+      return originalQuery(sql, params);
+    });
+
+    try {
+      const res = await request(app)
+        .post('/api/admissions/reconciliation/runs')
+        .set('Authorization', `Bearer ${adminToken}`);
+      // Run must complete — FK violation for a stale doc should not abort it
+      expect(res.status).toBe(201);
+    } finally {
+      querySpy.mockRestore();
+    }
+  }, 20000);
+
+  test('non-FK database error during finding insertion causes the run to fail (not silently swallowed)', async () => {
+    // Create a fresh document with no existing findings — will trigger a real INSERT attempt
+    const r = await pool.query(
+      `INSERT INTO admission_documents
+         (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+       VALUES ($1, $2, $3, 'other', 'nonfk-err.pdf', $4, 'application/pdf')
+       RETURNING id`,
+      [schoolId, testAdmissionId, parentUserId,
+       `private-admissions/${testAdmissionId}/NONFK_${RUN_ID}.pdf`]
+    );
+    const nonfkDocId = r.rows[0].id;
+
+    try {
+      // Add a CHECK (false) NOT VALID constraint — any new INSERT into findings
+      // fails with error code 23514 (check_violation), which is NOT a FK violation.
+      await pool.query(
+        `ALTER TABLE admission_reconciliation_findings
+         ADD CONSTRAINT test_non_fk_swallow CHECK (false) NOT VALID`
+      );
+
+      const res = await request(app)
+        .post('/api/admissions/reconciliation/runs')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      // Run must fail — a non-FK error must not be silently swallowed
+      expect(res.status).toBe(500);
+    } finally {
+      await pool.query(
+        `ALTER TABLE admission_reconciliation_findings
+         DROP CONSTRAINT IF EXISTS test_non_fk_swallow`
+      );
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [nonfkDocId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [nonfkDocId]);
+    }
+  }, 20000);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 22. Firebase listing 10 000-file boundary (issue 3)
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('Phase 2.5B — 22. Firebase listing 10 000-file boundary', () => {
+  // These tests inject a mock bucket (the test environment has no real Firebase).
+  // The mock simulates pagination to verify the boundary logic without I/O.
+
+  afterEach(() => {
+    storage._clearBucketForTest();
+  });
+
+  test('exactly 10 000 files with no next page succeeds and returns all files', async () => {
+    // Simulate 10 pages of 1000 files; the final page returns null nextQuery
+    let callCount = 0;
+    const mockBucket = {
+      getFiles: jest.fn().mockImplementation(() => {
+        callCount++;
+        const files = Array.from({ length: 1000 }, (_, i) => ({
+          name: `private-admissions/file-p${callCount}-${i}.pdf`,
+        }));
+        const nextQuery = callCount < 10
+          ? { maxResults: 1000, pageToken: `tok-${callCount}` }
+          : null;
+        return Promise.resolve([files, nextQuery]);
+      }),
+    };
+
+    storage._setBucketForTest(mockBucket);
+    const result = await storage.listPrivateAdmissionFiles();
+    expect(result.length).toBe(10000);
+    expect(mockBucket.getFiles).toHaveBeenCalledTimes(10);
+  });
+
+  test('more than 10 000 files (next page exists at limit) throws STORAGE_LIST_LIMIT_EXCEEDED', async () => {
+    // All 10 pages return a nextQuery — there are more files beyond page 10
+    let callCount = 0;
+    const mockBucket = {
+      getFiles: jest.fn().mockImplementation(() => {
+        callCount++;
+        const files = Array.from({ length: 1000 }, (_, i) => ({
+          name: `private-admissions/file-p${callCount}-${i}.pdf`,
+        }));
+        // Every page has a next token (10 001 + files)
+        const nextQuery = { maxResults: 1000, pageToken: `tok-${callCount}` };
+        return Promise.resolve([files, nextQuery]);
+      }),
+    };
+
+    storage._setBucketForTest(mockBucket);
+    await expect(storage.listPrivateAdmissionFiles()).rejects.toMatchObject({
+      code: 'STORAGE_LIST_LIMIT_EXCEEDED',
+    });
+    // Should stop after 10 pages (10 000 files accumulated, limit reached)
+    expect(mockBucket.getFiles).toHaveBeenCalledTimes(10);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 23. safeStorageDetail — original filename not stored in finding detail (issue 4)
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('Phase 2.5B — 23. Storage error detail sanitization', () => {
+  test('original_filename is not included in stored storage_failure finding detail', async () => {
+    // Use a distinctive filename that must NOT appear in the stored detail
+    const distinctiveName = `distinctive-fn-${RUN_ID}-must-not-appear.pdf`;
+    const r = await pool.query(
+      `INSERT INTO admission_documents
+         (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+       VALUES ($1, $2, $3, 'other', $4, $5, 'application/pdf')
+       RETURNING id`,
+      [schoolId, testAdmissionId, parentUserId, distinctiveName,
+       `private-admissions/${testAdmissionId}/issue23-${RUN_ID}.pdf`]
+    );
+    const docId = r.rows[0].id;
+
+    const spy = jest.spyOn(storage, 'fileExists').mockImplementation(async (p) => {
+      if (p.includes(`issue23-${RUN_ID}`)) {
+        const err = new Error('Some storage error');
+        err.code = 'EACCES';
+        throw err;
+      }
+      return false;
+    });
+
+    try {
+      const res = await request(app)
+        .post('/api/admissions/reconciliation/runs')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(201);
+
+      const f = await pool.query(
+        `SELECT detail FROM admission_reconciliation_findings
+         WHERE document_id=$1 AND finding_type='storage_failure'`,
+        [docId]
+      );
+      expect(f.rowCount).toBeGreaterThanOrEqual(1);
+      f.rows.forEach(row => {
+        expect(row.detail).not.toContain(distinctiveName);
+        expect(row.detail).not.toContain('must-not-appear');
+      });
+    } finally {
+      spy.mockRestore();
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [docId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [docId]);
+    }
+  }, 20000);
+
+  test('finding detail stored in DB uses only allowlisted error codes', async () => {
+    const r = await pool.query(
+      `INSERT INTO admission_documents
+         (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+       VALUES ($1, $2, $3, 'other', 'unknown-code-test.pdf', $4, 'application/pdf')
+       RETURNING id`,
+      [schoolId, testAdmissionId, parentUserId,
+       `private-admissions/${testAdmissionId}/issue23b-${RUN_ID}.pdf`]
+    );
+    const docId = r.rows[0].id;
+
+    // Use a provider-specific, non-allowlisted code
+    const spy = jest.spyOn(storage, 'fileExists').mockImplementation(async (p) => {
+      if (p.includes(`issue23b-${RUN_ID}`)) {
+        const err = new Error('firebase: credential refresh failed');
+        err.code = 'PROVIDER_CREDENTIAL_EXPIRED';
+        throw err;
+      }
+      return false;
+    });
+
+    try {
+      await request(app)
+        .post('/api/admissions/reconciliation/runs')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      const f = await pool.query(
+        `SELECT detail FROM admission_reconciliation_findings
+         WHERE document_id=$1 AND finding_type='storage_failure'`,
+        [docId]
+      );
+      expect(f.rowCount).toBeGreaterThanOrEqual(1);
+      f.rows.forEach(row => {
+        // Non-allowlisted code must be mapped to generic STORAGE_ERROR
+        expect(row.detail).not.toContain('PROVIDER_CREDENTIAL_EXPIRED');
+        expect(row.detail).not.toContain('credential refresh');
+        expect(row.detail).toContain('STORAGE_ERROR');
+      });
+    } finally {
+      spy.mockRestore();
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [docId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [docId]);
+    }
+  }, 20000);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 24. Cursor-based continuation of partial scans (issue 8)
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('Phase 2.5B — 24. Cursor-based scan continuation', () => {
+  const CURSOR_LIMIT = 2;
+  let cursorDocIds = [];
+
+  beforeAll(async () => {
+    // Insert 4 documents with nonexistent storage paths — all will show missing_file
+    reconRoute._setMaxDocsForTest(CURSOR_LIMIT);
+    for (let i = 0; i < 4; i++) {
+      const r = await pool.query(
+        `INSERT INTO admission_documents
+           (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path, mime_type)
+         VALUES ($1, $2, $3, 'other', $4, $5, 'application/pdf')
+         RETURNING id`,
+        [schoolId, testAdmissionId, parentUserId,
+         `cursor-${i}.pdf`,
+         `private-admissions/${testAdmissionId}/CURSOR_${RUN_ID}_${i}.pdf`]
+      );
+      cursorDocIds.push(r.rows[0].id);
+    }
+  }, 20000);
+
+  afterAll(async () => {
+    reconRoute._resetMaxDocs();
+    for (const docId of cursorDocIds) {
+      await pool.query('DELETE FROM admission_reconciliation_findings WHERE document_id=$1', [docId]);
+      await pool.query('DELETE FROM admission_documents WHERE id=$1', [docId]);
+    }
+  }, 20000);
+
+  test('run 1 (no cursor): scan_complete=false and cursor_next is a valid UUID', async () => {
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(201);
+    const s = res.body.summary;
+    expect(s.scan_complete).toBe(false);
+    expect(s.docs_inspected).toBe(CURSOR_LIMIT);
+    expect(s.docs_total).toBeGreaterThan(CURSOR_LIMIT);
+    expect(s.cursor_next).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    );
+  });
+
+  test('run 2 (with cursor): inspects remaining docs and scan_complete=true', async () => {
+    // Run 1 again to get cursor_next
+    const run1 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(run1.status).toBe(201);
+    const cursorNext = run1.body.summary.cursor_next;
+    expect(cursorNext).toBeTruthy();
+
+    // Run 2 continues from cursor
+    const run2 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: cursorNext });
+    expect(run2.status).toBe(201);
+    const s2 = run2.body.summary;
+    expect(s2.docs_inspected).toBeGreaterThan(0);
+    expect(s2.scan_complete).toBe(true);
+    expect(s2.cursor_next).toBeNull();
+  }, 20000);
+
+  test('cursor from a different school is rejected with 400', async () => {
+    // Use a valid UUID that is not a document in this school
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: '00000000-0000-0000-0000-000000000001' });
+    expect(res.status).toBe(400);
+  });
+
+  test('malformed cursor returns 400', async () => {
+    const res = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: 'not-a-uuid' });
+    expect(res.status).toBe(400);
+  });
+
+  test('cursor-continuation runs do not perform unreferenced-file detection', async () => {
+    // Get a valid cursor first
+    const run1 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const cursorNext = run1.body.summary.cursor_next;
+    if (!cursorNext) return; // skip if first run already complete (all docs fit in limit)
+
+    const run2 = await request(app)
+      .post('/api/admissions/reconciliation/runs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cursor: cursorNext });
+    expect(run2.status).toBe(201);
+    // Cursor runs never perform unreferenced-file detection regardless of scan_complete
+    expect(run2.body.summary.unreferenced_file).toBe(0);
+  }, 20000);
 });

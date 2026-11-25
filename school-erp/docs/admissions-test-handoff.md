@@ -25,16 +25,20 @@ No secrets belong in this file.
 
 ## ⚠️ Blocking: redeploy backend before testing
 
-Vercel serverless env vars are sealed at deploy time. The current preview deployment (`m2byvj3ca`) was created before `ADMISSIONS_URL` was in scope for it, so CORS rejects the portal origin. A fresh deploy will have the correct env vars.
+Vercel serverless env vars are sealed at deploy time. The `m2byvj3ca` deployment was created before `ADMISSIONS_URL`, `CORS_ALLOW_SCHOOL_DEFAULTS=false`, `RUNTIME_MIGRATIONS=off`, and `EXPECTED_DATABASE_HOST` were added to the `Preview (admissions-v1-prototype)` scope. **Behavioral evidence confirms these safeguards are NOT active on `m2byvj3ca`:**
+- `CORS_ALLOW_SCHOOL_DEFAULTS`: School production origins are ALLOWED (pebbles-college-international-schoo.vercel.app, localhost:5173, pebbleseducation.com.au all return HTTP 204) — env var missing, defaulting to `true`. The school production frontend CAN currently reach this test backend.
+- Portal origin: REJECTED (env var `ADMISSIONS_URL` also not sealed) — HTTP 500 CORS error.
 
-Vercel free tier hit 100 deployments/day. Reset is at midnight UTC.
+A fresh deploy from `admissions-v1-prototype` with all env vars in scope will have the correct sealed environment.
 
-**When ready (tomorrow):**
+Vercel free tier hit 100 deployments/day rolling limit. Wait for explicit authorization before deploying.
+
+**When authorized:**
 1. `cd school-erp/backend && vercel deploy` → note the new URL (e.g. `pebbles-admissions-test-backend-xxxxxxxx.vercel.app`)
 2. Update `admissions-portal/vercel.json` → replace `m2byvj3ca` with the new hash
 3. `git add admissions-portal/vercel.json && git commit -m "Point portal at new test backend" && git push`
-4. Test CORS: `curl -sI -X OPTIONS https://pebbles-admissions-test-backend-<NEW>.vercel.app/api/auth/register-parent -H "Origin: https://pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app"`
-   → expect `access-control-allow-origin: https://pebbles-...`
+4. Verify CORS: `curl -sI -X OPTIONS https://pebbles-admissions-test-backend-<NEW>.vercel.app/api/auth/register-parent -H "Origin: https://pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app"` → expect `access-control-allow-origin: https://pebbles-...`
+5. Verify isolation: school origin must be REJECTED after new deploy (confirms `CORS_ALLOW_SCHOOL_DEFAULTS=false` is sealed)
 
 The portal (`pebbles-admissions-portal-preview`) keeps its Vercel Authentication.
 

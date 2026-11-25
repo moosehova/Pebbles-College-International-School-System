@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://pebbles-admissions-test-backend-duuj5hqnm.vercel.app/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://pebbles-admissions-test-backend-m2byvj3ca.vercel.app/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

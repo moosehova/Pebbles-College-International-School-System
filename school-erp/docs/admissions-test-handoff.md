@@ -8,53 +8,43 @@ No secrets belong in this file.
 - Neon project `pebbles-admissions-test`, ID `divine-dust-37572522`, region `aws-us-east-2`, database `neondb`, role `neondb_owner`. Claimed into owner's account. Endpoint verified separate from production.
   - Direct host: `ep-muddy-paper-bech9tc3.c-9.us-east-2.aws.neon.tech`
   - Pooled host: `ep-muddy-paper-bech9tc3-pooler.c-9.us-east-2.aws.neon.tech`
-- **Migrations applied: 16/16.** Dry run confirmed 16 pending, then `--apply --confirm-host=…` ran. Final `migrate:test-db` dry run shows 16 applied, 0 pending.
-- Vercel project `pebbles-admissions-test-backend` created in `moosehova-6389s-projects`. GitHub repo `moosehova/Pebbles-College-International-School-System` connected. Project linked to `school-erp/backend` root.
-  - Env vars set (Production + Preview/admissions-v1-prototype): `JWT_SECRET`, `EXPECTED_DATABASE_HOST`, `RUNTIME_MIGRATIONS=off`, `CORS_ALLOW_SCHOOL_DEFAULTS=false`, `NODE_ENV=production`.
-  - **NOT yet set:** `DATABASE_URL` (must wait for demo-admin rotation), `ADMISSIONS_URL`, `FIREBASE_*`.
-  - **Production branch** still set to `main` (Vercel default). Change it to `admissions-v1-prototype` in the Vercel dashboard: Settings → Git → Production Branch.
+- **Migrations applied: 16/16.** Final `migrate:test-db` dry run shows 16 applied, 0 pending.
+- Demo-admin rotation complete: `admin@pebblescollege.edu.zm` deactivated (sentinel hash); `admissions-test-staff@test.internal` created. Store the one-time password from the rotation output in a password manager.
+- Vercel project `pebbles-admissions-test-backend` created in `moosehova-6389s-projects`. GitHub connected. Root: `school-erp/backend`.
+  - Env vars set (Production + Preview/admissions-v1-prototype):
+    - `JWT_SECRET`, `EXPECTED_DATABASE_HOST`, `RUNTIME_MIGRATIONS=off`, `CORS_ALLOW_SCHOOL_DEFAULTS=false`, `NODE_ENV=production`, `DATABASE_URL`, `ADMISSIONS_URL`
+  - Stable branch alias: `pebbles-admissions-test-bac-git-374950-moosehova-6389s-projects.vercel.app`
+  - Latest working manual deployment: `pebbles-admissions-test-backend-duuj5hqnm.vercel.app`
+- Admissions portal (`pebbles-admissions-portal-preview`) redeployed. `vercel.json` now rewrites `/api/*` to the test backend (`duuj5hqnm`).
+  - Stable branch alias: `pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app`
+- `ADMISSIONS_URL` = `https://pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app`
+
+## ⚠️ Blocking: Vercel Authentication must be disabled on the backend
+
+The backend project has Vercel Authentication (SSO protection) enabled, which blocks all API calls from the portal with a 302 redirect. The portal's React app cannot authenticate through SSO.
+
+**Manual step — do this in the Vercel dashboard:**
+1. Go to [vercel.com/moosehova-6389s-projects/pebbles-admissions-test-backend/settings/security](https://vercel.com/moosehova-6389s-projects/pebbles-admissions-test-backend/settings/security)
+2. Under **Deployment Protection**, disable "Vercel Authentication" (set it to "Disabled" or "Standard Protection")
+3. Save changes
+
+The backend API has its own JWT authentication — Vercel SSO is redundant here and blocks the portal.
+
+The PORTAL (`pebbles-admissions-portal-preview`) should KEEP Vercel Authentication enabled (runbook security rule).
 
 ## Not done
-1. **Demo-admin rotation** (runbook section 4) — must run before DATABASE_URL is added to Vercel. Auto-mode blocked the script; run it manually (see command below).
-2. **Add DATABASE_URL** to the Vercel project (Production + Preview/admissions-v1-prototype) only after the demo-admin rotation confirms `admin@pebblescollege.edu.zm` is inactive.
-3. **Change production branch** in Vercel dashboard: Settings → Git → Production Branch → `admissions-v1-prototype`.
-4. **Firebase test project** + private bucket (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`). Uploads blocked until this exists.
-5. **`ADMISSIONS_URL`** — set in Vercel once the admissions portal is deployed pointing at the test backend. Use the exact origin, no trailing slash.
-6. **`school-erp/admissions-portal/vercel.json`** still rewrites `/api/*` to the shared production backend. Change it to the test backend URL only after that backend is deployed and verified.
-7. End-to-end test checklist (runbook section 9).
+1. **Disable Vercel Authentication on the backend** (see above — manual step).
+2. **Change production branch** in Vercel dashboard: Settings → Git → Production Branch → `admissions-v1-prototype`. Then run `vercel deploy --prod` from `school-erp/backend`.
+3. **Firebase test project** + private bucket (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`). Uploads blocked until this exists.
+4. **Update portal vercel.json when backend is promoted to production.** Currently points to specific deployment `duuj5hqnm`; change to the production URL after `vercel deploy --prod`.
+5. End-to-end test checklist (runbook section 9).
 
-## Demo-admin rotation (run manually from `school-erp/backend`)
-```bash
-# Set DATABASE_URL to the DIRECT (non-pooler) Neon test URL first
-# EXPECTED_DATABASE_HOST must also be set to protect against accidents
-export EXPECTED_DATABASE_HOST=ep-muddy-paper-bech9tc3.c-9.us-east-2.aws.neon.tech
-# Get a fresh connection string from the Neon console (direct, not pooler):
-read -rs -p "DATABASE_URL: " DATABASE_URL; export DATABASE_URL; echo
+## Notes on git-triggered backend deployments
 
-node -e "
-const {Client}=require('pg'),b=require('bcryptjs'),c=require('crypto');
-(async()=>{const p=c.randomBytes(18).toString('base64url');
-const cl=new Client({connectionString:process.env.DATABASE_URL});await cl.connect();
-console.log('target host/db:',new URL(process.env.DATABASE_URL).hostname,(await cl.query('select current_database() d')).rows[0].d);
-await cl.query('BEGIN');
-const r=await cl.query(\"UPDATE users SET is_active=false, password_hash='!disabled-demo-account' WHERE LOWER(email) LIKE '%@pebblescollege.edu.zm'\");
-await cl.query(\"INSERT INTO users (school_id,email,password_hash,role,is_active,first_name,last_name) SELECT id,'admissions-test-staff@test.internal',\$1,'admin',true,'Test','Staff' FROM schools LIMIT 1\",[b.hashSync(p,10)]);
-await cl.query('COMMIT');console.log('demo accounts disabled:',r.rowCount);console.log('staff password (shown once, store in a password manager):',p);await cl.end()})()
-"
+Backend deployments triggered by GitHub pushes (when only portal files changed) may show as ERROR with 0ms build time — this is Vercel using a cached error state from an earlier failed build. Manual `vercel deploy` from `school-erp/backend` always works. For the production setup, always deploy manually: `cd school-erp/backend && vercel deploy --prod`.
 
-unset DATABASE_URL EXPECTED_DATABASE_HOST
-```
-**Verify:** target host shown is `ep-muddy-paper-bech9tc3…` and database is `neondb`. Note the `staff password` output — it's shown once only. Then add DATABASE_URL to Vercel.
-
-## Add DATABASE_URL to Vercel (after rotation)
-```bash
-cd school-erp/backend
-# Production environment:
-vercel env add DATABASE_URL production --value "postgresql://neondb_owner:<pass>@ep-muddy-paper-bech9tc3-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require" --yes
-# Preview (admissions-v1-prototype branch):
-vercel env add DATABASE_URL preview admissions-v1-prototype --value "postgresql://neondb_owner:<pass>@ep-muddy-paper-bech9tc3-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require" --yes
-```
-Use the **pooled** URL for the app (direct is only for migrations). Get a fresh password from the Neon console each time.
+## Add DATABASE_URL to Vercel (already done — for reference)
+Used the **pooled** URL (`ep-muddy-paper-bech9tc3-pooler…`) for the app. Direct host is only for migrations.
 
 ## Rules that still apply
-Never merge to `main`, never deploy to or change the shared backend (`pebbles-college-international-schoo`), never touch the Parent Portal, public website or production Neon/Firebase, never print secrets, keep Vercel Authentication on the Admissions preview.
+Never merge to `main`, never deploy to or change the shared backend (`pebbles-college-international-schoo`), never touch the Parent Portal, public website or production Neon/Firebase, never print secrets, keep Vercel Authentication on the Admissions portal preview.

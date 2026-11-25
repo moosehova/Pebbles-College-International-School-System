@@ -13,7 +13,7 @@ No secrets belong in this file.
 - Vercel project `pebbles-admissions-test-backend` — env vars set (Production + Preview/admissions-v1-prototype):
   - `JWT_SECRET`, `EXPECTED_DATABASE_HOST`, `RUNTIME_MIGRATIONS=off`, `CORS_ALLOW_SCHOOL_DEFAULTS=false`, `NODE_ENV=production`
   - `DATABASE_URL` (pooled Neon URL)
-  - `ADMISSIONS_URL` = `https://pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app`
+  - `ADMISSIONS_URL` = `https://pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app` (Production + Preview/admissions-v1-prototype)
   - `FIREBASE_PROJECT_ID` = `pebbles-admissions-test`
   - `FIREBASE_CLIENT_EMAIL` = `firebase-adminsdk-fbsvc@pebbles-admissions-test.iam.gserviceaccount.com`
   - `FIREBASE_PRIVATE_KEY` (encrypted)
@@ -23,19 +23,23 @@ No secrets belong in this file.
 - Admissions portal (`pebbles-admissions-portal-preview`) deployed; `vercel.json` rewrites `/api/*` to test backend `m2byvj3ca`.
   - Portal branch alias: `pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app`
 
-## ⚠️ Blocking: Vercel Authentication must be disabled on the backend
+## ⚠️ Blocking: redeploy backend before testing
 
-The backend project has Vercel Authentication (SSO protection) enabled, which blocks all API calls with a 302 redirect. The portal's React app cannot authenticate through SSO.
+Vercel serverless env vars are sealed at deploy time. The current preview deployment (`m2byvj3ca`) was created before `ADMISSIONS_URL` was in scope for it, so CORS rejects the portal origin. A fresh deploy will have the correct env vars.
 
-**Manual step — Vercel dashboard:**
-1. Go to `vercel.com/moosehova-6389s-projects/pebbles-admissions-test-backend/settings/security`
-2. Under **Deployment Protection**, set to **Disabled**
-3. Save
+Vercel free tier hit 100 deployments/day. Reset is at midnight UTC.
 
-The portal (`pebbles-admissions-portal-preview`) should **keep** its Vercel Authentication.
+**When ready (tomorrow):**
+1. `cd school-erp/backend && vercel deploy` → note the new URL (e.g. `pebbles-admissions-test-backend-xxxxxxxx.vercel.app`)
+2. Update `admissions-portal/vercel.json` → replace `m2byvj3ca` with the new hash
+3. `git add admissions-portal/vercel.json && git commit -m "Point portal at new test backend" && git push`
+4. Test CORS: `curl -sI -X OPTIONS https://pebbles-admissions-test-backend-<NEW>.vercel.app/api/auth/register-parent -H "Origin: https://pebbles-admissions-portal-p-git-cce2f0-moosehova-6389s-projects.vercel.app"`
+   → expect `access-control-allow-origin: https://pebbles-...`
+
+The portal (`pebbles-admissions-portal-preview`) keeps its Vercel Authentication.
 
 ## Not done
-1. **Disable Vercel Authentication on the backend** (see above).
+1. **Redeploy backend** (see above) — CORS will work once the new deployment has sealed env vars with `ADMISSIONS_URL`.
 2. **Change production branch** in Vercel dashboard: Settings → Git → Production Branch → `admissions-v1-prototype`. Then run `vercel deploy --prod` from `school-erp/backend`. After this, update portal `vercel.json` to the new stable production URL.
 3. End-to-end test checklist (runbook section 9): health check, guard check, CORS preflight, demo controls, registration flow, staff workflow, security tests.
 

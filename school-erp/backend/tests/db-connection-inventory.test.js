@@ -24,7 +24,7 @@ const files = [
   ...SCAN_DIRS.flatMap(d => walk(path.join(ROOT, d))),
   ...fs.readdirSync(ROOT).filter(f => f.endsWith('.js')).map(f => path.join(ROOT, f)),   // root-level scripts
 ];
-const rel = f => path.relative(ROOT, f);
+const rel = f => path.relative(ROOT, f).replace(/\\/g, '/');
 const CONNECTS = /require\(['"]pg['"]\)|\bnew\s+(Client|Pool|ClientCtor)\b/;
 const GUARD = /assertExpectedDatabaseHost\(/;
 

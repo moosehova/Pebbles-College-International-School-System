@@ -5,7 +5,7 @@
 process.env.CORS_ALLOW_SCHOOL_DEFAULTS = 'false';
 process.env.ADMISSIONS_URL = 'https://admissions-iso.example.org';
 process.env.ADMISSIONS_PREVIEW_ORIGINS = 'https://pebbles-admissions-preview-iso1.vercel.app';
-delete process.env.FRONTEND_URL;
+process.env.FRONTEND_URL = '';  // empty keeps dotenv from restoring it when src/index loads .env
 
 const request = require('supertest');
 const { app, waitForMigrations } = require('./helpers');

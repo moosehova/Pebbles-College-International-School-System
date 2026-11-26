@@ -346,25 +346,53 @@ const NEON_APP_TABLES = [
 
 async function setupNeon() {
   const schemaSql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
+  // Extract only the seed INSERT statements (everything after the SEED comment).
+  // schema.sql uses CREATE TABLE without IF NOT EXISTS, so re-running the full
+  // file on an already-migrated database errors. We only need the seed rows.
+  const seedMarker = '-- ── SEED:';
+  const seedIdx = schemaSql.indexOf(seedMarker);
+  const seedSql = seedIdx >= 0 ? schemaSql.slice(seedIdx).replace(/^--[^\n]*\n/gm, '').trim() : '';
+
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   try {
     await client.connect();
 
-    // Re-apply schema (safe no-op for existing objects)
-    await client.query(schemaSql);
+    // Apply full schema only when base tables are absent (fresh database).
+    const hasBaseTable = (await client.query(
+      `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='schools'`
+    )).rowCount > 0;
+    if (!hasBaseTable) {
+      await client.query(schemaSql);
+      console.log('[globalSetup] Schema applied from schema.sql (fresh database).');
+    } else {
+      console.log('[globalSetup] Schema already present — skipping schema.sql re-apply.');
+    }
 
     // Build a deduplicated, quoted table list for the TRUNCATE statement.
-    // Using CASCADE lets PostgreSQL resolve any remaining FK dependencies
-    // without us having to get the order exactly right.
+    // Filter to only tables that actually exist — NEON_APP_TABLES may list tables
+    // that are created by migrations not yet reflected in the current schema (e.g.
+    // kiosk_sessions). Using CASCADE lets PostgreSQL resolve remaining FK deps.
+    const existingTablesResult = await client.query(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema='public'`
+    );
+    const existingTables = new Set(existingTablesResult.rows.map(r => r.table_name));
     const seen = new Set();
     const tableList = NEON_APP_TABLES
-      .filter(t => { if (seen.has(t)) return false; seen.add(t); return true; })
+      .filter(t => { if (seen.has(t) || !existingTables.has(t)) return false; seen.add(t); return true; })
       .map(t => `"${t}"`)
       .join(', ');
 
-    await client.query(
-      `TRUNCATE ${tableList} RESTART IDENTITY CASCADE`
-    );
+    if (tableList) {
+      await client.query(
+        `TRUNCATE ${tableList} RESTART IDENTITY CASCADE`
+      );
+    }
+
+    // Re-insert seed rows (school, admin user, academic year, term) after TRUNCATE.
+    if (seedSql) {
+      await client.query(seedSql);
+      console.log('[globalSetup] Seed data re-applied.');
+    }
 
     // Reset application sequences explicitly (not all will have RESTART IDENTITY)
     await client.query(`

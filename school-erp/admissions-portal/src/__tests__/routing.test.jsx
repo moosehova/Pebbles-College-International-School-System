@@ -14,7 +14,11 @@ import App from '../App'
 import { AuthProvider } from '../context/AuthContext'
 
 const config = JSON.parse(readFileSync(resolvePath(process.cwd(), 'vercel.json'), 'utf8'))
-const BACKEND = 'https://pebbles-college-international-schoo.vercel.app'
+
+// Derive the backend origin from the first non-SPA rewrite rule so the test
+// stays valid regardless of which backend deployment vercel.json points at.
+const apiRewrite = config.rewrites.find(r => r.destination !== '/index.html')
+const BACKEND = apiRewrite ? new URL(apiRewrite.destination).origin : ''
 
 // Minimal model of Vercel's rewrite matching: first matching rule wins.
 function resolve(path) {
@@ -31,7 +35,7 @@ function resolve(path) {
 }
 
 describe('vercel.json (admissions portal)', () => {
-  it('rewrites /api/* to the existing backend BEFORE the SPA catch-all', () => {
+  it('rewrites /api/* to the configured backend BEFORE the SPA catch-all', () => {
     expect(resolve('/api/auth/register-parent')).toBe(`${BACKEND}/api/auth/register-parent`)
     expect(resolve('/api/auth/verify-email')).toBe(`${BACKEND}/api/auth/verify-email`)
     expect(resolve('/api/admissions/my')).toBe(`${BACKEND}/api/admissions/my`)
@@ -49,11 +53,13 @@ describe('vercel.json (admissions portal)', () => {
     }
   })
 
-  it('contains no secrets and points only at the existing backend', () => {
+  it('contains no secrets and all API rewrites point at an HTTPS backend', () => {
     const raw = JSON.stringify(config)
     expect(raw).not.toMatch(/secret|token|password|key=/i)
     for (const r of config.rewrites) {
-      if (r.destination !== '/index.html') expect(r.destination.startsWith(BACKEND + '/')).toBe(true)
+      if (r.destination !== '/index.html') {
+        expect(r.destination.startsWith('https://')).toBe(true)
+      }
     }
   })
 })

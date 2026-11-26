@@ -130,30 +130,30 @@ function drawLabelValue(doc, label, value, x, y, w) {
 
 /**
  * Draw the prominent key-figure box (flat #F5F7FA background).
- * Box height: 60pt
- * Label: 7.5pt bold slate at boxY+15
- * Amount: 18pt bold navy at boxY+36
+ * Box height: 66pt
+ * Label: 7.5pt bold slate at boxY+11
+ * Amount: 18pt bold navy at boxY+26
  * Currency: right-aligned at boxY+37
- * Optional note: smaller text at boxY+47 (e.g. draft warning)
+ * Optional note: smaller text at boxY+49 (e.g. draft warning)
  */
 function drawKeyFigureBox(doc, { label, amount, note }) {
   const pageW    = doc.page.width;
   const marginX  = MARGIN;
   const contentW = pageW - marginX * 2;
-  const boxH     = 60;
+  const boxH     = 66;
   const boxY     = doc.y;
 
   doc.rect(marginX, boxY, contentW, boxH).fill(BRAND.bg);
 
   doc.font(FONT_BOLD).fontSize(7.5).fillColor(BRAND.slate)
-    .text(label.toUpperCase(), marginX + 14, boxY + 15, { lineBreak: false });
+    .text(label.toUpperCase(), marginX + 14, boxY + 11, { lineBreak: false });
 
   doc.font(FONT_BOLD).fontSize(18).fillColor(BRAND.navy)
-    .text(fmtMoney(amount), marginX + 14, boxY + 36, { lineBreak: false });
+    .text(fmtMoney(amount), marginX + 14, boxY + 26, { lineBreak: false });
 
   if (note) {
     doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
-      .text(note, marginX + 14, boxY + 47, { lineBreak: false });
+      .text(note, marginX + 14, boxY + 49, { lineBreak: false });
   } else {
     doc.font(FONT_REG).fontSize(8).fillColor(BRAND.slate)
       .text('Currency: ZMW', marginX, boxY + 37, { width: contentW - 4, align: 'right', lineBreak: false });

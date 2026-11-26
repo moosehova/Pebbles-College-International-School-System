@@ -61,7 +61,11 @@ The portal (`pebbles-admissions-portal-preview`) keeps its Vercel Authentication
 
 ## Not done
 1. **Fix DATABASE_URL scope** (see ⚠️ blocking section above) — CORS is active but backend connects to wrong DB. Fix in Vercel dashboard, then redeploy with `EXPECTED_DATABASE_HOST` flag to confirm guard passes.
-2. **Firebase upload + retrieval test** — service account JSON still on disk at `C:\Users\MH WORKSPACE\Downloads\pebbles-admissions-test-firebase-adminsdk-fbsvc-348a14a541.json`. Do NOT delete until an actual upload and authorized retrieval test succeeds.
+2. **Firebase Storage bucket** — `pebbles-admissions-test.firebasestorage.app` does not exist. Cloud Storage requires billing to be enabled on the Google Cloud project. Steps:
+   a. In [Google Cloud Console](https://console.cloud.google.com) → select `pebbles-admissions-test` → Billing → link a billing account  
+   b. Then in [Firebase Console](https://console.firebase.google.com) → `pebbles-admissions-test` → Build → Storage → Get started → choose location `us-east1`  
+   c. After bucket exists, run smoke test: `cd school-erp/backend && node <test-script>` using the service account JSON  
+   d. Do NOT delete `C:\Users\MH WORKSPACE\Downloads\pebbles-admissions-test-firebase-adminsdk-fbsvc-348a14a541.json` until upload + retrieval test passes
 3. **Change production branch** in Vercel dashboard: Settings → Git → Production Branch → `admissions-v1-prototype`. Then run `vercel deploy --prod` from `school-erp/backend`. After this, update portal `vercel.json` to the new stable production URL.
 4. End-to-end test checklist (runbook section 9): health check, guard check, CORS preflight, demo controls, registration flow, staff workflow, security tests.
 

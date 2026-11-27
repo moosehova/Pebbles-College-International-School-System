@@ -27,14 +27,22 @@ function getZambiaDateTime(now = new Date()) {
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
+      fractionalSecondDigits: 3,
       hourCycle: 'h23',
     }).formatToParts(now).map(part => [part.type, part.value])
   )
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}:${parts.second}.${parts.fractionalSecond || '000'}`,
+  }
 }
 
 function assessmentScheduleKey(assessment) {
-  return `${String(assessment.scheduled_date || '').slice(0, 10)}T${String(assessment.scheduled_time || '00:00').slice(0, 5)}`
+  const date = String(assessment.scheduled_date || '').slice(0, 10)
+  const rawTime = String(assessment.scheduled_time || '00:00').slice(0, 8)
+  const time = rawTime.length === 5 ? `${rawTime}:00` : rawTime.padEnd(8, '0')
+  return `${date}T${time}.000`
 }
 
 function isAssessmentDue(assessment, now = new Date()) {

@@ -187,6 +187,24 @@ async function notifyParentOfAssessmentBooking(admission, booking) {
   });
 }
 
+async function notifyParentOfAssessmentReschedule(admission, previousBooking, updatedBooking) {
+  const formatDate = value => value ? new Date(value).toLocaleDateString('en-ZM') : '';
+  const formatTime = value => value ? String(value).slice(0, 5) : '';
+  const online = updatedBooking?.delivery_mode === 'online';
+  return notifyAdmissionParent(admission, {
+    subject: 'Your admissions assessment booking has changed',
+    paragraphs: [
+      'Your assessment appointment has been successfully rescheduled.',
+      `Previous appointment: ${[formatDate(previousBooking?.scheduled_date), formatTime(previousBooking?.scheduled_time)].filter(Boolean).join(' at ')} (Zambia time).`,
+      `New appointment: ${[formatDate(updatedBooking?.scheduled_date), formatTime(updatedBooking?.scheduled_time)].filter(Boolean).join(' at ')} (Zambia time).`,
+      online
+        ? 'Format: Online. The previous joining link has been cleared because the appointment changed. The school will share updated joining details in your Parent Admissions Portal before the new appointment.'
+        : 'Format: At school. Please attend Pebbles College International School at the new appointment time.',
+    ],
+    ctaLabel: 'View updated assessment booking',
+  });
+}
+
 async function notifyParentOfOnlineAssessmentDetails(admission, assessment) {
   const date = assessment?.scheduled_date ? new Date(assessment.scheduled_date).toLocaleDateString('en-ZM') : '';
   const time = assessment?.scheduled_time ? String(assessment.scheduled_time).slice(0, 5) : '';
@@ -279,6 +297,7 @@ module.exports = {
   notifyParentOfDecision,
   notifyParentOfPaymentReview,
   notifyParentOfAssessmentBooking,
+  notifyParentOfAssessmentReschedule,
   notifyParentOfOnlineAssessmentDetails,
   notifyParentOfAssessmentOutcome,
   notifyParentOfDocumentRequest,

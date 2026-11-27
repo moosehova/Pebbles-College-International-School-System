@@ -414,16 +414,21 @@ router.post('/:id/documents', (req, res) => {
     try {
       // Pre-flight: fast ownership + stage check before saving to storage
       const preflight = await pool.query(
-        `SELECT id, stage FROM admissions
-         WHERE id=$1 AND parent_user_id=$2 AND school_id=$3`,
+        `SELECT a.id, a.stage,
+                EXISTS (
+                  SELECT 1 FROM admission_assessments ass
+                  WHERE ass.admission_id=a.id AND ass.school_id=a.school_id
+                    AND ass.outcome='passed'
+                ) AS assessment_passed
+         FROM admissions a
+         WHERE a.id=$1 AND a.parent_user_id=$2 AND a.school_id=$3`,
         [req.params.id, req.user.id, req.user.school_id]
       );
       const admission = preflight.rows[0];
       if (!admission) return res.status(404).json({ error: 'Application not found' });
 
-      const uploadableStages = ['draft', 'submitted', 'under_review', 'documents_required'];
-      if (!uploadableStages.includes(admission.stage)) {
-        return res.status(409).json({ error: 'Documents cannot be uploaded at this stage.' });
+      if (admission.stage !== 'documents_required' || !admission.assessment_passed) {
+        return res.status(409).json({ error: 'Documents can only be uploaded after the school records a passed assessment and requests the document.' });
       }
 
       // Validate actual file content against expected magic bytes.
@@ -436,6 +441,15 @@ router.post('/:id/documents', (req, res) => {
         return res.status(400).json({
           error: `Unsupported document type. Accepted: ${ADMISSION_DOC_TYPES.join(', ')}`,
         });
+      }
+      const openRequest = await pool.query(
+        `SELECT id FROM admission_document_requests
+         WHERE admission_id=$1 AND school_id=$2 AND doc_type=$3 AND status='open'
+         LIMIT 1`,
+        [req.params.id, req.user.school_id, doc_type]
+      );
+      if (!openRequest.rows[0]) {
+        return res.status(409).json({ error: 'The school has not requested this document, or it has already been uploaded.' });
       }
       const safeFilename = sanitizeFilename(req.file.originalname);
 
@@ -467,8 +481,14 @@ router.post('/:id/documents', (req, res) => {
         await client.query('BEGIN');
 
         const recheck = await client.query(
-          `SELECT id, stage FROM admissions
-           WHERE id=$1 AND parent_user_id=$2 AND school_id=$3 FOR UPDATE`,
+          `SELECT a.id, a.stage,
+                  EXISTS (
+                    SELECT 1 FROM admission_assessments ass
+                    WHERE ass.admission_id=a.id AND ass.school_id=a.school_id
+                      AND ass.outcome='passed'
+                  ) AS assessment_passed
+           FROM admissions a
+           WHERE a.id=$1 AND a.parent_user_id=$2 AND a.school_id=$3 FOR UPDATE`,
           [req.params.id, req.user.id, req.user.school_id]
         );
         const recheckAdmission = recheck.rows[0];
@@ -482,23 +502,34 @@ router.post('/:id/documents', (req, res) => {
           });
           return res.status(404).json({ error: 'Application not found' });
         }
-        if (!uploadableStages.includes(recheckAdmission.stage)) {
+        if (recheckAdmission.stage !== 'documents_required' || !recheckAdmission.assessment_passed) {
           await client.query('ROLLBACK');
           await logStorageOrphan({
             school_id: req.user.school_id, admission_id: req.params.id,
             storage_path: storagePath, original_filename: safeFilename,
             mime_type: req.file.mimetype, file_size: req.file.size,
-            error_detail: `Stage '${recheckAdmission.stage}' not uploadable at transactional re-verification`,
+            error_detail: 'Admission no longer eligible for requested document upload',
           });
-          return res.status(409).json({ error: 'Documents cannot be uploaded at this stage.' });
+          return res.status(409).json({ error: 'Documents can only be uploaded after a passed assessment and an active school request.' });
         }
 
-        // Lock any open document request for this doc_type
+        // Lock the exact outstanding request so unrequested documents cannot be submitted.
         const reqRow = await client.query(
           `SELECT id FROM admission_document_requests
-           WHERE admission_id=$1 AND doc_type=$2 AND status='open' FOR UPDATE`,
-          [req.params.id, doc_type]
+           WHERE admission_id=$1 AND school_id=$2 AND doc_type=$3 AND status='open'
+           FOR UPDATE`,
+          [req.params.id, req.user.school_id, doc_type]
         );
+        if (!reqRow.rows[0]) {
+          await client.query('ROLLBACK');
+          await logStorageOrphan({
+            school_id: req.user.school_id, admission_id: req.params.id,
+            storage_path: storagePath, original_filename: safeFilename,
+            mime_type: req.file.mimetype, file_size: req.file.size,
+            error_detail: `No active request for document type '${doc_type}' at transactional re-verification`,
+          });
+          return res.status(409).json({ error: 'The school has not requested this document, or it has already been uploaded.' });
+        }
 
         const r = await client.query(
           `INSERT INTO admission_documents

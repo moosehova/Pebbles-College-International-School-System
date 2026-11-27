@@ -2,6 +2,7 @@ const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 const { Resend } = require('resend');
+const { FIREBASE_CONFIGURED } = require('../utils/storage');
 
 // GET /api/health/detailed — admin-only comprehensive health check
 router.get('/detailed', authenticate, authorize('admin', 'super_admin', 'admin_officer'), async (req, res) => {
@@ -146,6 +147,6 @@ router.get('/detailed', authenticate, authorize('admin', 'super_admin', 'admin_o
 });
 
 // GET /api/health — public ping
-router.get('/', (req, res) => res.json({ status: 'ok', time: new Date() }));
+router.get('/', (req, res) => res.json({ status: 'ok', time: new Date(), private_storage_ready: FIREBASE_CONFIGURED, email_provider_ready: !!(process.env.RESEND_API_KEY || process.env.SMTP_HOST) }));
 
 module.exports = router;

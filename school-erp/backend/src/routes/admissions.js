@@ -12,6 +12,7 @@ const {
   notifyParentOfPaymentReview,
   notifyParentOfAssessmentOutcome,
   notifyParentOfOnlineAssessmentDetails,
+  notifyParentOfDocumentRequests,
   notifyParentOfDocumentRequest,
   notifyParentOfDocumentReview,
 } = require('../utils/admissionsNotifications');
@@ -985,71 +986,119 @@ router.get('/:id/document-requests', authorize('admin', 'super_admin', 'admin_of
 // ─── POST /:id/document-requests — staff requests a document from the parent ──
 
 router.post('/:id/document-requests', authorize('admin', 'super_admin', 'admin_officer'), [
-  body('doc_type').trim().notEmpty().withMessage('Document type is required'),
+  body('doc_type').optional().trim().notEmpty(),
+  body('doc_types').optional().isArray({ min: 1, max: ADMISSION_DOC_TYPES.length }),
+  body('doc_types.*').optional().isIn(ADMISSION_DOC_TYPES),
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return validationFail(res, errors);
 
+  const requestedTypes = [...new Set(
+    (Array.isArray(req.body.doc_types) ? req.body.doc_types : [req.body.doc_type])
+      .filter(Boolean)
+      .map(value => String(value).trim())
+  )];
+  if (!requestedTypes.length) {
+    return res.status(400).json({ error: 'Select at least one supporting document.' });
+  }
+  const unsupported = requestedTypes.filter(type => !ADMISSION_DOC_TYPES.includes(type));
+  if (unsupported.length) {
+    return res.status(400).json({
+      error: `Unsupported document type(s): ${unsupported.join(', ')}.`,
+      accepted_types: ADMISSION_DOC_TYPES,
+    });
+  }
+
+  const note = String(req.body.note || '').trim() || null;
+  const client = await pool.connect();
   try {
-    const check = await pool.query(
-      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2',
+    await client.query('BEGIN');
+    const check = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
       [req.params.id, req.user.school_id]
     );
     const admission = check.rows[0];
-    if (!admission) return res.status(404).json({ error: 'Application not found' });
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found' });
+    }
     if (admission.stage !== 'documents_required') {
+      await client.query('ROLLBACK');
       return res.status(409).json({ error: 'Supporting documents can only be requested after the applicant has passed the assessment.' });
     }
-    const passedAssessment = await pool.query(
+
+    const passedAssessment = await client.query(
       `SELECT id FROM admission_assessments
-       WHERE admission_id=$1 AND school_id=$2 AND outcome='passed' LIMIT 1`,
+       WHERE admission_id=$1 AND school_id=$2 AND outcome='passed'
+       LIMIT 1`,
       [req.params.id, req.user.school_id]
     );
     if (!passedAssessment.rows[0]) {
+      await client.query('ROLLBACK');
       return res.status(409).json({ error: 'A passed assessment result is required before requesting documents.' });
     }
 
-    const { doc_type, note } = req.body;
-
-    if (!ADMISSION_DOC_TYPES.includes(doc_type)) {
-      return res.status(400).json({
-        error: `Unsupported document type. Accepted: ${ADMISSION_DOC_TYPES.join(', ')}`,
-      });
-    }
-
-    const existing = await pool.query(
-      `SELECT id FROM admission_document_requests
-       WHERE admission_id=$1 AND doc_type=$2 AND status='open'`,
-      [req.params.id, doc_type]
+    const existing = await client.query(
+      `SELECT doc_type FROM admission_document_requests
+       WHERE admission_id=$1 AND school_id=$2
+         AND doc_type = ANY($3::text[]) AND status='open'`,
+      [req.params.id, req.user.school_id, requestedTypes]
     );
-    if (existing.rows[0]) {
+    if (existing.rows.length) {
+      await client.query('ROLLBACK');
+      const existingTypes = existing.rows.map(row => row.doc_type);
       return res.status(409).json({
-        error: 'An open request for this document type already exists.',
-        existing_id: existing.rows[0].id,
+        error: `An open request already exists for: ${existingTypes.map(type => type.replace(/_/g, ' ')).join(', ')}.`,
+        existing_doc_types: existingTypes,
       });
     }
 
-    const r = await pool.query(
-      `INSERT INTO admission_document_requests
-         (school_id, admission_id, doc_type, requested_by, note)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [req.user.school_id, req.params.id, doc_type, req.user.id, note || null]
-    );
-    await pool.query(
-      `INSERT INTO admission_activity
-         (school_id, admission_id, action, actor_id, actor_role, note, metadata)
-       VALUES ($1,$2,'document_requested',$3,$4,$5,$6)`,
-      [req.user.school_id, req.params.id, req.user.id, req.user.role,
-       note || `Requested ${doc_type}`, JSON.stringify({ document_request_id: r.rows[0].id, doc_type })]
-    );
-    const parent_notification = await notifyParentOfDocumentRequest(admission, r.rows[0]);
-    res.status(201).json({ ...r.rows[0], parent_notification });
+    const requests = [];
+    for (const docType of requestedTypes) {
+      const inserted = await client.query(
+        `INSERT INTO admission_document_requests
+           (school_id, admission_id, doc_type, requested_by, note)
+         VALUES ($1,$2,$3,$4,$5)
+         RETURNING *`,
+        [req.user.school_id, admission.id, docType, req.user.id, note]
+      );
+      requests.push(inserted.rows[0]);
+
+      await client.query(
+        `INSERT INTO admission_activity
+           (school_id, admission_id, action, actor_id, actor_role, note, metadata)
+         VALUES ($1,$2,'document_requested',$3,$4,$5,$6)`,
+        [
+          req.user.school_id,
+          admission.id,
+          req.user.id,
+          req.user.role,
+          note || `Requested ${docType}`,
+          JSON.stringify({ document_request_id: inserted.rows[0].id, doc_type: docType, batch_size: requestedTypes.length }),
+        ]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    // One grouped parent email per staff submission, regardless of how many
+    // document checklist rows were created.
+    const parent_notification = await notifyParentOfDocumentRequests(admission, requests);
+    return res.status(201).json({
+      ...requests[0],
+      requests,
+      requested_count: requests.length,
+      parent_notification,
+    });
   } catch (err) {
+    await client.query('ROLLBACK');
     if (err.code === '23505') {
-      return res.status(409).json({ error: 'An open request for this document type already exists.' });
+      return res.status(409).json({ error: 'One or more selected document types already have an open request.' });
     }
     console.error('[admissions POST /:id/document-requests]', err);
-    res.status(500).json({ error: 'Server error' });
+    return res.status(500).json({ error: 'Could not create supporting document requests.' });
+  } finally {
+    client.release();
   }
 });
 

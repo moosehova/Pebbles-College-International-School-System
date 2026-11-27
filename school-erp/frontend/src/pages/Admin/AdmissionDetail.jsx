@@ -141,6 +141,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const [documentType, setDocumentType] = useState('birth_certificate')
   const [documentNote, setDocumentNote] = useState('')
   const [documentRequestBusy, setDocumentRequestBusy] = useState(false)
+  const [documentReviewingId, setDocumentReviewingId] = useState(null)
   const [assessmentOutcomeBusy, setAssessmentOutcomeBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('info')
@@ -232,6 +233,32 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     }
   }
 
+  const handleDocumentReview = async (doc, review_status) => {
+    if (documentReviewingId) return
+    const review_note = review_status === 'rejected'
+      ? window.prompt('Explain why this document needs to be replaced:')?.trim()
+      : undefined
+    if (review_status === 'rejected' && !review_note) {
+      toast.error('A reason is required when requesting a replacement')
+      return
+    }
+    setDocumentReviewingId(doc.id)
+    try {
+      const r = await api.patch(`/admissions/${admissionId}/documents/${doc.id}/review`, {
+        review_status, review_note,
+      })
+      toast.success(review_status === 'approved' ? 'Document approved' : 'Document rejected and replacement requested')
+      if (r.data.parent_notification?.status === 'sent') toast.success('Parent notified by email')
+      else if (r.data.parent_notification?.status === 'failed') toast.error(`Review saved, but parent email failed: ${r.data.parent_notification.reason}`)
+      else if (r.data.parent_notification?.status === 'not_configured') toast.error('Review saved, but the email provider is not configured')
+      await load()
+      onUpdated?.()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not review document')
+    } finally {
+      setDocumentReviewingId(null)
+    }
+  }
   const handleCancelDocumentRequest = async (requestId) => {
     try {
       await api.patch(`/admissions/${admissionId}/document-requests/${requestId}/cancel`)
@@ -606,7 +633,13 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                   <div key={request.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 10 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                       <strong style={{ fontSize: 13, color: 'var(--ink)' }}>{DOC_TYPE_LABELS[request.doc_type] || request.doc_type}</strong>
-                      <span className={request.status === 'fulfilled' ? 'badge badge-green' : request.status === 'open' ? 'badge badge-amber' : 'badge badge-gray'}>{request.status}</span>
+                      <span className={request.status === 'fulfilled' ? 'badge badge-green' : request.status === 'open' ? 'badge badge-amber' : 'badge badge-gray'}>
+                        {request.status === 'fulfilled'
+                          ? (adm.documents?.find(d => d.id === request.fulfilled_doc_id)?.review_status === 'approved' ? 'Approved' : 'Uploaded · Awaiting review')
+                          : request.status === 'open'
+                            ? (adm.documents?.some(d => d.doc_type === request.doc_type && d.review_status === 'rejected') ? 'Replacement required' : 'Awaiting upload')
+                            : 'Cancelled'}
+                      </span>
                     </div>
                     {request.note && <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 6 }}>{request.note}</p>}
                     {request.fulfilled_at && <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>Uploaded {fmtDateTime(request.fulfilled_at)}</p>}
@@ -620,12 +653,24 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                 {!adm.documents?.length ? (
                   <p style={{ color: 'var(--muted)', fontSize: 13 }}>No files have been uploaded yet.</p>
                 ) : adm.documents.map(doc => (
-                  <div key={doc.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-                    <div>
+                  <div key={doc.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>{doc.original_filename || DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type}</div>
                       <div style={{ fontSize: 11, color: 'var(--muted)' }}>{DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {fmtDateTime(doc.uploaded_at)}</div>
+                      <div style={{ fontSize: 12, marginTop: 5, color: doc.review_status === 'approved' ? 'var(--success, #15803d)' : doc.review_status === 'rejected' ? 'var(--danger, #b91c1c)' : 'var(--muted)' }}>
+                        {doc.review_status === 'approved' ? 'Approved by school' : doc.review_status === 'rejected' ? 'Replacement requested' : 'Awaiting school review'}
+                      </div>
+                      {doc.review_note && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>Feedback: {doc.review_note}</div>}
                     </div>
-                    <button className="btn btn-ghost btn-sm" onClick={() => handleStaffDownload(doc)}>Download</button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button className="btn btn-ghost btn-sm" onClick={() => handleStaffDownload(doc)}>Download</button>
+                      {doc.review_status === 'pending' && (
+                        <>
+                          <button className="btn btn-primary btn-sm" disabled={documentReviewingId === doc.id} onClick={() => handleDocumentReview(doc, 'approved')}>Approve</button>
+                          <button className="btn btn-danger btn-sm" disabled={documentReviewingId === doc.id} onClick={() => handleDocumentReview(doc, 'rejected')}>Reject</button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 ))}
               </Section>
@@ -737,7 +782,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
           {adm && activeTab === 'actions' && !isTerminal && (
             <div>
               {/* Approve / Reject for pending applications */}
-              {isPending && ['assessment_completed','decision_pending'].includes(adm.stage) && (
+              {isPending && adm.stage === 'decision_pending' && (
                 <div style={{ marginBottom: 28 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 12, color: 'var(--ink)' }}>Approve Application</div>
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>

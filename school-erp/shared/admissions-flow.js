@@ -205,7 +205,7 @@ export function deriveAdmissionsFlow({
     staff_verify_assessment_payment: 1,
     parent_book_assessment: 2,
     parent_attend_assessment: 3,
-    staff_prepare_scheduled_assessment: 2,
+    staff_prepare_scheduled_assessment: 3,
     staff_mark_assessment_completed: 3,
     staff_record_assessment_outcome: 3,
     staff_record_assessment_result: 3,

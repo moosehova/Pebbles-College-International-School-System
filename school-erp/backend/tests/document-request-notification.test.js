@@ -19,7 +19,8 @@ test('builds one combined email containing all selected document requests', () =
     notification.paragraphs.filter(paragraph => /^\d+\./.test(paragraph)).length,
     4
   );
-  assert.ok(notification.paragraphs.some(paragraph => paragraph.includes('Birth Certificate — Clear, certified copy')));
+  assert.ok(notification.paragraphs.some(paragraph => paragraph.includes('1. Birth Certificate')));
+  assert.equal(notification.paragraphs.filter(paragraph => paragraph === 'School instructions: Clear, certified copy').length, 1);
   assert.ok(notification.paragraphs.some(paragraph => paragraph.includes('Passport')));
   assert.ok(notification.paragraphs.some(paragraph => paragraph.includes('Previous School Report')));
   assert.ok(notification.paragraphs.some(paragraph => paragraph.includes('Immunization / Vaccination Record')));

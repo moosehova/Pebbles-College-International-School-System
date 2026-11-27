@@ -11,10 +11,10 @@ const STAGE_LABELS = {
   enquiry:              'Enquiry Received',
   submitted:            'Submitted',
   under_review:         'Under Review',
-  documents_required:   'Documents Required',
+  documents_required:   'Documents Requested',
   assessment_invited:   'Assessment Invited',
   assessment_scheduled: 'Assessment Scheduled',
-  assessment_completed: 'Assessment Completed',
+  assessment_completed: 'Assessment Result Pending',
   decision_pending:     'Decision Pending',
   approved:             'Approved',
   registration_pending: 'Registration Pending',
@@ -51,20 +51,33 @@ const STATUS_COLORS = {
 // Only show valid next steps for the current workflow stage. Assessment
 // scheduling is triggered by the parent after the K300 payment is verified.
 const STAGE_TRANSITIONS = {
-  enquiry:              ['under_review', 'documents_required', 'assessment_invited'],
-  submitted:            ['under_review', 'documents_required', 'assessment_invited'],
-  pending:              ['under_review', 'documents_required', 'assessment_invited'],
-  under_review:         ['documents_required', 'assessment_invited'],
-  documents_required:   ['under_review', 'assessment_invited'],
+  enquiry:              ['under_review', 'assessment_invited'],
+  submitted:            ['under_review', 'assessment_invited'],
+  pending:              ['under_review', 'assessment_invited'],
+  under_review:         ['assessment_invited'],
+  documents_required:   ['decision_pending'],
   assessment_invited:   [],
   assessment_scheduled: ['assessment_completed'],
-  assessment_completed: ['decision_pending'],
+  assessment_completed: [],
   decision_pending:     [],
 }
 
-const ENQUIRY_REVIEW_STAGES = new Set(['enquiry', 'submitted', 'pending', 'under_review', 'documents_required'])
+const ENQUIRY_REVIEW_STAGES = new Set(['enquiry', 'submitted', 'pending', 'under_review'])
+const DOCUMENT_STAGES = new Set(['documents_required'])
 const ASSESSMENT_STAGES = new Set(['assessment_invited', 'assessment_scheduled', 'assessment_completed'])
 const DECISION_STAGES = new Set(['decision_pending'])
+
+const DOC_TYPE_LABELS = {
+  birth_certificate: 'Birth Certificate',
+  passport: 'Passport',
+  national_id: 'National ID',
+  school_report: 'Previous School Report',
+  immunization_record: 'Immunization / Vaccination Record',
+  guardian_id: 'Parent or Guardian ID',
+  utility_bill: 'Proof of Address',
+  recommendation_letter: 'Recommendation Letter',
+  other: 'Other Supporting Document',
+}
 
 const ACTION_ICONS = {
   stage_changed_to_submitted:            '📥',
@@ -124,6 +137,11 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   const [adm, setAdm] = useState(null)
   const [payments, setPayments] = useState([])
+  const [documentRequests, setDocumentRequests] = useState([])
+  const [documentType, setDocumentType] = useState('birth_certificate')
+  const [documentNote, setDocumentNote] = useState('')
+  const [documentRequestBusy, setDocumentRequestBusy] = useState(false)
+  const [assessmentOutcomeBusy, setAssessmentOutcomeBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('info')
 
@@ -147,11 +165,15 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const load = async () => {
     setLoading(true)
     try {
-      const r = await api.get(`/admissions/${admissionId}`)
+      const [r, pay, requests] = await Promise.all([
+        api.get(`/admissions/${admissionId}`),
+        api.get(`/admissions/${admissionId}/payments`).catch(() => ({ data: [] })),
+        api.get(`/admissions/${admissionId}/document-requests`).catch(() => ({ data: [] })),
+      ])
       setAdm(r.data)
       setTargetStage(r.data.stage)
-      const pay = await api.get(`/admissions/${admissionId}/payments`).catch(() => ({ data: [] }))
       setPayments(pay.data || [])
+      setDocumentRequests(requests.data || [])
     } catch {
       toast.error('Could not load application')
     } finally {
@@ -185,6 +207,72 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       onUpdated?.()
     } catch (err) {
       toast.error(err.response?.data?.error || 'Could not update payment')
+    }
+  }
+
+  const handleRequestDocument = async () => {
+    if (documentRequestBusy) return
+    setDocumentRequestBusy(true)
+    try {
+      const r = await api.post(`/admissions/${admissionId}/document-requests`, {
+        doc_type: documentType,
+        note: documentNote.trim() || undefined,
+      })
+      toast.success(`${DOC_TYPE_LABELS[documentType]} requested`)
+      if (r.data.parent_notification?.status === 'sent') toast.success('Parent notified by email')
+      else if (r.data.parent_notification?.status === 'failed') toast.error(`Request saved, but email failed: ${r.data.parent_notification.reason}`)
+      else if (r.data.parent_notification?.status === 'not_configured') toast.error('Request saved, but the email provider is not configured')
+      setDocumentNote('')
+      await load()
+      onUpdated?.()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not request document')
+    } finally {
+      setDocumentRequestBusy(false)
+    }
+  }
+
+  const handleCancelDocumentRequest = async (requestId) => {
+    try {
+      await api.patch(`/admissions/${admissionId}/document-requests/${requestId}/cancel`)
+      toast.success('Document request cancelled')
+      await load()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not cancel document request')
+    }
+  }
+
+  const handleAssessmentOutcome = async (outcome) => {
+    const assessment = [...(adm?.assessments || [])].sort((a, b) =>
+      new Date(b.scheduled_date) - new Date(a.scheduled_date)
+    )[0]
+    if (!assessment?.id || assessmentOutcomeBusy) {
+      toast.error('No booked assessment is available to record a result')
+      return
+    }
+    setAssessmentOutcomeBusy(true)
+    try {
+      const r = await api.patch(`/admissions/${admissionId}/assessments/${assessment.id}/outcome`, { outcome })
+      toast.success(outcome === 'passed' ? 'Assessment passed. Document collection is now open.' : 'Assessment result recorded')
+      if (r.data.parent_notification?.status === 'sent') toast.success('Parent notified by email')
+      else if (r.data.parent_notification?.status === 'failed') toast.error(`Result saved, but parent email failed: ${r.data.parent_notification.reason}`)
+      else if (r.data.parent_notification?.status === 'not_configured') toast.error('Result saved, but the email provider is not configured')
+      await load()
+      onUpdated?.()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not record assessment result')
+    } finally {
+      setAssessmentOutcomeBusy(false)
+    }
+  }
+
+  const handleStaffDownload = async (doc) => {
+    try {
+      const r = await api.get(`/admissions/${admissionId}/documents/${doc.id}/download`)
+      if (r.data?.url) window.open(r.data.url, '_blank', 'noopener,noreferrer')
+      else toast.error('A secure download link was not returned')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not download document')
     }
   }
 
@@ -286,19 +374,22 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   // Keep the dropdown in the application's actual sequence. Parents, not
   // staff, create the assessment booking after the verified K300 payment.
+  const documentRequestsComplete = documentRequests.length > 0 && documentRequests.every(r => r.status === 'fulfilled' || r.status === 'cancelled')
+  const stageOptions = STAGE_TRANSITIONS[adm?.stage] || []
   const availableStages = isApproved
     ? ['approved', 'enrolment_pending']
-    : [...new Set([adm?.stage, ...(STAGE_TRANSITIONS[adm?.stage] || [])].filter(Boolean))]
+    : [...new Set([adm?.stage, ...stageOptions].filter(Boolean))]
+      .filter(s => !(adm?.stage === 'documents_required' && s === 'decision_pending' && !documentRequestsComplete))
   const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
   const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
   const stageGuidance = {
     enquiry: 'Enquiry is free. No payment is due at this stage.',
     submitted: 'Enquiry is free. Review the application before sending an assessment invitation.',
     under_review: 'Review the application. When ready, send an assessment invitation. The parent will then be asked to pay the K300 non-refundable assessment fee.',
-    documents_required: 'Request the missing documents. Once received, return the application to review or send the assessment invitation.',
+    documents_required: 'The assessment has been passed. Request the required documents here. The parent uploads each requested file in the Parent Admissions Portal. Move to Decision Pending only after every request is fulfilled.',
     assessment_invited: 'The parent has been invited. They must submit the K300 non-refundable assessment fee. Assessment booking opens only after the school verifies the payment.',
     assessment_scheduled: 'The parent has booked an assessment after payment verification. Mark it completed after the booked date.',
-    assessment_completed: 'Assessment completed. Move the application to Decision Pending before approving or declining it.',
+    assessment_completed: 'Record the assessment outcome in the Assessment tab. A pass opens the supporting-document collection step.',
     decision_pending: 'Record the assessment decision. Approval opens the K1,000 registration step.',
   }[adm?.stage] || ''
 
@@ -364,10 +455,12 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
         {adm && (
           <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
             {[
-              { key: 'info',     label: 'Application' },
-              { key: 'payments', label: `Payments${payments.length ? ` (${payments.length})` : ''}` },
-              { key: 'activity', label: `Activity${adm.activity?.length ? ` (${adm.activity.length})` : ''}` },
-              { key: 'notes',    label: 'Notes' },
+              { key: 'info',      label: 'Application' },
+              ...(adm.assessments?.length ? [{ key: 'assessment', label: 'Assessment' }] : []),
+              { key: 'documents', label: `Documents${adm.documents?.length ? ` (${adm.documents.length})` : ''}` },
+              { key: 'payments',  label: `Payments${payments.length ? ` (${payments.length})` : ''}` },
+              { key: 'activity',  label: `Activity${adm.activity?.length ? ` (${adm.activity.length})` : ''}` },
+              { key: 'notes',     label: 'Notes' },
               ...((!isTerminal) ? [{ key: 'actions', label: 'Actions' }] : []),
             ].map(tab => (
               <button
@@ -457,6 +550,86 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                 </div>
               </Section>
             </>
+          )}
+
+          {adm && activeTab === 'assessment' && (
+            <Section icon={Clock} title="Assessment Record">
+              {(adm.assessments || []).map(assessment => (
+                <div key={assessment.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+                  <Field label="Scheduled date" value={fmt(assessment.scheduled_date)} />
+                  <Field label="Scheduled time" value={String(assessment.scheduled_time || '').slice(0, 5)} />
+                  <Field label="Location" value={assessment.location} />
+                  <Field label="Attendance" value={assessment.attendance || '—'} />
+                  <Field label="Outcome" value={assessment.outcome || 'Awaiting result'} />
+                </div>
+              ))}
+              {adm.stage === 'assessment_completed' && !(adm.assessments || []).some(a => a.outcome) && (
+                <div>
+                  <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 12 }}>
+                    Record the assessment result. Passing moves the application to Documents Requested and enables parent uploads. Not passing records the unsuccessful result.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button className="btn btn-primary" disabled={assessmentOutcomeBusy} onClick={() => handleAssessmentOutcome('passed')}>
+                      {assessmentOutcomeBusy ? 'Saving…' : 'Passed'}
+                    </button>
+                    <button className="btn btn-danger" disabled={assessmentOutcomeBusy} onClick={() => handleAssessmentOutcome('failed')}>
+                      {assessmentOutcomeBusy ? 'Saving…' : 'Not passed'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Section>
+          )}
+
+          {adm && activeTab === 'documents' && (
+            <div>
+              {adm.stage === 'documents_required' && (
+                <Section icon={FileText} title="Request Supporting Documents">
+                  <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 12 }}>
+                    This section is available only after the applicant has passed the assessment. Each request appears in the parent's portal and triggers an email.
+                  </p>
+                  <label className="form-label">Document type</label>
+                  <select className="form-control" value={documentType} onChange={e => setDocumentType(e.target.value)} style={{ marginBottom: 8 }}>
+                    {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                  <label className="form-label">Instructions for parent (optional)</label>
+                  <textarea className="form-control" rows={2} value={documentNote} onChange={e => setDocumentNote(e.target.value)} placeholder="For example: Upload a clear copy of the original document." style={{ marginBottom: 8 }} />
+                  <button className="btn btn-primary btn-sm" disabled={documentRequestBusy} onClick={handleRequestDocument}>
+                    {documentRequestBusy ? 'Sending request…' : 'Request document'}
+                  </button>
+                </Section>
+              )}
+              <Section icon={FileText} title="Document Requests">
+                {documentRequests.length === 0 ? (
+                  <p style={{ color: 'var(--muted)', fontSize: 13 }}>No supporting documents have been requested yet.</p>
+                ) : documentRequests.map(request => (
+                  <div key={request.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <strong style={{ fontSize: 13, color: 'var(--ink)' }}>{DOC_TYPE_LABELS[request.doc_type] || request.doc_type}</strong>
+                      <span className={request.status === 'fulfilled' ? 'badge badge-green' : request.status === 'open' ? 'badge badge-amber' : 'badge badge-gray'}>{request.status}</span>
+                    </div>
+                    {request.note && <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 6 }}>{request.note}</p>}
+                    {request.fulfilled_at && <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>Uploaded {fmtDateTime(request.fulfilled_at)}</p>}
+                    {request.status === 'open' && (
+                      <button className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => handleCancelDocumentRequest(request.id)}>Cancel request</button>
+                    )}
+                  </div>
+                ))}
+              </Section>
+              <Section icon={FileText} title={`Uploaded Documents (${adm.documents?.length || 0})`}>
+                {!adm.documents?.length ? (
+                  <p style={{ color: 'var(--muted)', fontSize: 13 }}>No files have been uploaded yet.</p>
+                ) : adm.documents.map(doc => (
+                  <div key={doc.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                    <div>
+                      <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 500 }}>{doc.original_filename || DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type}</div>
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>{DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {fmtDateTime(doc.uploaded_at)}</div>
+                    </div>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleStaffDownload(doc)}>Download</button>
+                  </div>
+                ))}
+              </Section>
+            </div>
           )}
 
           {adm && activeTab === 'payments' && (

@@ -11,6 +11,7 @@ const {
   notifyParentOfDecision,
   notifyParentOfPaymentReview,
   notifyParentOfAssessmentOutcome,
+  notifyParentOfOnlineAssessmentDetails,
   notifyParentOfDocumentRequest,
   notifyParentOfDocumentReview,
 } = require('../utils/admissionsNotifications');
@@ -307,6 +308,82 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
 });
 
 // ─── PATCH /:id/assessments/:assessmentId/outcome — record assessment result ──
+router.patch('/:id/assessments/:assessmentId/online-details', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('meeting_url').trim().isURL({ protocols: ['https'], require_protocol: true }).withMessage('Enter a valid secure HTTPS meeting link.'),
+  body('meeting_instructions').optional({ nullable: true }).trim().isLength({ max: 2000 }).withMessage('Joining instructions must be 2,000 characters or fewer.'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const admissionRes = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const admission = admissionRes.rows[0];
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found' });
+    }
+    if (admission.stage !== 'assessment_scheduled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Online joining details can only be added to a booked assessment.' });
+    }
+
+    const assessmentRes = await client.query(
+      `SELECT * FROM admission_assessments
+       WHERE id=$1 AND admission_id=$2 AND school_id=$3
+         AND delivery_mode='online'
+         AND attendance IS DISTINCT FROM 'cancelled'
+       FOR UPDATE`,
+      [req.params.assessmentId, req.params.id, req.user.school_id]
+    );
+    const assessment = assessmentRes.rows[0];
+    if (!assessment) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Active online assessment booking not found.' });
+    }
+
+    const updated = await client.query(
+      `UPDATE admission_assessments
+       SET meeting_url=$1, meeting_instructions=$2, updated_by=$3, updated_at=NOW()
+       WHERE id=$4 AND admission_id=$5 AND school_id=$6
+       RETURNING id, scheduled_date, scheduled_time, location, delivery_mode,
+                 meeting_url, meeting_instructions, attendance, outcome`,
+      [req.body.meeting_url, req.body.meeting_instructions?.trim() || null,
+       req.user.id, assessment.id, req.params.id, req.user.school_id]
+    );
+
+    await client.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note, metadata)
+       VALUES ($1,$2,'online_assessment_details_shared',$3,$4,$5,$6)`,
+      [req.user.school_id, req.params.id, req.user.id, req.user.role,
+       'Online assessment joining details shared with parent.',
+       JSON.stringify({ assessment_id: assessment.id, meeting_url: req.body.meeting_url })]
+    );
+    await client.query('COMMIT');
+
+    logAudit(req, {
+      action: 'online_assessment_details_shared',
+      entityType: 'admission', entityId: req.params.id,
+      entityLabel: `${admission.first_name} ${admission.last_name}`,
+      after: { assessment_id: assessment.id, delivery_mode: 'online', meeting_url: req.body.meeting_url },
+    });
+
+    const parent_notification = await notifyParentOfOnlineAssessmentDetails(admission, updated.rows[0]);
+    return res.json({ assessment: updated.rows[0], parent_notification });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions PATCH online assessment details]', err);
+    return res.status(500).json({ error: 'Could not save online assessment joining details.' });
+  } finally {
+    client.release();
+  }
+});
+
 router.patch('/:id/assessments/:assessmentId/outcome', authorize('admin', 'super_admin', 'admin_officer'), [
   body('outcome').isIn(['passed', 'failed']).withMessage('Outcome must be passed or failed'),
 ], async (req, res) => {

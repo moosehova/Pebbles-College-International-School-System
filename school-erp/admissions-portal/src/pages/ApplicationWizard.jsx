@@ -5,11 +5,6 @@ import api from '../utils/api'
 
 const CURRENT_YEAR = new Date().getFullYear()
 const YEAR_OPTIONS = [0, 1, 2, 3, 4].map(n => String(CURRENT_YEAR + n))
-const GRADE_OPTIONS = [
-  'Reception', 'Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6',
-  'Year 7', 'Year 8', 'Year 9', 'Year 10', 'Year 11', 'Year 12',
-]
-
 const EMPTY_FORM = {
   first_name: '', last_name: '', date_of_birth: '', gender: '', nationality: '',
   parent_name: '', relationship_to_child: 'Parent', parent_phone: '',
@@ -48,6 +43,21 @@ export default function ApplicationWizard() {
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [submitted, setSubmitted] = useState(null)
+  const [schoolClasses, setSchoolClasses] = useState([])
+  const [classesLoading, setClassesLoading] = useState(true)
+  const [classesError, setClassesError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    api.get('/classes').then(({ data }) => {
+      if (!active) return
+      const available = (Array.isArray(data) ? data : []).filter(item => item && item.id && item.name)
+      setSchoolClasses(available)
+      if (!available.length) setClassesError('The school has not published any classes for selection yet. Please contact admissions.')
+    }).catch(() => { if (active) setClassesError('We could not load the school class list. Please refresh and try again.') })
+      .finally(() => { if (active) setClassesLoading(false) })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (!id) {
@@ -86,6 +96,12 @@ export default function ApplicationWizard() {
     if (Object.keys(errors).length) {
       setFieldErrors(errors)
       setError('Please complete the required fields before sending your enquiry.')
+      return
+    }
+
+    if (!schoolClasses.some(item => item.name === form.grade_applied)) {
+      setFieldErrors(prev => ({ ...prev, grade_applied: 'Please select a current class from the school list.' }))
+      setError('Select a class from the school’s recorded classes before submitting.')
       return
     }
 
@@ -144,7 +160,7 @@ export default function ApplicationWizard() {
 
         <h3 className="doc-upload-title">Enquiry details</h3>
         <div className="form-row">
-          <Field label="Year level interested in" required><select className="form-control" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)}><option value="">Select…</option>{GRADE_OPTIONS.map(g => <option key={g}>{g}</option>)}</select>{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
+          <Field label="Class interested in" required hint="Choose from classes currently recorded by the school."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={classesLoading || schoolClasses.length === 0}><option value="">{classesLoading ? 'Loading school classes…' : 'Select a class'}</option>{schoolClasses.map(item => <option key={item.id} value={item.name}>{item.name}{item.grade_name ? ' · ' + item.grade_name : ''}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
           <Field label="Intended academic year" required><select className="form-control" value={form.academic_year_target} onChange={e => change('academic_year_target',e.target.value)}><option value="">Select…</option>{YEAR_OPTIONS.map(y => <option key={y}>{y}</option>)}</select>{fieldErrors.academic_year_target && <span className="form-error">{fieldErrors.academic_year_target}</span>}</Field>
         </div>
 

@@ -64,6 +64,70 @@ describe('shared admissions hand-off state', () => {
     expect(flow.action.key).toBe('staff_advance_to_decision')
   })
 
+  it('shows the parent a confirmed appointment after booking', () => {
+    const assessment = {
+      id: 'assessment-1',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '23:10:00',
+      location: 'Pebbles College International School',
+      attendance: 'scheduled',
+    }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'parent',
+    })
+    expect(flow.action.key).toBe('parent_attend_assessment')
+    expect(flow.action.owner).toBe('scheduled')
+    expect(flow.action.assessment.id).toBe('assessment-1')
+  })
+
+  it('shows staff the booked appointment instead of waiting for the parent', () => {
+    const assessment = {
+      id: 'assessment-1',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '23:10:00',
+      location: 'Pebbles College International School',
+      attendance: 'scheduled',
+    }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'staff',
+    })
+    expect(flow.action.key).toBe('staff_prepare_scheduled_assessment')
+    expect(flow.action.owner).toBe('scheduled')
+    expect(flow.action.assessment.scheduled_time).toBe('23:10:00')
+  })
+
+  it('gives staff the completion action when the booked appointment time arrives', () => {
+    const assessment = {
+      id: 'assessment-1',
+      scheduled_date: '2026-11-27',
+      scheduled_time: '22:30:00',
+      attendance: 'scheduled',
+    }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'staff',
+    })
+    expect(flow.action.key).toBe('staff_mark_assessment_completed')
+    expect(flow.action.owner).toBe('staff')
+    expect(flow.action.assessment.id).toBe('assessment-1')
+  })
+
+  it('ignores cancelled assessment slots when selecting the active appointment', () => {
+    const active = { id: 'active', scheduled_date: '2026-11-30', scheduled_time: '12:00', attendance: 'scheduled' }
+    const cancelled = { id: 'cancelled', scheduled_date: '2026-11-29', scheduled_time: '10:00', attendance: 'cancelled' }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [cancelled, active] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'staff',
+    })
+    expect(flow.action.assessment.id).toBe('active')
+  })
+
   it('hands a pending registration fee to staff', () => {
     const flow = deriveAdmissionsFlow({
       admission: admission('enrolment_pending'),

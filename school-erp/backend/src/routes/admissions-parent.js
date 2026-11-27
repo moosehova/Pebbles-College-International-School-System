@@ -580,7 +580,8 @@ router.get('/:id/documents', async (req, res) => {
     if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
 
     const r = await pool.query(
-      `SELECT id, doc_type, original_filename, file_size, mime_type, uploaded_at, requested_at, fulfilled_at
+      `SELECT id, doc_type, original_filename, file_size, mime_type, uploaded_at, requested_at, fulfilled_at,
+              review_status, review_note, reviewed_at
        FROM admission_documents WHERE admission_id=$1 ORDER BY uploaded_at DESC`,
       [req.params.id]
     );
@@ -639,10 +640,12 @@ router.get('/:id/document-requests', async (req, res) => {
     if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
 
     const r = await pool.query(
-      `SELECT id, doc_type, status, requested_at, fulfilled_at, note
-       FROM admission_document_requests
-       WHERE admission_id = $1
-       ORDER BY requested_at DESC`,
+      `SELECT r.id, r.doc_type, r.status, r.requested_at, r.fulfilled_at, r.note,
+              d.review_status, d.review_note, d.original_filename
+       FROM admission_document_requests r
+       LEFT JOIN admission_documents d ON d.id = r.fulfilled_doc_id
+       WHERE r.admission_id = $1
+       ORDER BY r.requested_at DESC`,
       [req.params.id]
     );
     res.json(r.rows);

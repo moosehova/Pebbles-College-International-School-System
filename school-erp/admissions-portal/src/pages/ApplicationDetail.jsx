@@ -72,6 +72,10 @@ export default function ApplicationDetail() {
   const [paymentBusy, setPaymentBusy] = useState(false)
   const [paymentError, setPaymentError] = useState('')
   const [paymentNotice, setPaymentNotice] = useState('')
+  const [assessmentDate, setAssessmentDate] = useState('')
+  const [assessmentTime, setAssessmentTime] = useState('')
+  const [bookingBusy, setBookingBusy] = useState(false)
+  const [bookingMessage, setBookingMessage] = useState('')
 
   useEffect(() => {
     api.get(`/admissions/my/${id}`)
@@ -103,6 +107,22 @@ export default function ApplicationDetail() {
     } catch (err) {
       setPaymentError(err.response?.data?.error || 'Could not submit payment details. Please try again.')
     } finally { setPaymentBusy(false) }
+  }
+
+  async function handleAssessmentBooking(e) {
+    e.preventDefault()
+    setBookingBusy(true); setBookingMessage('')
+    try {
+      await api.post(`/admissions/my/${id}/assessment-booking`, {
+        scheduled_date: assessmentDate, scheduled_time: assessmentTime,
+      })
+      setBookingMessage('Your assessment date has been booked. Please check the details below.')
+      const refreshed = await api.get(`/admissions/my/${id}`)
+      setApp(refreshed.data)
+      setAssessmentDate(''); setAssessmentTime('')
+    } catch (err) {
+      setBookingMessage(err.response?.data?.error || 'Could not book this assessment time. Please try another.')
+    } finally { setBookingBusy(false) }
   }
 
   async function handleDownload(doc) {
@@ -276,6 +296,26 @@ export default function ApplicationDetail() {
             )}
           </div>
 
+          {app.stage === 'assessment_invited' && payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified') && (
+            <div className="detail-status-card">
+              <h3>Book your assessment</h3>
+              <p>Your K300 assessment fee has been verified. Choose your preferred date and time below.</p>
+              <form onSubmit={handleAssessmentBooking}>
+                <label className="form-label" htmlFor="assessment-date">Preferred date</label>
+                <input id="assessment-date" type="date" className="form-control" min={new Date().toISOString().split('T')[0]} value={assessmentDate} onChange={e => setAssessmentDate(e.target.value)} required />
+                <label className="form-label" htmlFor="assessment-time">Preferred time</label>
+                <input id="assessment-time" type="time" className="form-control" value={assessmentTime} onChange={e => setAssessmentTime(e.target.value)} required />
+                {bookingMessage && <div className="callout callout--info" role="status">{bookingMessage}</div>}
+                <button className="btn btn-primary" type="submit" disabled={bookingBusy}>{bookingBusy ? 'Booking…' : 'Book assessment'}</button>
+              </form>
+            </div>
+          )}
+          {app.assessments?.length > 0 && (
+            <div className="detail-status-card">
+              <h3>Assessment schedule</h3>
+              {app.assessments.map((a, index) => <div key={a.id || index} className="detail-row"><span className="detail-lbl">{new Date(a.scheduled_date).toLocaleDateString('en-ZM')}</span><span className="detail-val">{String(a.scheduled_time || '').slice(0,5)} · {a.location || 'School'}</span></div>)}
+            </div>
+          )}
           {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled' || app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && (
             <div className="detail-status-card">
               <h3>Fees &amp; Payments</h3>

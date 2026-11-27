@@ -676,6 +676,12 @@ router.post('/:id/payments', [
       [admission.id, feeType]
     );
     if (existing.rows[0]) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'This fee has already been verified.' }); }
+    const pending = await client.query(
+      `SELECT id FROM admission_fee_payments
+       WHERE admission_id=$1 AND fee_type=$2 AND verification_status='pending'`,
+      [admission.id, feeType]
+    );
+    if (pending.rows[0]) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'A payment submission for this fee is already awaiting school verification.' }); }
     const amount = feeType === 'assessment' ? 300 : 1000;
     const r = await client.query(
       `INSERT INTO admission_fee_payments

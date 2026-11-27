@@ -194,7 +194,7 @@ export default function Dashboard() {
               </div>
             </li>
           ))}
-        </ol>   </ol>
+        </ol>
 
         <div className="contact-box">
           <strong>Need help?</strong>

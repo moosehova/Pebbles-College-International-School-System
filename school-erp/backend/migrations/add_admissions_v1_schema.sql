@@ -57,7 +57,7 @@ SET stage = CASE
   WHEN status = 'waitlisted' THEN 'waitlisted'
   ELSE 'submitted'
 END
-WHERE stage = 'pending' AND applied_at IS NOT NULL;
+WHERE (stage IS NULL OR stage = 'pending') AND applied_at IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_admissions_parent_user ON admissions(parent_user_id);
 CREATE INDEX IF NOT EXISTS idx_admissions_stage ON admissions(school_id, stage);

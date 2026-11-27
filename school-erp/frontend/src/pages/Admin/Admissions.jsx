@@ -5,55 +5,18 @@ import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
 import AdmissionDetail from './AdmissionDetail'
 
-// ── Constants ─────────────────────────────────────────────────────────────────
+// ── Shared admissions workflow ────────────────────────────────────────────────
+import ADMISSIONS_WORKFLOW from '../../../../shared/admissions-workflow.json'
 
-const STAGE_LABELS = {
-  enquiry:              'Enquiry Received',
-  assessment_invited:   'Assessment Invited',
-  submitted:            'Submitted',
-  under_review:         'Under Review',
-  documents_required:   'Documents Required',
-  assessment_scheduled: 'Assessment Scheduled',
-  assessment_completed: 'Assessment Completed',
-  decision_pending:     'Decision Pending',
-  approved:             'Approved',
-  enrolment_pending:    'Registration Pending',
-  enrolled:             'Enrolled',
-  rejected:             'Rejected',
-  waitlisted:           'Waitlisted',
-}
-
+const STAGE_CONFIG = ADMISSIONS_WORKFLOW.stages
 const STAGE_COLORS = {
-  enquiry:              'badge-blue',
-  assessment_invited:   'badge-amber',
-  submitted:            'badge-gray',
-  under_review:         'badge-blue',
-  documents_required:   'badge-amber',
-  assessment_scheduled: 'badge-blue',
-  assessment_completed: 'badge-blue',
-  decision_pending:     'badge-amber',
-  approved:             'badge-green',
-  enrolment_pending:    'badge-amber',
-  enrolled:             'badge-green',
-  rejected:             'badge-red',
-  waitlisted:           'badge-blue',
+  neutral: 'badge-gray',
+  info: 'badge-blue',
+  warning: 'badge-amber',
+  success: 'badge-green',
+  error: 'badge-red',
 }
-
-// Pipeline group definitions: each has a tab label and the stages it covers
-const PIPELINE = [
-  { key: 'all',              label: 'All',              stages: null },
-  { key: 'inbox',            label: 'Enquiries & Inbox', stages: ['enquiry', 'submitted'] },
-  { key: 'in_review',        label: 'In Review',        stages: ['under_review', 'documents_required', 'assessment_scheduled', 'assessment_completed', 'decision_pending'] },
-  { key: 'approved',         label: 'Approved',         stages: ['approved'] },
-  { key: 'enrolment',        label: 'Registration Pending', stages: ['enrolment_pending'] },
-  { key: 'enrolled',         label: 'Enrolled',         stages: ['enrolled'] },
-  { key: 'declined',         label: 'Declined',         stages: ['rejected', 'waitlisted'] },
-]
-
-function fmt(d) {
-  if (!d) return '—'
-  return new Date(d).toLocaleDateString('en-ZM', { day: 'numeric', month: 'short', year: 'numeric' })
-}
+const PIPELINE = ADMISSIONS_WORKFLOW.pipelineGroups
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -86,7 +49,20 @@ export default function Admissions() {
       .finally(() => setLoading(false))
   }, [search])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, ADMISSIONS_WORKFLOW.refreshIntervalMs)
+    const refreshOnFocus = () => {
+      if (document.visibilityState === 'visible') load()
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    return () => {
+      window.clearInterval(refreshTimer)
+      window.removeEventListener('focus', refreshOnFocus)
+    }
+  }, [load])
   useEffect(() => { api.get('/classes').then(r => setClasses(r.data)).catch(() => setClasses([])) }, [])
 
   // Debounced search
@@ -120,8 +96,18 @@ export default function Admissions() {
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to submit application') }
   }
 
-  const pendingCount = admissions.filter(a => ['enquiry', 'submitted'].includes(a.stage)).length
-  const enrolmentCount = admissions.filter(a => a.stage === 'enrolment_pending').length
+  const countStages = stages => admissions.filter(a => stages.includes(a.stage)).length
+  const summaryItems = [
+    [countStages(['enquiry', 'submitted']), 'new enquiries'],
+    [countStages(['under_review']), 'in review'],
+    [countStages(['assessment_invited', 'assessment_scheduled', 'assessment_completed']), 'in assessment'],
+    [countStages(['documents_required']), 'at document review'],
+    [countStages(['decision_pending']), 'awaiting decision'],
+    [countStages(['registration_pending', 'enrolment_pending']), 'awaiting registration'],
+  ].filter(([count]) => count > 0)
+  const summaryText = summaryItems.length
+    ? summaryItems.map(([count, label]) => `${count} ${label}`).join(' · ')
+    : (admissions.some(a => a.stage === 'enrolled') ? 'Applications are up to date' : 'No active applications')
 
   return (
     <div>
@@ -129,12 +115,7 @@ export default function Admissions() {
       <div className="page-header flex justify-between items-center" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div>
           <h1 className="page-title">Admissions</h1>
-          <p className="page-subtitle">
-            {pendingCount > 0 && <>{pendingCount} new enquir{pendingCount !== 1 ? 'ies' : 'y'} to review</>}
-            {pendingCount > 0 && enrolmentCount > 0 && ' · '}
-            {enrolmentCount > 0 && <>{enrolmentCount} awaiting class placement</>}
-            {pendingCount === 0 && enrolmentCount === 0 && 'All applications up to date'}
-          </p>
+          <p className="page-subtitle">{summaryText}</p>
         </div>
         <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}>
           <Plus size={15} strokeWidth={2} /> New Application
@@ -267,8 +248,8 @@ export default function Admissions() {
                   </td>
                   <td style={{ fontSize: 12, color: 'var(--muted)' }}>{fmt(a.applied_at)}</td>
                   <td>
-                    <span className={`badge ${STAGE_COLORS[a.stage] || 'badge-gray'}`} style={{ textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
-                      {STAGE_LABELS[a.stage] || a.stage}
+                    <span className={`badge ${STAGE_COLORS[STAGE_CONFIG[a.stage]?.variant] || 'badge-gray'}`} style={{ whiteSpace: 'nowrap' }}>
+                      {STAGE_CONFIG[a.stage]?.label || a.stage}
                     </span>
                   </td>
                   <td onClick={e => e.stopPropagation()}>

@@ -49,7 +49,7 @@ export default function ApplicationWizard() {
 
   useEffect(() => {
     let active = true
-    api.get('/classes').then(({ data }) => {
+    api.get('/admissions/my/classes').then(({ data }) => {
       if (!active) return
       const available = (Array.isArray(data) ? data : []).filter(item => item && item.id && item.name)
       setSchoolClasses(available)
@@ -160,7 +160,7 @@ export default function ApplicationWizard() {
 
         <h3 className="doc-upload-title">Enquiry details</h3>
         <div className="form-row">
-          <Field label="Class interested in" required hint="Choose from classes currently recorded by the school."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={classesLoading || schoolClasses.length === 0}><option value="">{classesLoading ? 'Loading school classes…' : 'Select a class'}</option>{schoolClasses.map(item => <option key={item.id} value={item.name}>{item.name}{item.grade_name ? ' · ' + item.grade_name : ''}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
+          <Field label="Class interested in" required hint="Choose from classes currently recorded by the school."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={classesLoading || schoolClasses.length === 0}><option value="">{classesLoading ? 'Loading school classes…' : 'Select a class'}</option>{schoolClasses.map(item => <option key={item.id} value={item.name}>{item.grade_name ? item.grade_name + ' · ' : ''}{item.name}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
           <Field label="Intended academic year" required><select className="form-control" value={form.academic_year_target} onChange={e => change('academic_year_target',e.target.value)}><option value="">Select…</option>{YEAR_OPTIONS.map(y => <option key={y}>{y}</option>)}</select>{fieldErrors.academic_year_target && <span className="form-error">{fieldErrors.academic_year_target}</span>}</Field>
         </div>
 

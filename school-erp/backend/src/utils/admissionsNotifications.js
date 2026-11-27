@@ -263,5 +263,4 @@ module.exports = {
   notifyParentOfAssessmentOutcome,
   notifyParentOfDocumentRequest,
   notifyParentOfDocumentReview,
-  notifyParentOfDocumentReview,
 };

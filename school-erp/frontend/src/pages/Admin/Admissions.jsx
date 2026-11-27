@@ -17,7 +17,7 @@ const STAGE_LABELS = {
   assessment_completed: 'Assessment Completed',
   decision_pending:     'Decision Pending',
   approved:             'Approved',
-  enrolment_pending:    'Enrolment Pending',
+  enrolment_pending:    'Registration Pending',
   enrolled:             'Enrolled',
   rejected:             'Rejected',
   waitlisted:           'Waitlisted',
@@ -45,7 +45,7 @@ const PIPELINE = [
   { key: 'inbox',            label: 'Enquiries & Inbox', stages: ['enquiry', 'submitted'] },
   { key: 'in_review',        label: 'In Review',        stages: ['under_review', 'documents_required', 'assessment_scheduled', 'assessment_completed', 'decision_pending'] },
   { key: 'approved',         label: 'Approved',         stages: ['approved'] },
-  { key: 'enrolment',        label: 'Enrolment Pending', stages: ['enrolment_pending'] },
+  { key: 'enrolment',        label: 'Registration Pending', stages: ['enrolment_pending'] },
   { key: 'enrolled',         label: 'Enrolled',         stages: ['enrolled'] },
   { key: 'declined',         label: 'Declined',         stages: ['rejected', 'waitlisted'] },
 ]

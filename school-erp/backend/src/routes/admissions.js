@@ -812,4 +812,80 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
   }
 });
 
+
+// ── Manual fee payment verification (staff only) ────────────────────────────
+router.get('/:id/payments', authorize('admin','super_admin','admin_officer'), async (req,res) => {
+  try {
+    const r = await pool.query(
+      `SELECT p.*, u.first_name AS verifier_first_name, u.last_name AS verifier_last_name
+       FROM admission_fee_payments p
+       LEFT JOIN users u ON u.id=p.verified_by
+       WHERE p.admission_id=$1 AND p.school_id=$2
+       ORDER BY p.created_at DESC`,
+      [req.params.id, req.user.school_id]
+    );
+    res.json(r.rows);
+  } catch(err) {
+    console.error('[admissions GET payments]',err);
+    res.status(500).json({error:'Server error'});
+  }
+});
+
+router.patch('/:id/payments/:paymentId/verify', authorize('admin','super_admin','admin_officer'), [
+  body('verification_status').isIn(['verified','rejected']),
+  body('rejection_reason').optional({nullable:true}).trim().isLength({max:1000}),
+], async (req,res) => {
+  const errors=validationResult(req);
+  if(!errors.isEmpty()) return validationFail(res,errors);
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const pay=await client.query(
+      `SELECT p.*, a.stage, a.status AS admission_status
+       FROM admission_fee_payments p
+       JOIN admissions a ON a.id=p.admission_id
+       WHERE p.id=$1 AND p.admission_id=$2 AND p.school_id=$3
+       FOR UPDATE OF p,a`,
+      [req.params.paymentId,req.params.id,req.user.school_id]
+    );
+    const payment=pay.rows[0];
+    if(!payment){await client.query('ROLLBACK');return res.status(404).json({error:'Payment not found'});}
+    if(payment.verification_status==='verified'){
+      await client.query('ROLLBACK');return res.status(409).json({error:'Payment is already verified.'});
+    }
+    if(req.body.verification_status==='rejected' && !req.body.rejection_reason){
+      await client.query('ROLLBACK');return res.status(400).json({error:'A reason is required when rejecting a payment.'});
+    }
+    if(req.body.verification_status==='verified'){
+      const duplicate=await client.query(
+        `SELECT id FROM admission_fee_payments
+         WHERE admission_id=$1 AND fee_type=$2 AND verification_status='verified' AND id<>$3`,
+        [payment.admission_id,payment.fee_type,payment.id]
+      );
+      if(duplicate.rows[0]){await client.query('ROLLBACK');return res.status(409).json({error:'Another payment for this fee is already verified.'});}
+    }
+    const updated=await client.query(
+      `UPDATE admission_fee_payments
+       SET verification_status=$1, verified_by=$2, verified_at=NOW(),
+           rejection_reason=$3, updated_at=NOW()
+       WHERE id=$4 RETURNING *`,
+      [req.body.verification_status,req.user.id,
+       req.body.verification_status==='rejected'?req.body.rejection_reason:null,payment.id]
+    );
+    await client.query(
+      `INSERT INTO admission_activity(school_id,admission_id,action,actor_id,actor_role,note,metadata)
+       VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [req.user.school_id,payment.admission_id,
+       `payment_${req.body.verification_status}`,req.user.id,req.user.role,
+       req.body.rejection_reason||null,JSON.stringify({payment_id:payment.id,fee_type:payment.fee_type,amount:payment.amount_paid})]
+    );
+    await client.query('COMMIT');
+    res.json(updated.rows[0]);
+  } catch(err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions PATCH payment verify]',err);
+    res.status(500).json({error:'Server error'});
+  } finally {client.release();}
+});
+
 module.exports = router;

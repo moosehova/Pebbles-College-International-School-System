@@ -187,21 +187,23 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
       });
     }
     if (stage === 'assessment_completed') {
+      // Only the latest active booking controls the assessment status. An older
+      // appointment must never allow staff to complete a newer rescheduled slot.
       const scheduled = await client.query(
-        `SELECT id, scheduled_date, scheduled_time
+        `SELECT id, scheduled_date, scheduled_time, outcome,
+                (((scheduled_date + COALESCE(scheduled_time, TIME '00:00')) AT TIME ZONE 'Africa/Lusaka') <= NOW()) AS appointment_due
          FROM admission_assessments
          WHERE admission_id=$1 AND school_id=$2
-           AND ((scheduled_date + COALESCE(scheduled_time, TIME '00:00')) AT TIME ZONE 'Africa/Lusaka') <= NOW()
            AND attendance IS DISTINCT FROM 'cancelled'
-           AND COALESCE(outcome, '') = ''
          ORDER BY scheduled_date DESC, scheduled_time DESC
-         LIMIT 1`,
+         LIMIT 1
+         FOR UPDATE`,
         [req.params.id, req.user.school_id]
       );
-      if (!scheduled.rows[0]) {
+      if (!scheduled.rows[0] || !scheduled.rows[0].appointment_due || scheduled.rows[0].outcome) {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: 'The booked assessment date and time must have arrived before staff can mark it completed.',
+          error: 'The latest booked assessment date and time must have arrived before staff can mark it completed.',
         });
       }
     }

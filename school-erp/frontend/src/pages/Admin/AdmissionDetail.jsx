@@ -401,7 +401,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   // Keep the dropdown in the application's actual sequence. Parents, not
   // staff, create the assessment booking after the verified K300 payment.
-  const documentRequestsComplete = documentRequests.length > 0 && documentRequests.every(r => r.status === 'fulfilled')
+  const activeDocumentRequests = documentRequests.filter(r => r.status !== 'cancelled')
+  const documentRequestsComplete = activeDocumentRequests.length > 0 && activeDocumentRequests.every(r => r.status === 'fulfilled' && adm?.documents?.some(d => d.id === r.fulfilled_doc_id && d.review_status === 'approved'))
   const stageOptions = STAGE_TRANSITIONS[adm?.stage] || []
   const availableStages = isApproved
     ? ['approved', 'enrolment_pending']
@@ -413,7 +414,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     enquiry: 'Enquiry is free. No payment is due at this stage.',
     submitted: 'Enquiry is free. Review the application before sending an assessment invitation.',
     under_review: 'Review the application. When ready, send an assessment invitation. The parent will then be asked to pay the K300 non-refundable assessment fee.',
-    documents_required: 'The assessment has been passed. Request the required documents here. The parent uploads each requested file in the Parent Admissions Portal. Move to Decision Pending only after every request is fulfilled.',
+    documents_required: 'The assessment has been passed. Request the required documents here. The parent uploads each requested file in the Parent Admissions Portal. Move to Decision Pending only after every requested document has been uploaded and approved by the school.',
     assessment_invited: 'The parent has been invited. They must submit the K300 non-refundable assessment fee. Assessment booking opens only after the school verifies the payment.',
     assessment_scheduled: 'The parent has booked an assessment after payment verification. Mark it completed after the booked date.',
     assessment_completed: 'Record the assessment outcome in the Assessment tab. A pass opens the supporting-document collection step.',

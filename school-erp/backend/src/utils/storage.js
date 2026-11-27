@@ -1,11 +1,9 @@
 // File storage for uploads (photos, staff documents, expense receipts).
-//
-// If Firebase env vars are set, files go to Firebase Storage and this returns
-// an absolute public URL. Otherwise it falls back to local disk (as before) —
-// fine for local dev, but note that on most hosts (Render included) local
-// disk is wiped on every redeploy, so Firebase is what you want in production.
+// Admissions private documents may use Cloudflare R2 when STORAGE_PROVIDER=r2.
+// Firebase remains the default for existing deployments. R2 credentials are server-only.
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const FIREBASE_CONFIGURED = !!(
   process.env.FIREBASE_PROJECT_ID &&
@@ -13,21 +11,31 @@ const FIREBASE_CONFIGURED = !!(
   process.env.FIREBASE_PRIVATE_KEY &&
   process.env.FIREBASE_STORAGE_BUCKET
 );
+const R2_REQUESTED = String(process.env.STORAGE_PROVIDER || '').trim().toLowerCase() === 'r2';
+const R2_ACCOUNT_ID = String(process.env.R2_ACCOUNT_ID || '').trim();
+const R2_ACCESS_KEY_ID = String(process.env.R2_ACCESS_KEY_ID || '').trim();
+const R2_SECRET_ACCESS_KEY = String(process.env.R2_SECRET_ACCESS_KEY || '');
+const R2_BUCKET_NAME = String(process.env.R2_BUCKET_NAME || '').trim();
+const R2_ENDPOINT = String(
+  process.env.R2_ENDPOINT || (R2_ACCOUNT_ID ? 'https://' + R2_ACCOUNT_ID + '.r2.cloudflarestorage.com' : '')
+).trim().replace(/\/+$/, '');
+
+const R2_CONFIGURED = !!(R2_REQUESTED && R2_ENDPOINT && R2_ACCESS_KEY_ID && R2_SECRET_ACCESS_KEY && R2_BUCKET_NAME);
+const PRIVATE_STORAGE_CONFIGURED = R2_REQUESTED ? R2_CONFIGURED : FIREBASE_CONFIGURED;
+const ACTIVE_STORAGE_PROVIDER = R2_REQUESTED
+  ? (R2_CONFIGURED ? 'r2' : 'r2-misconfigured')
+  : (FIREBASE_CONFIGURED ? 'firebase' : 'local');
 
 let bucket = null;
 if (FIREBASE_CONFIGURED) {
-  // Modular subpath imports (not the whole-namespace `require('firebase-admin')`)
-  // — the classic API's `.apps`/`.credential`/`.storage` attachments don't
-  // survive Vercel's serverless bundler reliably, but exports-based subpaths do.
+  // Firebase remains available for existing public uploads and default deployments.
   const { initializeApp, getApps, cert } = require('firebase-admin/app');
   const { getStorage } = require('firebase-admin/storage');
-
   if (!getApps().length) {
     initializeApp({
       credential: cert({
         projectId: process.env.FIREBASE_PROJECT_ID,
         clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        // .env files can't hold real newlines — the key is stored with literal \n escapes.
         privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
       }),
       storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
@@ -38,57 +46,222 @@ if (FIREBASE_CONFIGURED) {
 
 const localUploadDir = path.join(__dirname, '..', '..', 'uploads');
 
-function randomFilename(originalname) {
-  return `${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(originalname).toLowerCase()}`;
+function assertR2Configured() {
+  if (!R2_CONFIGURED) {
+    const err = new Error('Cloudflare R2 is selected but its preview credentials are incomplete. Configure R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET_NAME.');
+    err.code = 'R2_NOT_CONFIGURED';
+    throw err;
+  }
 }
 
-// Accepts a multer memoryStorage file ({ buffer, originalname, mimetype }) and
-// a folder prefix (e.g. 'photos', 'staff-documents'). Returns the URL to store.
+function encodeRfc3986(value) {
+  return encodeURIComponent(String(value)).replace(/[!'()*]/g, (char) =>
+    '%' + char.charCodeAt(0).toString(16).toUpperCase()
+  );
+}
+
+function encodeObjectKey(key) {
+  return String(key).split('/').map(encodeRfc3986).join('/');
+}
+
+function canonicalQueryString(query = {}) {
+  return Object.entries(query)
+    .map(([key, value]) => [encodeRfc3986(key), encodeRfc3986(value)])
+    .sort((a, b) => {
+      if (a[0] < b[0]) return -1;
+      if (a[0] > b[0]) return 1;
+      if (a[1] < b[1]) return -1;
+      if (a[1] > b[1]) return 1;
+      return 0;
+    })
+    .map(([key, value]) => key + '=' + value)
+    .join('&');
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function hmac(key, value, encoding) {
+  return crypto.createHmac('sha256', key).update(value, 'utf8').digest(encoding);
+}
+
+function signingKey(shortDate) {
+  const dateKey = hmac('AWS4' + R2_SECRET_ACCESS_KEY, shortDate);
+  const regionKey = hmac(dateKey, 'auto');
+  const serviceKey = hmac(regionKey, 's3');
+  return hmac(serviceKey, 'aws4_request');
+}
+
+function amzTimestamp(date = new Date()) {
+  return date.toISOString().replace(/[:-]|\.\d{3}/g, '');
+}
+
+function r2ObjectUri(key) {
+  const suffix = key ? '/' + encodeObjectKey(key) : '/';
+  return '/' + encodeRfc3986(R2_BUCKET_NAME) + suffix;
+}
+
+async function r2Request(method, key, options = {}) {
+  assertR2Configured();
+  const endpoint = new URL(R2_ENDPOINT);
+  const host = endpoint.host;
+  const canonicalUri = r2ObjectUri(key);
+  const queryString = canonicalQueryString(options.query || {});
+  const body = options.body;
+  const payloadHash = sha256(body === undefined ? Buffer.alloc(0) : body);
+  const amzDate = amzTimestamp();
+  const shortDate = amzDate.slice(0, 8);
+
+  const signingHeaders = {
+    host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+  };
+  if (options.contentType) signingHeaders['content-type'] = options.contentType;
+
+  const signedHeaderNames = Object.keys(signingHeaders).sort();
+  const canonicalHeaders = signedHeaderNames
+    .map((name) => name + ':' + String(signingHeaders[name]).trim() + '\n')
+    .join('');
+  const signedHeaders = signedHeaderNames.join(';');
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    queryString,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const scope = shortDate + '/auto/s3/aws4_request';
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonicalRequest)].join('\n');
+  const signature = hmac(signingKey(shortDate), stringToSign, 'hex');
+  const authorization =
+    'AWS4-HMAC-SHA256 Credential=' + R2_ACCESS_KEY_ID + '/' + scope +
+    ', SignedHeaders=' + signedHeaders + ', Signature=' + signature;
+
+  const headers = {
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+    Authorization: authorization,
+  };
+  if (options.contentType) headers['content-type'] = options.contentType;
+
+  const requestUrl = R2_ENDPOINT + canonicalUri + (queryString ? '?' + queryString : '');
+  const response = await fetch(requestUrl, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body }),
+  });
+
+  if (!response.ok && !(options.allowNotFound && response.status === 404)) {
+    let detail = '';
+    try {
+      detail = (await response.text()).slice(0, 400);
+    } catch {
+      // Keep the HTTP status even if the body cannot be read.
+    }
+    const err = new Error('Cloudflare R2 ' + method + ' failed with HTTP ' + response.status + (detail ? ': ' + detail : ''));
+    err.code = 'R2_REQUEST_FAILED';
+    err.status = response.status;
+    throw err;
+  }
+  return response;
+}
+
+function generateR2SignedDownloadUrl(storagePath, expiryMs = 5 * 60 * 1000) {
+  assertR2Configured();
+  const host = new URL(R2_ENDPOINT).host;
+  const amzDate = amzTimestamp();
+  const shortDate = amzDate.slice(0, 8);
+  const expiresSeconds = Math.min(604800, Math.max(1, Math.ceil(expiryMs / 1000)));
+  const scope = shortDate + '/auto/s3/aws4_request';
+  const query = {
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': R2_ACCESS_KEY_ID + '/' + scope,
+    'X-Amz-Date': amzDate,
+    'X-Amz-Expires': String(expiresSeconds),
+    'X-Amz-SignedHeaders': 'host',
+  };
+  const canonicalUri = r2ObjectUri(storagePath);
+  const queryString = canonicalQueryString(query);
+  const canonicalRequest = [
+    'GET',
+    canonicalUri,
+    queryString,
+    'host:' + host + '\n',
+    'host',
+    'UNSIGNED-PAYLOAD',
+  ].join('\n');
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonicalRequest)].join('\n');
+  const signature = hmac(signingKey(shortDate), stringToSign, 'hex');
+  return R2_ENDPOINT + canonicalUri + '?' + queryString + '&X-Amz-Signature=' + signature;
+}
+
+function decodeXml(value) {
+  return String(value)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)));
+}
+
+function xmlElement(xml, name) {
+  const match = String(xml).match(new RegExp('<' + name + '>([\\s\\S]*?)</' + name + '>'));
+  return match ? decodeXml(match[1]) : null;
+}
+
+function randomFilename(originalname) {
+  return Date.now() + '-' + Math.round(Math.random() * 1e9) + path.extname(originalname).toLowerCase();
+}
+
+// Public/general uploads retain the existing Firebase or local-disk behaviour.
 async function saveUploadedFile(file, folder) {
   const filename = randomFilename(file.originalname);
-
   if (bucket) {
-    const dest = `${folder}/${filename}`;
+    const dest = folder + '/' + filename;
     const blob = bucket.file(dest);
     await blob.save(file.buffer, { metadata: { contentType: file.mimetype } });
     await blob.makePublic();
-    return `https://storage.googleapis.com/${bucket.name}/${dest}`;
+    return 'https://storage.googleapis.com/' + bucket.name + '/' + dest;
   }
-
-  // Local-disk fallback — only touches the filesystem when actually used, since
-  // serverless hosts (Vercel included) have a read-only filesystem outside /tmp
-  // and would crash at import time if this ran unconditionally at module load.
   if (!fs.existsSync(localUploadDir)) fs.mkdirSync(localUploadDir, { recursive: true });
   fs.writeFileSync(path.join(localUploadDir, filename), file.buffer);
-  return `/uploads/${filename}`;
+  return '/uploads/' + filename;
 }
 
-// Saves a file to PRIVATE storage (not publicly accessible).
-// Returns the internal storage path, NOT a public URL.
-// Use generateSignedDownloadUrl() to produce a time-limited download link.
+// Saves an admissions document to private storage and returns its internal key.
 async function savePrivateFile(file, folder) {
   const filename = randomFilename(file.originalname);
+  const dest = folder + '/' + filename;
 
-  if (bucket) {
-    const dest = `${folder}/${filename}`;
-    const blob = bucket.file(dest);
-    // Do NOT call makePublic() — this file must stay private.
-    await blob.save(file.buffer, { metadata: { contentType: file.mimetype } });
-    return dest; // storage path only, not a URL
+  if (R2_REQUESTED) {
+    await r2Request('PUT', dest, {
+      body: file.buffer,
+      contentType: file.mimetype || 'application/octet-stream',
+    });
+    return dest;
   }
 
-  // Local-disk fallback: store in private-admissions/ — a sibling of uploads/,
-  // NOT inside it. Express static middleware only serves uploads/, so this
-  // directory is never publicly accessible via /uploads/<path>.
+  if (bucket) {
+    const blob = bucket.file(dest);
+    // Admissions documents must never be made public.
+    await blob.save(file.buffer, { metadata: { contentType: file.mimetype } });
+    return dest;
+  }
+
   const privateDir = path.join(__dirname, '..', '..', 'private-admissions', folder);
   if (!fs.existsSync(privateDir)) fs.mkdirSync(privateDir, { recursive: true });
   fs.writeFileSync(path.join(privateDir, filename), file.buffer);
-  return `${folder}/${filename}`; // same path format as Firebase, stored in DB
+  return dest;
 }
 
-// Generates a short-lived signed download URL for a private file.
-// expiryMs defaults to 5 minutes.
 async function generateSignedDownloadUrl(storagePath, expiryMs = 5 * 60 * 1000) {
+  if (R2_REQUESTED) return generateR2SignedDownloadUrl(storagePath, expiryMs);
   if (bucket) {
     const [url] = await bucket.file(storagePath).getSignedUrl({
       action: 'read',
@@ -96,17 +269,14 @@ async function generateSignedDownloadUrl(storagePath, expiryMs = 5 * 60 * 1000) 
     });
     return url;
   }
-  // Local dev: return a sentinel that the route handler will serve directly
   return null;
 }
 
-// Checks whether a private file at storagePath exists in the backend store.
-// Returns true  — file exists and is accessible.
-// Returns false — file definitively does not exist (ENOENT).
-// Throws        — any other error (EACCES, EIO, network failure, etc.) that
-//                 must NOT be silently treated as a missing file; callers must
-//                 record a storage_failure finding rather than missing_file.
 async function fileExists(storagePath) {
+  if (R2_REQUESTED) {
+    const response = await r2Request('HEAD', storagePath, { allowNotFound: true });
+    return response.status !== 404;
+  }
   if (bucket) {
     const [exists] = await bucket.file(storagePath).exists();
     return exists;
@@ -117,82 +287,86 @@ async function fileExists(storagePath) {
     return true;
   } catch (err) {
     if (err.code === 'ENOENT') return false;
-    // Permission errors, I/O errors, etc. — rethrow so the caller records
-    // a storage_failure finding instead of a false missing_file finding.
     throw err;
   }
 }
 
-// Lists every storage path under the private admissions area, in the same
-// format stored in admission_documents.storage_path.
-// Returns an array of strings like 'private-admissions/{admission_id}/{filename}'.
-//
-// Throws with err.code set when the storage area is unavailable or listing
-// cannot be completed safely — callers must NOT treat a thrown error as an
-// empty listing.  Distinguishes three states:
-//   1. STORAGE_AREA_UNAVAILABLE  — base directory missing; infrastructure problem.
-//   2. [] (empty array)          — base directory present but no files yet.
-//   3. string[]                  — paths of every file found.
-//
-// For Firebase, listing is paginated and bounded at FIREBASE_LIST_MAX files.
-// If more files exist beyond the limit (a next page remains), STORAGE_LIST_LIMIT_EXCEEDED
-// is thrown so callers can record a storage_failure rather than claiming a complete scan.
-// Exactly FIREBASE_LIST_MAX files with no next page is a successful, complete listing.
-const FIREBASE_LIST_PAGE  = 1000;
-const FIREBASE_LIST_MAX   = 10000;
+const STORAGE_LIST_PAGE = 1000;
+const STORAGE_LIST_MAX = 10000;
 
+// Lists all private admissions objects. Failed or incomplete listings throw.
 async function listPrivateAdmissionFiles() {
+  if (R2_REQUESTED) {
+    const results = [];
+    let continuationToken = null;
+    while (true) {
+      const query = {
+        'list-type': '2',
+        'max-keys': String(STORAGE_LIST_PAGE),
+        prefix: 'private-admissions/',
+      };
+      if (continuationToken) query['continuation-token'] = continuationToken;
+
+      const response = await r2Request('GET', '', { query });
+      const xml = await response.text();
+      const keys = Array.from(xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g), (match) => decodeXml(match[1]));
+      results.push(...keys);
+
+      const isTruncated = xmlElement(xml, 'IsTruncated') === 'true';
+      if (!isTruncated) return results;
+      if (results.length >= STORAGE_LIST_MAX) {
+        const err = new Error('Storage file listing reached the safety limit; listing may be incomplete');
+        err.code = 'STORAGE_LIST_LIMIT_EXCEEDED';
+        throw err;
+      }
+      continuationToken = xmlElement(xml, 'NextContinuationToken');
+      if (!continuationToken) {
+        const err = new Error('Cloudflare R2 returned a truncated listing without a continuation token');
+        err.code = 'STORAGE_LIST_INCOMPLETE';
+        throw err;
+      }
+    }
+  }
+
   if (bucket) {
     const results = [];
-    let query = { prefix: 'private-admissions/', maxResults: FIREBASE_LIST_PAGE };
+    let query = { prefix: 'private-admissions/', maxResults: STORAGE_LIST_PAGE };
     let hitLimit = false;
-
     while (true) {
       const [files, nextQuery] = await bucket.getFiles(query);
-      for (const f of files) results.push(f.name);
-      if (!nextQuery) break;                        // natural end — all pages consumed
-      if (results.length >= FIREBASE_LIST_MAX) {
-        hitLimit = true;                            // more pages exist beyond our limit
+      for (const file of files) results.push(file.name);
+      if (!nextQuery) break;
+      if (results.length >= STORAGE_LIST_MAX) {
+        hitLimit = true;
         break;
       }
       query = nextQuery;
     }
-
     if (hitLimit) {
-      const err = new Error('Storage file listing reached safety limit; listing may be incomplete');
+      const err = new Error('Storage file listing reached the safety limit; listing may be incomplete');
       err.code = 'STORAGE_LIST_LIMIT_EXCEEDED';
       throw err;
     }
-
     return results;
   }
 
-  // Local-disk fallback.
   const localBase = path.join(localUploadDir, '..', 'private-admissions');
-
-  // The base directory is missing — treat as an infrastructure/availability problem.
   if (!fs.existsSync(localBase)) {
     const err = new Error('Private admissions storage area is not available');
     err.code = 'STORAGE_AREA_UNAVAILABLE';
     throw err;
   }
-
-  // Files are stored under private-admissions/private-admissions/{adm_id}/{file}.
-  // If the inner directory doesn't exist yet no files have been uploaded — return
-  // an empty list (storage is available but genuinely empty).
   const listDir = path.join(localBase, 'private-admissions');
   if (!fs.existsSync(listDir)) return [];
-
   return listLocalRecursive(listDir, localBase);
 }
 
 function listLocalRecursive(dir, base, results = []) {
-  // dir is known to exist on the first call; subdirectories may fail on EACCES etc.
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch (fsErr) {
-    const err = new Error(`Storage directory read error (${fsErr.code || 'UNKNOWN'})`);
+    const err = new Error('Storage directory read error (' + (fsErr.code || 'UNKNOWN') + ')');
     err.code = fsErr.code || 'STORAGE_READ_ERROR';
     throw err;
   }
@@ -208,12 +382,16 @@ function listLocalRecursive(dir, base, results = []) {
 }
 
 module.exports = {
-  saveUploadedFile, savePrivateFile, generateSignedDownloadUrl,
-  fileExists, listPrivateAdmissionFiles,
+  saveUploadedFile,
+  savePrivateFile,
+  generateSignedDownloadUrl,
+  fileExists,
+  listPrivateAdmissionFiles,
   FIREBASE_CONFIGURED,
+  R2_CONFIGURED,
+  PRIVATE_STORAGE_CONFIGURED,
+  ACTIVE_STORAGE_PROVIDER,
 };
 
-// Test-only helpers — allow injecting a mock Firebase bucket and clearing it.
-// Never call these in production code.
-module.exports._setBucketForTest  = (b) => { bucket = b; };
-module.exports._clearBucketForTest = ()  => { bucket = null; };
+module.exports._setBucketForTest = (value) => { bucket = value; };
+module.exports._clearBucketForTest = () => { bucket = null; };

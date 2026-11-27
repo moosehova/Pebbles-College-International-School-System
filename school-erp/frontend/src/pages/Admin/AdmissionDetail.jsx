@@ -5,6 +5,7 @@ import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
 import ADMISSIONS_WORKFLOW from '../../../../shared/admissions-workflow.json'
+import { deriveAdmissionsFlow } from '../../../../shared/admissions-flow.js'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -84,39 +85,97 @@ function Field({ label, value }) {
   )
 }
 
-function WorkflowProgress({ stage }) {
-  const currentIndex = ADMISSIONS_WORKFLOW.progressSteps.findIndex(step => step.stages.includes(stage))
-  const terminal = ['rejected', 'waitlisted'].includes(stage)
+function WorkflowProgress({ flow }) {
   return (
-    <div
-      aria-label={`Admissions progress: ${STAGE_CONFIG[stage]?.label || stage}`}
-      style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '12px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}
-    >
-      {ADMISSIONS_WORKFLOW.progressSteps.map((step, index) => {
-        const complete = currentIndex >= 0 && index < currentIndex
-        const active = index === currentIndex
-        return (
-          <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-            <span style={{
-              width: 21, height: 21, borderRadius: '50%', flexShrink: 0,
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 11, fontWeight: 700,
-              background: complete ? 'var(--success, #16a34a)' : active ? 'var(--accent)' : 'var(--border)',
-              color: complete || active ? '#fff' : 'var(--muted)',
-            }}>{complete ? '✓' : index + 1}</span>
-            <span style={{
-              fontSize: 11, lineHeight: 1.2, minWidth: 0,
-              fontWeight: active ? 700 : 500,
-              color: active ? 'var(--ink)' : 'var(--muted)',
-              overflowWrap: 'anywhere',
-            }}>{step.label}</span>
-          </div>
-        )
-      })}
-      {terminal && (
-        <div style={{ gridColumn: '1 / -1', fontSize: 11, color: 'var(--muted)' }}>
-          This application has reached a closed outcome: {STAGE_CONFIG[stage]?.label || stage}.
+    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+        {flow.progressSteps.map((step, index) => {
+          const complete = flow.currentIndex >= 0 && index < flow.currentIndex
+          const active = index === flow.currentIndex
+          return (
+            <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+              <span style={{
+                width: 21, height: 21, borderRadius: '50%', flexShrink: 0,
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 11, fontWeight: 700,
+                background: complete ? '#16834A' : active ? 'var(--accent)' : 'var(--border)',
+                color: complete || active ? '#fff' : 'var(--muted)',
+              }}>{complete ? '✓' : index + 1}</span>
+              <span style={{ fontSize: 11, lineHeight: 1.2, minWidth: 0, fontWeight: active ? 700 : 500, color: active ? 'var(--ink)' : 'var(--muted)' }}>
+                {step.label}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      {flow.substeps?.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+          {flow.substeps.map((step, index) => (
+            <span key={step.label} style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              padding: '5px 8px', borderRadius: 20, fontSize: 10, fontWeight: 600,
+              background: step.state === 'complete' ? '#e8f5ee' : step.state === 'current' ? '#e8efff' : 'var(--surface)',
+              color: step.state === 'complete' ? '#176b3a' : step.state === 'current' ? '#244db5' : 'var(--muted)',
+              border: '1px solid var(--border)',
+            }}>
+              {step.state === 'complete' ? '✓' : index + 1} {step.label}
+            </span>
+          ))}
         </div>
+      )}
+      {flow.closed && (
+        <div style={{ marginTop: 8, fontSize: 11, color: 'var(--muted)' }}>
+          This application has reached a closed outcome.
+        </div>
+      )}
+    </div>
+  )
+}
+
+function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab }) {
+  if (!flow?.action) return null
+  const { action } = flow
+  const paymentAction = ['staff_verify_assessment_payment', 'staff_verify_registration_payment'].includes(action.key)
+  const actionTabs = {
+    staff_review_application: 'info',
+    staff_send_assessment_invitation: 'actions',
+    staff_record_assessment_outcome: 'assessment',
+    staff_record_assessment_result: 'assessment',
+    staff_request_documents: 'documents',
+    staff_review_documents: 'documents',
+    staff_advance_to_decision: 'actions',
+    staff_make_admission_decision: 'actions',
+    staff_complete_enrolment: 'actions',
+  }
+  const tab = actionTabs[action.key]
+  const ownerLabel = action.owner === 'staff' ? 'School action' : action.owner === 'parent' ? 'Waiting for parent' : 'Completed'
+  return (
+    <div style={{ margin: '14px 16px 0', padding: 14, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 7 }}>
+        <span style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 700, color: 'var(--muted)' }}>Current hand-off</span>
+        <span className={action.owner === 'staff' ? 'badge badge-amber' : action.owner === 'parent' ? 'badge badge-blue' : 'badge badge-green'}>{ownerLabel}</span>
+      </div>
+      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', marginBottom: 5 }}>{action.title}</div>
+      <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--muted)' }}>{action.message}</div>
+      {paymentAction && action.payment && (
+        <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--border)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <Field label="Amount submitted" value={`K${Number(action.payment.amount_paid).toLocaleString('en-ZM')}`} />
+            <Field label="Payment method" value={String(action.payment.payment_method || '').replace(/_/g, ' ')} />
+            <Field label="Transaction reference" value={action.payment.transaction_reference} />
+            <Field label="Submitted" value={fmtDateTime(action.payment.created_at)} />
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+            <button className="btn btn-primary btn-sm" onClick={() => onVerifyPayment(action.payment.id, 'verified')}>Verify payment</button>
+            <button className="btn btn-danger btn-sm" onClick={() => onRejectPayment(action.payment.id, 'rejected')}>Reject payment</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => onOpenTab('payments')}>View payment history</button>
+          </div>
+        </div>
+      )}
+      {!paymentAction && action.owner === 'staff' && tab && (
+        <button className="btn btn-primary btn-sm" style={{ marginTop: 10 }} onClick={() => onOpenTab(tab)}>
+          Open next action
+        </button>
       )}
     </div>
   )
@@ -433,6 +492,12 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       .filter(s => !(adm?.stage === 'documents_required' && s === 'decision_pending' && !documentRequestsComplete))
   const nextStageOptions = availableStages.filter(stage => stage !== adm?.stage)
   const stageGuidance = STAGE_CONFIG[adm?.stage]?.staffNextAction || STAGE_CONFIG[adm?.stage]?.parentAction || ''
+  const flow = deriveAdmissionsFlow({
+    admission: adm || {},
+    payments,
+    documentRequests,
+    documents: adm?.documents || [],
+  })
   const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
   const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
   return (
@@ -521,7 +586,15 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
           </div>
         )}
 
-        {adm && <WorkflowProgress stage={adm.stage} />}
+        {adm && <WorkflowProgress flow={flow} />}
+        {adm && (
+          <WorkflowActionCard
+            flow={flow}
+            onVerifyPayment={handlePaymentDecision}
+            onRejectPayment={handlePaymentDecision}
+            onOpenTab={setActiveTab}
+          />
+        )}
 
         {/* Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>

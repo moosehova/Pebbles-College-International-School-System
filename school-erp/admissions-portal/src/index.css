@@ -1953,3 +1953,168 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   color: var(--color-primary-dark);
 }
 
+
+
+.workflow-mode-fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.workflow-mode-fieldset legend {
+  margin-bottom: 0.65rem;
+  color: var(--color-text);
+  font-size: 0.84rem;
+  font-weight: 750;
+}
+
+.workflow-mode-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.workflow-mode-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.7rem;
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.workflow-mode-option:hover {
+  border-color: var(--color-primary);
+}
+
+.workflow-mode-option.is-selected {
+  border-color: var(--color-primary);
+  background: #f2f7f4;
+  box-shadow: 0 0 0 2px rgba(23, 63, 55, 0.08);
+}
+
+.workflow-mode-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.workflow-mode-option input:focus-visible + .workflow-mode-icon {
+  outline: 3px solid rgba(36, 77, 181, 0.28);
+  outline-offset: 3px;
+}
+
+.workflow-mode-icon {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: #eef3f0;
+  font-size: 1.15rem;
+}
+
+.workflow-mode-copy {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.workflow-mode-copy strong {
+  color: var(--color-primary-dark);
+  font-size: 0.88rem;
+}
+
+.workflow-mode-copy small {
+  color: var(--color-text-secondary);
+  font-size: 0.73rem;
+  line-height: 1.4;
+  font-weight: 400;
+}
+
+.workflow-mode-check {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.workflow-mode-option.is-selected .workflow-mode-check {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.workflow-meeting-pending {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  margin-top: 0.6rem;
+  border: 1px dashed #c6d8cc;
+  border-radius: 9px;
+  background: #fbfdfb;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.workflow-meeting-pending strong {
+  color: var(--color-primary-dark);
+}
+
+.workflow-meeting-instructions {
+  padding: 0.65rem 0.8rem;
+  margin-top: 0.5rem;
+  border-left: 3px solid var(--color-primary);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.workflow-join-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  width: fit-content;
+  padding: 0.65rem 1rem;
+  margin-top: 0.65rem;
+  border-radius: 9px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.workflow-join-link:hover {
+  color: #fff;
+  filter: brightness(1.08);
+}
+
+@media (max-width: 680px) {
+  .workflow-mode-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workflow-mode-option {
+    padding: 0.8rem;
+  }
+}

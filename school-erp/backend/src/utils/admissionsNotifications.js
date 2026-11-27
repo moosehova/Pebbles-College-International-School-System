@@ -173,14 +173,33 @@ async function notifyParentOfPaymentReview(admission, payment, verificationStatu
 async function notifyParentOfAssessmentBooking(admission, booking) {
   const date = booking?.scheduled_date ? new Date(booking.scheduled_date).toLocaleDateString('en-ZM') : '';
   const time = booking?.scheduled_time ? String(booking.scheduled_time).slice(0, 5) : '';
+  const online = booking?.delivery_mode === 'online';
   return notifyAdmissionParent(admission, {
-    subject: 'Admissions assessment booking received',
+    subject: online ? 'Online admissions assessment booked' : 'Admissions assessment booking received',
     paragraphs: [
       'Your assessment booking has been recorded.',
-      `Selected slot: ${[date, time].filter(Boolean).join(' at ') || 'Please check the Parent Admissions Portal'}.`,
-      `Location: ${booking?.location || 'Pebbles College International School'}.`,
+      `Selected slot: ${[date, time].filter(Boolean).join(' at ') || 'Please check the Parent Admissions Portal'} (Zambia time).`,
+      online
+        ? 'Format: Online assessment. The school will share the secure joining link and instructions in your Parent Admissions Portal before the appointment.'
+        : `Format: At school. Location: ${booking?.location || 'Pebbles College International School'}.`,
     ],
     ctaLabel: 'View assessment booking',
+  });
+}
+
+async function notifyParentOfOnlineAssessmentDetails(admission, assessment) {
+  const date = assessment?.scheduled_date ? new Date(assessment.scheduled_date).toLocaleDateString('en-ZM') : '';
+  const time = assessment?.scheduled_time ? String(assessment.scheduled_time).slice(0, 5) : '';
+  return notifyAdmissionParent(admission, {
+    subject: 'Your online admissions assessment joining details',
+    paragraphs: [
+      'The school has added the joining details for your online admissions assessment.',
+      `Appointment: ${[date, time].filter(Boolean).join(' at ') || 'Please check your Parent Admissions Portal'} (Zambia time).`,
+      `Join online: ${assessment.meeting_url}`,
+      ...(assessment.meeting_instructions ? [`Joining instructions: ${assessment.meeting_instructions}`] : []),
+      'Please open the link shortly before your scheduled appointment and make sure your device has a working camera, microphone and internet connection.',
+    ],
+    ctaLabel: 'Join online assessment',
   });
 }
 
@@ -260,6 +279,7 @@ module.exports = {
   notifyParentOfDecision,
   notifyParentOfPaymentReview,
   notifyParentOfAssessmentBooking,
+  notifyParentOfOnlineAssessmentDetails,
   notifyParentOfAssessmentOutcome,
   notifyParentOfDocumentRequest,
   notifyParentOfDocumentReview,

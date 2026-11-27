@@ -19,6 +19,34 @@ const DOC_TYPE_LABELS = {
   other:               'Other Document',
 }
 
+function getZambiaDateTimeParts(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Lusaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date).map(part => [part.type, part.value])
+  )
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`,
+  }
+}
+
+function getRequestErrorMessage(err, fallback) {
+  const data = err.response?.data
+  if (data?.error) return data.error
+  if (Array.isArray(data?.errors) && data.errors.length) {
+    return data.errors.map(item => item.msg || item.message).filter(Boolean).join(' ')
+  }
+  if (err.response?.status) return `${fallback} (HTTP ${err.response.status}). Please try again.`
+  return fallback
+}
+
 function StageBadge({ stage }) {
   const cfg = STAGE_CONFIG[stage] || { label: stage, variant: 'neutral' }
   return <span className={`stage-badge stage-badge--${cfg.variant}`}>{cfg.label}</span>
@@ -66,24 +94,26 @@ function WorkflowProgress({ flow }) {
   )
 }
 
-function WorkflowActionPanel({ flow }) {
+function WorkflowActionPanel({ flow, children }) {
   if (!flow?.action) return null
   const { action } = flow
   const waitingForSchool = action.owner === 'staff'
   const completed = action.owner === 'none'
   const payment = action.payment
   return (
-    <div className={waitingForSchool ? 'callout callout--info' : completed ? 'callout callout--info' : 'callout callout--warning'} role="status" style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 5 }}>
-        <strong>{completed ? 'Journey completed' : waitingForSchool ? 'Waiting for the school' : 'Your next step'}</strong>
-        <span className={waitingForSchool ? 'badge badge-blue' : completed ? 'badge badge-green' : 'badge badge-amber'}>
-          {completed ? 'Complete' : waitingForSchool ? 'School action' : 'Action required'}
+    <section className="workflow-action-panel" aria-labelledby="workflow-action-title">
+      <div className="workflow-action-heading">
+        <div>
+          <span className="workflow-eyebrow">Current hand-off</span>
+          <h2 id="workflow-action-title">{action.title}</h2>
+        </div>
+        <span className={`badge ${waitingForSchool ? 'badge-blue' : completed ? 'badge-green' : 'badge-amber'}`}>
+          {completed ? 'Complete' : waitingForSchool ? 'School action' : 'Your action'}
         </span>
       </div>
-      <div style={{ fontWeight: 700, marginBottom: 4 }}>{action.title}</div>
-      <div>{action.message}</div>
+      <p className="workflow-action-message">{action.message}</p>
       {payment && (
-        <div className="detail-status-card" style={{ marginTop: 10, marginBottom: 0 }}>
+        <div className="workflow-payment-summary">
           <div className="detail-row"><span className="detail-lbl">Amount submitted</span><strong className="detail-val">K{Number(payment.amount_paid).toLocaleString('en-ZM')}</strong></div>
           <div className="detail-row"><span className="detail-lbl">Method</span><span className="detail-val">{String(payment.payment_method || '').replace(/_/g, ' ')}</span></div>
           {payment.transaction_reference && <div className="detail-row"><span className="detail-lbl">Reference</span><span className="detail-val">{payment.transaction_reference}</span></div>}
@@ -91,11 +121,13 @@ function WorkflowActionPanel({ flow }) {
           {payment.rejection_reason && <div className="callout callout--error" style={{ marginTop: 8 }}>School feedback: {payment.rejection_reason}</div>}
         </div>
       )}
-      {waitingForSchool && <p style={{ margin: '8px 0 0', fontSize: 12 }}>You do not need to submit anything else at this step. This page will update when the school has completed its action.</p>}
-    </div>
+      {children}
+      {waitingForSchool && (
+        <p className="workflow-waiting-note">No action is needed from you right now. This page will update when the school completes its step.</p>
+      )}
+    </section>
   )
 }
-
 
 function DetailRow({ label, value }) {
   if (!value) return null
@@ -141,6 +173,7 @@ export default function ApplicationDetail() {
   const [assessmentTime, setAssessmentTime] = useState('')
   const [bookingBusy, setBookingBusy] = useState(false)
   const [bookingMessage, setBookingMessage] = useState('')
+  const [bookingFeedbackType, setBookingFeedbackType] = useState('info')
 
   const flow = deriveAdmissionsFlow({
     admission: app || {},
@@ -206,23 +239,41 @@ export default function ApplicationDetail() {
       setPaymentReference(''); setPaymentReceipt('')
       setPaymentNotice('Payment details submitted. The school will verify your payment before the next step is unlocked.')
     } catch (err) {
-      setPaymentError(err.response?.data?.error || 'Could not submit payment details. Please try again.')
+      setPaymentError(getRequestErrorMessage(err, 'Could not submit payment details.'))
     } finally { setPaymentBusy(false) }
   }
 
   async function handleAssessmentBooking(e) {
     e.preventDefault()
-    setBookingBusy(true); setBookingMessage('')
+    if (!assessmentDate || !assessmentTime) {
+      setBookingFeedbackType('error')
+      setBookingMessage('Choose both a date and a time before confirming your assessment.')
+      return
+    }
+    const zambiaNow = getZambiaDateTimeParts()
+    if (assessmentDate < zambiaNow.date || (assessmentDate === zambiaNow.date && assessmentTime <= zambiaNow.time)) {
+      setBookingFeedbackType('error')
+      setBookingMessage('Choose a future date and time in Zambia. The selected time has already passed.')
+      return
+    }
+    setBookingBusy(true)
+    setBookingMessage('')
     try {
       await api.post(`/admissions/my/${id}/assessment-booking`, {
-        scheduled_date: assessmentDate, scheduled_time: assessmentTime,
+        scheduled_date: assessmentDate,
+        scheduled_time: assessmentTime,
       })
-      setBookingMessage('Your assessment date has been booked. Please check the details below.')
+      setBookingFeedbackType('info')
+      setBookingMessage('Your assessment is booked. The school has been notified.')
       await refreshApplication()
-      setAssessmentDate(''); setAssessmentTime('')
+      setAssessmentDate('')
+      setAssessmentTime('')
     } catch (err) {
-      setBookingMessage(err.response?.data?.error || 'Could not book this assessment time. Please try another.')
-    } finally { setBookingBusy(false) }
+      setBookingFeedbackType('error')
+      setBookingMessage(getRequestErrorMessage(err, 'We could not save this assessment booking.'))
+    } finally {
+      setBookingBusy(false)
+    }
   }
 
   async function handleDocumentUpload(request) {
@@ -349,10 +400,7 @@ export default function ApplicationDetail() {
         )}
       </div>
 
-      <WorkflowProgress flow={flow} />
-      <WorkflowActionPanel flow={flow} />
-
-      <div className="detail-layout">
+      <div className={`detail-layout ${app.assessments?.length || payments.length ? '' : 'detail-layout--single'}`}>
         <div className="detail-main">
           <DetailSection title="Child Information">
             <DetailRow label="Name"          value={`${app.first_name} ${app.last_name}`} />
@@ -479,34 +527,7 @@ export default function ApplicationDetail() {
         </div>
 
         <div className="detail-sidebar">
-          <div className="detail-status-card">
-            <h3>Current Stage</h3>
-            <StageBadge stage={app.stage} />
-            {submittedDate && (
-              <p className="detail-submitted">Submitted {submittedDate}</p>
-            )}
-            {app.application_reference && (
-              <p className="detail-ref-num">
-                <span>Reference</span>
-                <strong>{app.application_reference}</strong>
-              </p>
-            )}
-          </div>
 
-          {flow.action.key === 'parent_book_assessment' && (
-            <div className="detail-status-card">
-              <h3>Book your assessment</h3>
-              <p>Your K300 assessment fee has been verified. Choose your preferred date and time below.</p>
-              <form onSubmit={handleAssessmentBooking}>
-                <label className="form-label" htmlFor="assessment-date">Preferred date</label>
-                <input id="assessment-date" type="date" className="form-control" min={new Date().toISOString().split('T')[0]} value={assessmentDate} onChange={e => setAssessmentDate(e.target.value)} required />
-                <label className="form-label" htmlFor="assessment-time">Preferred time</label>
-                <input id="assessment-time" type="time" className="form-control" value={assessmentTime} onChange={e => setAssessmentTime(e.target.value)} required />
-                {bookingMessage && <div className="callout callout--info" role="status">{bookingMessage}</div>}
-                <button className="btn btn-primary" type="submit" disabled={bookingBusy}>{bookingBusy ? 'Booking…' : 'Book assessment'}</button>
-              </form>
-            </div>
-          )}
           {app.assessments?.length > 0 && (
             <div className="detail-status-card">
               <h3>Assessment schedule</h3>
@@ -516,37 +537,6 @@ export default function ApplicationDetail() {
                   {a.outcome && <div className="detail-row"><span className="detail-lbl">Outcome</span><strong className="detail-val">{a.outcome === 'passed' ? 'Passed' : a.outcome === 'failed' ? 'Not passed' : a.outcome}</strong></div>}
                 </div>
               ))}
-            </div>
-          )}
-          {showPaymentForm && (
-            <div className="detail-status-card">
-              <h3>{flow.action.feeType === 'assessment' ? 'Assessment fee · K300' : 'Registration fee · K1,000'}</h3>
-              <p>{flow.action.message}</p>
-              {flow.action.payment?.rejection_reason && (
-                <div className="callout callout--error" role="alert" style={{ marginBottom: 12 }}>
-                  <strong>Payment correction required:</strong> {flow.action.payment.rejection_reason}
-                </div>
-              )}
-              <form onSubmit={handlePaymentSubmit}>
-                <label className="form-label" htmlFor="payment-method">Payment method</label>
-                <select id="payment-method" className="form-control" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
-                  <option value="airtel_money">Airtel Money</option>
-                  <option value="mtn_momo">MTN MoMo</option>
-                  <option value="zamtel_kwacha">Zamtel Kwacha</option>
-                  <option value="cash">Cash at school</option>
-                  <option value="bank_transfer">Bank transfer</option>
-                  <option value="other">Other</option>
-                </select>
-                <label className="form-label" htmlFor="payment-reference">Transaction reference</label>
-                <input id="payment-reference" className="form-control" value={paymentReference} onChange={e => setPaymentReference(e.target.value)} maxLength={120} placeholder="Enter transaction reference" required />
-                <label className="form-label" htmlFor="payment-receipt">Receipt number (optional)</label>
-                <input id="payment-receipt" className="form-control" value={paymentReceipt} onChange={e => setPaymentReceipt(e.target.value)} maxLength={80} />
-                {paymentError && <div className="callout callout--error" role="alert">{paymentError}</div>}
-                {paymentNotice && <div className="callout callout--info" role="status">{paymentNotice}</div>}
-                <button className="btn btn-primary" type="submit" disabled={paymentBusy}>
-                  {paymentBusy ? 'Submitting…' : 'Submit payment details'}
-                </button>
-              </form>
             </div>
           )}
 
@@ -564,6 +554,97 @@ export default function ApplicationDetail() {
 
         </div>
       </div>
+
+      <section className="workflow-summary" aria-label="Admissions progress and next step">
+        <div className="workflow-progress-heading">
+          <div>
+            <span className="workflow-eyebrow">Application journey</span>
+            <h2>Where you are in the admissions process</h2>
+          </div>
+          <StageBadge stage={app.stage} />
+        </div>
+        <WorkflowProgress flow={flow} />
+        <WorkflowActionPanel flow={flow}>
+          {flow.action.key === 'parent_book_assessment' && (
+            <form className="workflow-form" onSubmit={handleAssessmentBooking}>
+              <div className="workflow-form-grid">
+                <label className="workflow-form-field" htmlFor="assessment-date">
+                  <span>Preferred date</span>
+                  <input
+                    id="assessment-date"
+                    type="date"
+                    className="form-control"
+                    min={getZambiaDateTimeParts().date}
+                    value={assessmentDate}
+                    onChange={e => { setAssessmentDate(e.target.value); setBookingMessage('') }}
+                    required
+                  />
+                </label>
+                <label className="workflow-form-field" htmlFor="assessment-time">
+                  <span>Preferred time</span>
+                  <input
+                    id="assessment-time"
+                    type="time"
+                    className="form-control"
+                    min={assessmentDate === getZambiaDateTimeParts().date ? getZambiaDateTimeParts().time : undefined}
+                    value={assessmentTime}
+                    onChange={e => { setAssessmentTime(e.target.value); setBookingMessage('') }}
+                    required
+                  />
+                </label>
+              </div>
+              <p className="workflow-form-hint">Times are in Zambia local time (Africa/Lusaka). Choose a future date and time.</p>
+              {bookingMessage && (
+                <div className={`callout ${bookingFeedbackType === 'error' ? 'callout--error' : 'callout--info'}`} role={bookingFeedbackType === 'error' ? 'alert' : 'status'}>
+                  {bookingMessage}
+                </div>
+              )}
+              <div className="workflow-form-actions">
+                <button
+                  className="btn btn-primary"
+                  type="submit"
+                  disabled={bookingBusy || !assessmentDate || !assessmentTime}
+                >
+                  {bookingBusy ? 'Booking assessment…' : 'Confirm assessment booking'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {showPaymentForm && (
+            <form className="workflow-form" onSubmit={handlePaymentSubmit}>
+              <div className="workflow-form-grid">
+                <label className="workflow-form-field" htmlFor="payment-method">
+                  <span>Payment method</span>
+                  <select id="payment-method" className="form-control" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
+                    <option value="airtel_money">Airtel Money</option>
+                    <option value="mtn_momo">MTN MoMo</option>
+                    <option value="zamtel_kwacha">Zamtel Kwacha</option>
+                    <option value="cash">Cash at school</option>
+                    <option value="bank_transfer">Bank transfer</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                <label className="workflow-form-field" htmlFor="payment-reference">
+                  <span>Transaction reference</span>
+                  <input id="payment-reference" className="form-control" value={paymentReference} onChange={e => setPaymentReference(e.target.value)} maxLength={120} placeholder="Enter transaction reference" required />
+                </label>
+                <label className="workflow-form-field" htmlFor="payment-receipt">
+                  <span>Receipt number <em>(optional)</em></span>
+                  <input id="payment-receipt" className="form-control" value={paymentReceipt} onChange={e => setPaymentReceipt(e.target.value)} maxLength={80} />
+                </label>
+              </div>
+              {paymentError && <div className="callout callout--error" role="alert">{paymentError}</div>}
+              {paymentNotice && <div className="callout callout--info" role="status">{paymentNotice}</div>}
+              <div className="workflow-form-actions">
+                <button className="btn btn-primary" type="submit" disabled={paymentBusy}>
+                  {paymentBusy ? 'Submitting payment…' : 'Submit payment details'}
+                </button>
+              </div>
+            </form>
+          )}
+        </WorkflowActionPanel>
+      </section>
     </div>
   )
 }

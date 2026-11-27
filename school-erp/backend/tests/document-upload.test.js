@@ -66,6 +66,7 @@ const MINIMAL_JPEG = Buffer.from([
 let userId1, userId2, bearerToken1, bearerToken2, adminToken;
 let testAdmissionId;
 let testSchoolId;
+let uploadedDocId;
 
 beforeAll(async () => {
   await waitForMigrations();
@@ -145,6 +146,7 @@ describe('document upload — valid file', () => {
     expect(res.status).toBe(201);
     expect(res.body.id).toBeDefined();
     expect(res.body.mime_type).toBe('application/pdf');
+    uploadedDocId = res.body.id;
 
     // Verify DB record was created
     const r = await pool.query('SELECT id FROM admission_documents WHERE id = $1', [res.body.id]);

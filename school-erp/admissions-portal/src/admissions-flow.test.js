@@ -100,6 +100,56 @@ describe('shared admissions hand-off state', () => {
     expect(flow.action.assessment.scheduled_time).toBe('23:10:00')
   })
 
+  it('shows online bookings as waiting for the school to share joining details', () => {
+    const assessment = {
+      id: 'online-assessment-1',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '10:00:00',
+      delivery_mode: 'online',
+      location: 'Online assessment',
+      attendance: 'scheduled',
+    }
+    const parentFlow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'parent',
+    })
+    const staffFlow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'staff',
+    })
+    expect(parentFlow.action.key).toBe('parent_attend_assessment')
+    expect(parentFlow.action.message).toContain('joining link')
+    expect(staffFlow.action.key).toBe('staff_add_online_meeting_details')
+    expect(staffFlow.action.owner).toBe('staff')
+  })
+
+  it('shows the online join details to the parent after staff shares the link', () => {
+    const assessment = {
+      id: 'online-assessment-1',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '10:00:00',
+      delivery_mode: 'online',
+      meeting_url: 'https://meet.google.com/abc-defg-hij',
+      meeting_instructions: 'Join five minutes early.',
+      attendance: 'scheduled',
+    }
+    const parentFlow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'parent',
+    })
+    const staffFlow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'staff',
+    })
+    expect(parentFlow.action.assessment.meeting_url).toBe('https://meet.google.com/abc-defg-hij')
+    expect(staffFlow.action.key).toBe('staff_prepare_scheduled_assessment')
+    expect(staffFlow.action.assessment.meeting_instructions).toContain('Join five minutes early')
+  })
+
   it('gives staff the completion action when the booked appointment time arrives', () => {
     const assessment = {
       id: 'assessment-1',

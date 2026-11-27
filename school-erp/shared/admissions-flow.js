@@ -18,19 +18,46 @@ function action(key, owner, title, message, extras = {}) {
  * payment, assessment, and document records. Both portals use this exact
  * function so they cannot disagree about who acts next.
  */
+function getZambiaDateTime(now = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Lusaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now).map(part => [part.type, part.value])
+  )
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
+}
+
+function assessmentScheduleKey(assessment) {
+  return `${String(assessment.scheduled_date || '').slice(0, 10)}T${String(assessment.scheduled_time || '00:00').slice(0, 5)}`
+}
+
+function isAssessmentDue(assessment, now = new Date()) {
+  if (!assessment?.scheduled_date) return false
+  const current = getZambiaDateTime(now)
+  return assessmentScheduleKey(assessment) <= `${current.date}T${current.time}`
+}
+
 export function deriveAdmissionsFlow({
   admission = {},
   payments = [],
   documentRequests = [],
   documents = admission.documents || [],
   now = new Date(),
+  audience = 'parent',
 } = {}) {
   const stage = admission.stage || 'draft'
   const assessmentPayment = latestPayment(payments, 'assessment')
   const registrationPayment = latestPayment(payments, 'registration')
   const activeRequests = (documentRequests || []).filter(request => request.status !== 'cancelled')
   const assessment = [...(admission.assessments || [])]
-    .sort((a, b) => new Date(a.scheduled_date || 0) - new Date(b.scheduled_date || 0))[0] || null
+    .filter(item => item.attendance !== 'cancelled')
+    .sort((a, b) => assessmentScheduleKey(b).localeCompare(assessmentScheduleKey(a)))[0] || null
 
   let actionState
   let phaseKey
@@ -67,19 +94,20 @@ export function deriveAdmissionsFlow({
     }
   } else if (stage === 'assessment_scheduled') {
     phaseKey = 'assessment'
-    const assessmentDate = assessment?.scheduled_date ? new Date(assessment.scheduled_date) : null
-    const today = new Date(now)
-    today.setHours(0, 0, 0, 0)
-    const bookedDay = assessmentDate ? new Date(assessmentDate) : null
-    if (bookedDay) bookedDay.setHours(0, 0, 0, 0)
-    const isPastOrToday = bookedDay && bookedDay <= today
-    actionState = isPastOrToday
-      ? action('staff_record_assessment_outcome', 'staff', 'Record assessment outcome',
-          'The booked assessment date has arrived. Record attendance and the assessment outcome in the assessment section.',
-          { assessment })
-      : action('parent_attend_assessment', 'parent', 'Attend your scheduled assessment',
-          'Your assessment is booked. Attend Pebbles College at the date and time shown below.',
-          { assessment })
+    const due = assessment ? isAssessmentDue(assessment, now) : false
+    if (audience === 'staff') {
+      actionState = due
+        ? action('staff_mark_assessment_completed', 'staff', 'Assessment appointment is due',
+            'The scheduled appointment time has arrived. Open the assessment record, mark the assessment completed, then record whether the applicant passed.',
+            { assessment })
+        : action('staff_prepare_scheduled_assessment', 'scheduled', 'Assessment booked',
+            'The parent has booked this appointment. The school’s next responsibility is to conduct the assessment at the scheduled time and record the outcome.',
+            { assessment })
+    } else {
+      actionState = action('parent_attend_assessment', 'scheduled', 'Assessment confirmed',
+        'Your assessment is booked. Attend Pebbles College at the date and time shown below.',
+        { assessment })
+    }
   } else if (stage === 'assessment_completed') {
     phaseKey = 'assessment'
     actionState = action('staff_record_assessment_result', 'staff', 'Record assessment result',
@@ -177,6 +205,8 @@ export function deriveAdmissionsFlow({
     staff_verify_assessment_payment: 1,
     parent_book_assessment: 2,
     parent_attend_assessment: 3,
+    staff_prepare_scheduled_assessment: 2,
+    staff_mark_assessment_completed: 3,
     staff_record_assessment_outcome: 3,
     staff_record_assessment_result: 3,
     staff_request_documents: 0,

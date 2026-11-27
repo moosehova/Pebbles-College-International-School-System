@@ -156,7 +156,11 @@ function WorkflowActionPanel({ flow, children }) {
       {(waitingForSchool || scheduled) && (
         <p className="workflow-waiting-note">
           {scheduled
-            ? 'Please attend at the booked date and time. The school will record the assessment result after your appointment.'
+            ? appointment?.delivery_mode === 'online'
+              ? (appointment?.meeting_url
+                ? 'Join using the secure link above at your booked time. The school will record the assessment result after your appointment.'
+                : 'Your online appointment is reserved. The joining link will appear here and be emailed to you when the school shares it.')
+              : 'Please attend at the booked date and time. The school will record the assessment result after your appointment.'
             : 'No action is needed from you right now. This page will update when the school completes its step.'}
         </p>
       )}

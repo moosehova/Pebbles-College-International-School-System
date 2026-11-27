@@ -22,8 +22,8 @@ const STATUS_TO_STAGE = {
 };
 
 const VALID_STAGES = [
-  'submitted', 'under_review', 'documents_required', 'assessment_scheduled',
-  'assessment_completed', 'decision_pending', 'approved', 'rejected',
+  'enquiry', 'submitted', 'under_review', 'documents_required', 'assessment_invited', 'assessment_scheduled',
+  'assessment_completed', 'decision_pending', 'approved', 'registration_pending', 'rejected',
   'waitlisted', 'enrolment_pending',
   // 'enrolled' is intentionally excluded: only a successful enrolment transaction
   // may set this stage. PATCH /stage cannot set it directly.
@@ -180,7 +180,7 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
     }
 
     const result = await client.query(
-      `UPDATE admissions SET stage=$1, reviewed_by=$2, reviewed_at=NOW()
+      `UPDATE admissions SET stage=$1, reviewed_by=$2, reviewed_at=NOW(), assessment_invited_at=CASE WHEN $1='assessment_invited' THEN NOW() ELSE assessment_invited_at END
        WHERE id=$3 AND school_id=$4 RETURNING *`,
       [stage, req.user.id, req.params.id, req.user.school_id]
     );

@@ -34,6 +34,7 @@ let userId1, userId2;
 let bearerToken1, bearerToken2;
 let adminToken;
 let draftAdmissionId;   // created by parent 1
+let documentAdmissionId; // isolated passed-assessment fixture for upload tests
 let admission2Id;       // created by parent 2
 let uploadedDocId;
 let approvedAdmissionId;
@@ -68,6 +69,27 @@ beforeAll(async () => {
   // ── Admin bearer token ─────────────────────────────────────────────────────
   const adminLogin = await loginAsAdmin();
   adminToken = adminLogin.token;
+
+  // Separate application fixture for post-assessment document upload tests.
+  const documentApp = await request(app)
+    .post('/api/admissions/my')
+    .set('Authorization', `Bearer ${bearerToken1}`)
+    .send({ first_name: 'Document', last_name: 'Applicant', grade_applied: 'Grade 3' });
+  documentAdmissionId = documentApp.body.id;
+  const documentScope = await pool.query('SELECT school_id FROM admissions WHERE id=$1', [documentAdmissionId]);
+  const documentSchoolId = documentScope.rows[0].school_id;
+  await pool.query("UPDATE admissions SET stage='documents_required' WHERE id=$1", [documentAdmissionId]);
+  await pool.query(
+    `INSERT INTO admission_assessments
+       (school_id, admission_id, scheduled_date, scheduled_time, location, attendance, outcome, created_by)
+     VALUES ($1,$2,CURRENT_DATE - 1,'09:00','Pebbles College','present','passed',$3)`,
+    [documentSchoolId, documentAdmissionId, userId1]
+  );
+  await pool.query(
+    `INSERT INTO admission_document_requests (school_id, admission_id, doc_type, requested_by)
+     VALUES ($1,$2,'birth_certificate',$3)`,
+    [documentSchoolId, documentAdmissionId, userId1]
+  );
 }, 30000);
 
 // ── Teardown ─────────────────────────────────────────────────────────────────
@@ -79,8 +101,9 @@ afterAll(async () => {
     await pool.query('DELETE FROM enrollments WHERE student_id = $1', [createdStudentId]);
     await pool.query('DELETE FROM students WHERE id = $1', [createdStudentId]);
   }
-  for (const id of [approvedAdmissionId, draftAdmissionId, admission2Id].filter(Boolean)) {
-    await pool.query('DELETE FROM admission_activity  WHERE admission_id = $1', [id]);
+  for (const id of [approvedAdmissionId, draftAdmissionId, admission2Id, documentAdmissionId].filter(Boolean)) {
+    await pool.query('DELETE FROM admission_activity WHERE admission_id = $1', [id]);
+    await pool.query('DELETE FROM admission_document_requests WHERE admission_id = $1', [id]);
     await pool.query('DELETE FROM admission_documents WHERE admission_id = $1', [id]);
     await pool.query('DELETE FROM admissions          WHERE id = $1',           [id]);
   }
@@ -249,7 +272,7 @@ describe('admissions — parent access control', () => {
 describe('admissions — document upload', () => {
   test('parent uploads a valid PDF document', async () => {
     const res = await request(app)
-      .post(`/api/admissions/my/${draftAdmissionId}/documents`)
+      .post(`/api/admissions/my/${documentAdmissionId}/documents`)
       .set('Authorization', `Bearer ${bearerToken1}`)
       .field('doc_type', 'birth_certificate')
       .attach('file', MINIMAL_PDF, { filename: 'birth_cert.pdf', contentType: 'application/pdf' });
@@ -270,7 +293,7 @@ describe('admissions — document upload', () => {
   test('parent 2 cannot download parent 1\'s document', async () => {
     if (!uploadedDocId) return; // skip if upload was not configured
     const res = await request(app)
-      .get(`/api/admissions/my/${draftAdmissionId}/documents/${uploadedDocId}/download`)
+      .get(`/api/admissions/my/${documentAdmissionId}/documents/${uploadedDocId}/download`)
       .set('Authorization', `Bearer ${bearerToken2}`);
     expect(res.status).toBe(404);
   });
@@ -368,6 +391,38 @@ describe('admissions — approval and student creation', () => {
         parent_email: `adm-eve-${RUN_ID}@test.internal`,
       });
     approvedAdmissionId = r.body.id;
+    const approvalScope = await pool.query('SELECT school_id FROM admissions WHERE id=$1', [approvedAdmissionId]);
+    const approvalSchoolId = approvalScope.rows[0].school_id;
+
+    await pool.query(
+      `INSERT INTO admission_assessments
+         (school_id, admission_id, scheduled_date, scheduled_time, location, attendance, outcome, created_by)
+       VALUES ($1,$2,CURRENT_DATE - 1,'10:00','Pebbles College','present','passed',$3)`,
+      [approvalSchoolId, approvedAdmissionId, userId1]
+    );
+    const approvalDoc = await pool.query(
+      `INSERT INTO admission_documents
+         (school_id, admission_id, parent_user_id, doc_type, original_filename, storage_path,
+          file_size, mime_type, review_status, reviewed_by, reviewed_at)
+       VALUES ($1,$2,$3,'birth_certificate','test-birth-certificate.pdf','test-only/approved-document.pdf',
+               128,'application/pdf','approved',$3,NOW())
+       RETURNING id`,
+      [approvalSchoolId, approvedAdmissionId, userId1]
+    );
+    await pool.query(
+      `INSERT INTO admission_document_requests
+         (school_id, admission_id, doc_type, status, requested_by, fulfilled_at, fulfilled_doc_id)
+       VALUES ($1,$2,'birth_certificate','fulfilled',$3,NOW(),$4)`,
+      [approvalSchoolId, approvedAdmissionId, userId1, approvalDoc.rows[0].id]
+    );
+    await pool.query(
+      `INSERT INTO admission_fee_payments
+         (school_id, admission_id, fee_type, amount_due, amount_paid, payment_method,
+          verification_status, verified_by, verified_at, recorded_by)
+       VALUES ($1,$2,'assessment',300,300,'cash','verified',$3,NOW(),$3)`,
+      [approvalSchoolId, approvedAdmissionId, userId1]
+    );
+    await pool.query("UPDATE admissions SET stage='decision_pending' WHERE id=$1", [approvedAdmissionId]);
   });
 
   test('admin creates a staff-entered application', async () => {

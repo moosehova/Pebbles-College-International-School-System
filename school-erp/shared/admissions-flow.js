@@ -160,6 +160,43 @@ export function deriveAdmissionsFlow({
       'The school will review this application and update its status.')
   }
 
+  const substepDefinitions = {
+    application: ['Application submitted', 'School review', 'Assessment invitation'],
+    assessment: ['K300 payment submitted', 'School verifies payment', 'Parent books assessment', 'Assessment and result'],
+    documents: ['School requests documents', 'Parent uploads documents', 'School reviews documents', 'Documents approved'],
+    decision: ['School admission decision'],
+    registration: ['K1,000 payment submitted', 'School verifies payment', 'Class placement'],
+    enrolled: ['Enrolment completed'],
+  }
+  const actionSubstep = {
+    parent_submit_application: 0,
+    staff_review_application: 1,
+    staff_send_assessment_invitation: 2,
+    parent_submit_assessment_payment: 0,
+    parent_resubmit_assessment_payment: 0,
+    staff_verify_assessment_payment: 1,
+    parent_book_assessment: 2,
+    parent_attend_assessment: 3,
+    staff_record_assessment_outcome: 3,
+    staff_record_assessment_result: 3,
+    staff_request_documents: 0,
+    parent_upload_documents: 1,
+    parent_upload_replacement: 1,
+    staff_review_documents: 2,
+    staff_advance_to_decision: 3,
+    staff_make_admission_decision: 0,
+    parent_submit_registration_payment: 0,
+    parent_resubmit_registration_payment: 0,
+    staff_verify_registration_payment: 1,
+    staff_complete_enrolment: 2,
+    completed: 0,
+  }
+  const substeps = (substepDefinitions[phaseKey] || []).map((label, index) => ({
+    label,
+    state: index < (actionSubstep[actionState.key] ?? 0) ? 'complete'
+      : index === (actionSubstep[actionState.key] ?? 0) ? 'current' : 'upcoming',
+  }))
+
   const progressSteps = [
     { key: 'application', label: 'Application' },
     { key: 'assessment', label: 'Assessment' },
@@ -176,6 +213,7 @@ export function deriveAdmissionsFlow({
     phaseKey,
     currentIndex,
     progressSteps,
+    substeps,
     closed,
     action: actionState,
     assessmentPayment,

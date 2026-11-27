@@ -12,6 +12,7 @@ const {
   notifyParentOfPaymentReview,
   notifyParentOfAssessmentOutcome,
   notifyParentOfDocumentRequest,
+  notifyParentOfDocumentReview,
 } = require('../utils/admissionsNotifications');
 
 router.use(authenticate);
@@ -204,19 +205,23 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
 
     if (stage === 'decision_pending') {
       const requests = await client.query(
-        `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status='open')::int AS open,
-                COUNT(*) FILTER (WHERE status='fulfilled')::int AS fulfilled
-         FROM admission_document_requests
-         WHERE admission_id=$1 AND school_id=$2`,
+        `SELECT COUNT(*) FILTER (WHERE r.status <> 'cancelled')::int AS total,
+                COUNT(*) FILTER (WHERE r.status = 'open')::int AS open,
+                COUNT(*) FILTER (WHERE r.status = 'fulfilled' AND d.review_status = 'approved')::int AS approved
+         FROM admission_document_requests r
+         LEFT JOIN admission_documents d
+           ON d.id = r.fulfilled_doc_id
+          AND d.admission_id = r.admission_id
+          AND d.school_id = r.school_id
+         WHERE r.admission_id=$1 AND r.school_id=$2`,
         [req.params.id, req.user.school_id]
       );
-      if (!requests.rows[0]?.total || requests.rows[0].open > 0 || requests.rows[0].fulfilled !== requests.rows[0].total) {
+      if (!requests.rows[0]?.total || requests.rows[0].open > 0 || requests.rows[0].approved !== requests.rows[0].total) {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: requests.rows[0]?.open > 0 || (requests.rows[0]?.total && requests.rows[0].fulfilled !== requests.rows[0].total)
-            ? 'Every requested document must be uploaded before moving to Decision Pending.'
-            : 'Request the required supporting documents from the parent before moving to Decision Pending.',
+          error: !requests.rows[0]?.total
+            ? 'Request at least one required supporting document from the parent.'
+            : 'Every requested document must be uploaded and approved by the school before moving to Decision Pending.',
         });
       }
       const passed = await client.query(
@@ -423,7 +428,7 @@ router.get('/:id/documents', authorize('admin', 'super_admin', 'admin_officer'),
 
     const r = await pool.query(
       `SELECT id, doc_type, original_filename, file_size, mime_type, uploaded_at,
-              requested_at, fulfilled_at
+              requested_at, fulfilled_at, review_status, review_note, reviewed_at
        FROM admission_documents
        WHERE admission_id=$1
        ORDER BY uploaded_at DESC`,
@@ -433,6 +438,118 @@ router.get('/:id/documents', authorize('admin', 'super_admin', 'admin_officer'),
   } catch (err) {
     console.error('[admissions GET /:id/documents]', err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+
+router.patch('/:id/documents/:docId/review', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('review_status').isIn(['approved', 'rejected']).withMessage('Choose approved or rejected'),
+  body('review_note').optional({ nullable: true }).trim().isLength({ max: 1000 }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+  const reviewStatus = req.body.review_status;
+  const reviewNote = String(req.body.review_note || '').trim() || null;
+  if (reviewStatus === 'rejected' && !reviewNote) {
+    return res.status(400).json({ error: 'A reason is required when rejecting a document.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const admissionRes = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const admission = admissionRes.rows[0];
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found' });
+    }
+    if (admission.stage !== 'documents_required') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Documents can only be reviewed during the supporting-document stage.' });
+    }
+
+    const documentRes = await client.query(
+      `SELECT d.id, d.doc_type, d.original_filename, d.review_status, adr.id AS request_id
+       FROM admission_documents d
+       JOIN admission_document_requests adr
+         ON adr.fulfilled_doc_id=d.id
+        AND adr.admission_id=d.admission_id
+        AND adr.school_id=d.school_id
+       WHERE d.id=$1 AND d.admission_id=$2 AND d.school_id=$3
+         AND adr.status='fulfilled'
+       FOR UPDATE OF d, adr`,
+      [req.params.docId, req.params.id, req.user.school_id]
+    );
+    const document = documentRes.rows[0];
+    if (!document) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Uploaded document or active request not found.' });
+    }
+    if (document.review_status !== 'pending') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This document has already been reviewed.' });
+    }
+
+    const updated = await client.query(
+      `UPDATE admission_documents
+       SET review_status=$1, review_note=$2, reviewed_by=$3, reviewed_at=NOW()
+       WHERE id=$4
+       RETURNING id, doc_type, original_filename, review_status, review_note, reviewed_at`,
+      [reviewStatus, reviewNote, req.user.id, document.id]
+    );
+
+    if (reviewStatus === 'rejected') {
+      const reopened = await client.query(
+        `UPDATE admission_document_requests
+         SET status='open', fulfilled_at=NULL, fulfilled_doc_id=NULL
+         WHERE id=$1 AND status='fulfilled' AND fulfilled_doc_id=$2
+         RETURNING id`,
+        [document.request_id, document.id]
+      );
+      if (!reopened.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'The document request could not be reopened for replacement.' });
+      }
+    }
+
+    await client.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note, metadata)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        req.user.school_id, req.params.id,
+        reviewStatus === 'approved' ? 'document_approved' : 'document_rejected',
+        req.user.id, req.user.role, reviewNote,
+        JSON.stringify({ document_id: document.id, request_id: document.request_id, review_status: reviewStatus }),
+      ]
+    );
+    await client.query('COMMIT');
+
+    logAudit(req, {
+      action: reviewStatus === 'approved' ? 'document_approved' : 'document_rejected',
+      entityType: 'admission', entityId: req.params.id,
+      entityLabel: `${admission.first_name} ${admission.last_name}`,
+      before: { document_review_status: 'pending' },
+      after: { document_review_status: reviewStatus, document_id: document.id },
+    });
+
+    const parent_notification = await notifyParentOfDocumentReview(
+      admission, updated.rows[0], reviewStatus
+    );
+    return res.json({
+      document: updated.rows[0],
+      request_status: reviewStatus === 'rejected' ? 'open' : 'fulfilled',
+      parent_notification,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions PATCH document review]', err);
+    return res.status(500).json({ error: 'Could not review document' });
+  } finally {
+    client.release();
   }
 });
 
@@ -504,16 +621,22 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
         return res.status(409).json({ error: 'An admission can only be approved after the assessment is passed and all requested documents have been submitted and reviewed.' });
       }
       const documents = await client.query(
-        `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status='open')::int AS open,
-                COUNT(*) FILTER (WHERE status='fulfilled')::int AS fulfilled
-         FROM admission_document_requests
-         WHERE admission_id=$1 AND school_id=$2`,
+        `SELECT COUNT(*) FILTER (WHERE r.status <> 'cancelled')::int AS total,
+                COUNT(*) FILTER (WHERE r.status = 'open')::int AS open,
+                COUNT(*) FILTER (WHERE r.status = 'fulfilled' AND d.review_status = 'approved')::int AS approved
+         FROM admission_document_requests r
+         LEFT JOIN admission_documents d
+           ON d.id = r.fulfilled_doc_id
+          AND d.admission_id = r.admission_id
+          AND d.school_id = r.school_id
+         WHERE r.admission_id=$1 AND r.school_id=$2`,
         [admission.id, req.user.school_id]
       );
-      if (!documents.rows[0]?.total || documents.rows[0].open > 0 || documents.rows[0].fulfilled !== documents.rows[0].total) {
+      if (!documents.rows[0]?.total || documents.rows[0].open > 0 || documents.rows[0].approved !== documents.rows[0].total) {
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'Every requested supporting document must be submitted before approval.' });
+        return res.status(409).json({
+          error: 'Every requested supporting document must be uploaded and approved by the school before approval.',
+        });
       }
       const passedAssessment = await client.query(
         `SELECT id FROM admission_assessments

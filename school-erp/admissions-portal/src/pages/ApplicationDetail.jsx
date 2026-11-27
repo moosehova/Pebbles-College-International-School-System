@@ -214,6 +214,13 @@ export default function ApplicationDetail() {
   const [bookingBusy, setBookingBusy] = useState(false)
   const [bookingMessage, setBookingMessage] = useState('')
   const [bookingFeedbackType, setBookingFeedbackType] = useState('info')
+  const [rescheduleOpen, setRescheduleOpen] = useState(false)
+  const [rescheduleDate, setRescheduleDate] = useState('')
+  const [rescheduleTime, setRescheduleTime] = useState('')
+  const [rescheduleMode, setRescheduleMode] = useState('in_person')
+  const [rescheduleBusy, setRescheduleBusy] = useState(false)
+  const [rescheduleMessage, setRescheduleMessage] = useState('')
+  const [rescheduleFeedbackType, setRescheduleFeedbackType] = useState('info')
 
   const flow = deriveAdmissionsFlow({
     admission: app || {},
@@ -287,6 +294,59 @@ export default function ApplicationDetail() {
     } catch (err) {
       setPaymentError(getRequestErrorMessage(err, 'Could not submit payment details.'))
     } finally { setPaymentBusy(false) }
+  }
+
+  function openAssessmentReschedule() {
+    const appointment = flow.action.assessment
+    if (!appointment || !flow.canReschedule) return
+    setRescheduleDate(String(appointment.scheduled_date || '').slice(0, 10))
+    setRescheduleTime(String(appointment.scheduled_time || '').slice(0, 5))
+    setRescheduleMode(appointment.delivery_mode || 'in_person')
+    setRescheduleMessage('')
+    setRescheduleOpen(true)
+  }
+
+  async function handleAssessmentReschedule(e) {
+    e.preventDefault()
+    const appointment = flow.action.assessment
+    if (!appointment?.id || !flow.canReschedule) {
+      setRescheduleFeedbackType('error')
+      setRescheduleMessage('The rescheduling window has closed. Please contact the school for assistance.')
+      return
+    }
+    const currentZambiaTime = getZambiaDateTimeParts()
+    if (!rescheduleDate || !rescheduleTime ||
+      rescheduleDate < currentZambiaTime.date ||
+      (rescheduleDate === currentZambiaTime.date && rescheduleTime <= currentZambiaTime.time)) {
+      setRescheduleFeedbackType('error')
+      setRescheduleMessage('Choose a future date and time in Zambia.')
+      return
+    }
+    setRescheduleBusy(true)
+    setRescheduleMessage('')
+    try {
+      const { data } = await api.patch(
+        `/admissions/my/${id}/assessment-booking/${appointment.id}`,
+        {
+          scheduled_date: rescheduleDate,
+          scheduled_time: rescheduleTime,
+          delivery_mode: rescheduleMode,
+        }
+      )
+      await refreshApplication()
+      setRescheduleOpen(false)
+      setRescheduleFeedbackType('info')
+      setRescheduleMessage(
+        data.parent_notification?.status === 'failed'
+          ? 'Your appointment has changed, but the confirmation email could not be sent. The updated details are saved in this portal.'
+          : 'Your assessment appointment has been successfully changed. The school has been notified.'
+      )
+    } catch (err) {
+      setRescheduleFeedbackType('error')
+      setRescheduleMessage(getRequestErrorMessage(err, 'We could not change this assessment appointment.'))
+    } finally {
+      setRescheduleBusy(false)
+    }
   }
 
   async function handleAssessmentBooking(e) {
@@ -680,6 +740,76 @@ export default function ApplicationDetail() {
                 </button>
               </div>
             </form>
+          )}
+
+          {flow.action.key === 'parent_attend_assessment' && flow.canReschedule && (
+            <div className="workflow-reschedule">
+              {!rescheduleOpen ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={openAssessmentReschedule}
+                >
+                  Change assessment appointment
+                </button>
+              ) : (
+                <form className="workflow-form" onSubmit={handleAssessmentReschedule}>
+                  <div>
+                    <strong>Change your assessment appointment</strong>
+                    <p className="workflow-form-hint">You can change the date, time or format until the currently booked appointment begins.</p>
+                  </div>
+                  <fieldset className="workflow-mode-fieldset">
+                    <legend>Assessment format</legend>
+                    <div className="workflow-mode-options">
+                      <label className={`workflow-mode-option ${rescheduleMode === 'in_person' ? 'is-selected' : ''}`}>
+                        <input type="radio" name="reschedule-mode" value="in_person" checked={rescheduleMode === 'in_person'} onChange={() => setRescheduleMode('in_person')} />
+                        <span className="workflow-mode-icon" aria-hidden="true">🏫</span>
+                        <span className="workflow-mode-copy"><strong>At school</strong><small>Pebbles College International School</small></span>
+                        <span className="workflow-mode-check" aria-hidden="true">{rescheduleMode === 'in_person' ? '✓' : ''}</span>
+                      </label>
+                      <label className={`workflow-mode-option ${rescheduleMode === 'online' ? 'is-selected' : ''}`}>
+                        <input type="radio" name="reschedule-mode" value="online" checked={rescheduleMode === 'online'} onChange={() => setRescheduleMode('online')} />
+                        <span className="workflow-mode-icon" aria-hidden="true">💻</span>
+                        <span className="workflow-mode-copy"><strong>Online</strong><small>The school will share a new secure joining link</small></span>
+                        <span className="workflow-mode-check" aria-hidden="true">{rescheduleMode === 'online' ? '✓' : ''}</span>
+                      </label>
+                    </div>
+                  </fieldset>
+                  <div className="workflow-form-grid">
+                    <label className="workflow-form-field" htmlFor="reschedule-date">
+                      <span>New preferred date</span>
+                      <input id="reschedule-date" type="date" className="form-control" min={zambiaNow.date} value={rescheduleDate} onChange={e => setRescheduleDate(e.target.value)} required />
+                    </label>
+                    <label className="workflow-form-field" htmlFor="reschedule-time">
+                      <span>New preferred time</span>
+                      <input id="reschedule-time" type="time" className="form-control" min={rescheduleDate === zambiaNow.date ? zambiaNow.time : undefined} value={rescheduleTime} onChange={e => setRescheduleTime(e.target.value)} required />
+                    </label>
+                  </div>
+                  {flow.action.assessment?.delivery_mode === 'online' && (
+                    <p className="workflow-form-hint">Changing the appointment clears the previous online joining link. The school will share updated joining details if you keep or switch to online.</p>
+                  )}
+                  {rescheduleMessage && (
+                    <div className={`callout ${rescheduleFeedbackType === 'error' ? 'callout--error' : 'callout--info'}`} role={rescheduleFeedbackType === 'error' ? 'alert' : 'status'}>
+                      {rescheduleMessage}
+                    </div>
+                  )}
+                  <div className="workflow-form-actions">
+                    <button type="submit" className="btn btn-primary" disabled={rescheduleBusy || !rescheduleDate || !rescheduleTime}>
+                      {rescheduleBusy ? 'Updating appointment…' : 'Confirm new appointment'}
+                    </button>
+                    <button type="button" className="btn btn-ghost" disabled={rescheduleBusy} onClick={() => setRescheduleOpen(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+              {!rescheduleOpen && rescheduleMessage && (
+                <div className={`callout ${rescheduleFeedbackType === 'error' ? 'callout--error' : 'callout--info'}`} role="status">{rescheduleMessage}</div>
+              )}
+            </div>
+          )}
+          {flow.action.key === 'parent_attend_assessment' && !flow.canReschedule && (
+            <p className="workflow-waiting-note">The rescheduling window has closed because the appointment has started. Contact the school if you need help.</p>
           )}
 
           {showPaymentForm && (

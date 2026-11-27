@@ -260,6 +260,9 @@ router.get('/:id', async (req, res) => {
            'scheduled_date', ass.scheduled_date,
            'scheduled_time', ass.scheduled_time,
            'location',       ass.location,
+           'delivery_mode',  ass.delivery_mode,
+           'meeting_url',    ass.meeting_url,
+           'meeting_instructions', ass.meeting_instructions,
            'attendance',     ass.attendance,
            'outcome',        ass.outcome
          ) ORDER BY ass.scheduled_date)
@@ -777,6 +780,7 @@ router.post('/:id/payments', [
 router.post('/:id/assessment-booking', [
   body('scheduled_date').isISO8601().withMessage('Choose a valid assessment date'),
   body('scheduled_time').custom(isValidAssessmentTime).withMessage('Choose a valid assessment time (24-hour HH:mm).'),
+  body('delivery_mode').optional().isIn(['in_person', 'online']).withMessage('Choose an in-person or online assessment.'),
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
@@ -805,6 +809,10 @@ router.post('/:id/assessment-booking', [
     }
     const date = req.body.scheduled_date;
     const time = req.body.scheduled_time;
+    const deliveryMode = req.body.delivery_mode || 'in_person';
+    const bookingLocation = deliveryMode === 'online'
+      ? 'Online assessment'
+      : 'Pebbles College International School';
     const slot = await client.query(
       `SELECT id FROM admission_assessments
        WHERE school_id=$1 AND scheduled_date=$2::date AND scheduled_time=$3::time
@@ -827,11 +835,12 @@ router.post('/:id/assessment-booking', [
     }
     const booking = await client.query(
       `INSERT INTO admission_assessments
-       (school_id, admission_id, scheduled_date, scheduled_time, location, attendance, created_by)
-       VALUES ($1,$2,$3::date,$4::time,$5,'scheduled',$6)
-       RETURNING id, scheduled_date, scheduled_time, location, attendance, outcome`,
-      [req.user.school_id, admission.id, date, time,
-       req.body.location?.trim() || 'Pebbles College International School', req.user.id]
+       (school_id, admission_id, scheduled_date, scheduled_time, location,
+        delivery_mode, meeting_url, meeting_instructions, attendance, created_by)
+       VALUES ($1,$2,$3::date,$4::time,$5,$6,NULL,NULL,'scheduled',$7)
+       RETURNING id, scheduled_date, scheduled_time, location, delivery_mode,
+                 meeting_url, meeting_instructions, attendance, outcome`,
+      [req.user.school_id, admission.id, date, time, bookingLocation, deliveryMode, req.user.id]
     );
     await client.query(
       "UPDATE admissions SET stage='assessment_scheduled' WHERE id=$1 AND school_id=$2",

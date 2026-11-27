@@ -1,9 +1,14 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   plugins: [react()],
   server: {
+    fs: { allow: [path.resolve(__dirname, '..')] },
     port: 5175,
     proxy: {
       // Used when VITE_API_URL is not set (local dev without env file)

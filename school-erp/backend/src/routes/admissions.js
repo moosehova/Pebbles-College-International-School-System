@@ -330,6 +330,22 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
       return res.status(404).json({ error: 'Application not found' });
     }
 
+    if (status === 'approved') {
+      if (!['assessment_completed','decision_pending'].includes(admission.stage)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'An admission can only be approved after the assessment has been completed and reviewed.' });
+      }
+      const assessmentPaid = await client.query(
+        `SELECT id FROM admission_fee_payments
+         WHERE admission_id=$1 AND school_id=$2 AND fee_type='assessment' AND verification_status='verified'`,
+        [admission.id, req.user.school_id]
+      );
+      if (!assessmentPaid.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'The K300 assessment fee must be verified before an admission decision can be approved.' });
+      }
+    }
+
     // Enrolled admissions are terminal — no status changes permitted.
     if (admission.stage === 'enrolled') {
       await client.query('ROLLBACK');
@@ -675,6 +691,16 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
       return res.status(409).json({
         error: `Enrolment requires status "approved" (current: "${admission.status}").`,
       });
+    }
+
+    const registrationPaid = await client.query(
+      `SELECT id FROM admission_fee_payments
+       WHERE admission_id=$1 AND school_id=$2 AND fee_type='registration' AND verification_status='verified'`,
+      [admission.id, req.user.school_id]
+    );
+    if (!registrationPaid.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'The K1,000 registration fee must be verified before completing enrolment.' });
     }
 
     // Student must already exist from the approval step

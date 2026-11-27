@@ -262,6 +262,7 @@ export function deriveAdmissionsFlow({
     progressSteps,
     substeps,
     closed,
+    canReschedule: stage === 'assessment_scheduled' && Boolean(assessment) && !isAssessmentDue(assessment, now),
     action: actionState,
     assessmentPayment,
     registrationPayment,

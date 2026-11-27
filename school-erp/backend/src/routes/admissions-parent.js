@@ -106,6 +106,40 @@ async function logStorageOrphan({ school_id, admission_id, storage_path, origina
   }
 }
 
+
+// GET /api/admissions/my/classes — server-side proxy to the school's
+// read-only catalogue. The shared key is never sent to the parent browser.
+router.get('/classes', async (req, res) => {
+  const base = (process.env.SCHOOL_CATALOG_API_URL || '').trim().replace(/\/$/, '');
+  const key = process.env.SCHOOL_CATALOG_API_KEY || '';
+  if (!base || !key) {
+    return res.status(503).json({ error: 'School class catalogue is not configured yet.' });
+  }
+  let target;
+  try { target = new URL(base); } catch { return res.status(503).json({ error: 'School class catalogue URL is invalid.' }); }
+  if (target.protocol !== 'https:') {
+    return res.status(503).json({ error: 'School class catalogue must use HTTPS.' });
+  }
+  try {
+    const response = await fetch(`${base}/api/public/admissions-classes`, {
+      method: 'GET',
+      headers: { 'x-admissions-catalog-key': key, accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) {
+      console.error('[admissions class catalogue] upstream status:', response.status);
+      return res.status(response.status === 401 ? 503 : 502).json({ error: 'School class catalogue is temporarily unavailable.' });
+    }
+    const rows = await response.json();
+    if (!Array.isArray(rows)) return res.status(502).json({ error: 'School class catalogue returned an invalid response.' });
+    res.set('Cache-Control', 'private, max-age=300');
+    res.json(rows);
+  } catch (err) {
+    console.error('[admissions class catalogue proxy]', err.message);
+    res.status(502).json({ error: 'Could not reach the school class catalogue. Please try again shortly.' });
+  }
+});
+
 // ── GET /api/admissions/my ───────────────────────────────
 // List all applications for the authenticated parent
 router.get('/', async (req, res) => {

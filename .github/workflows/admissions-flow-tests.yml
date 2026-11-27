@@ -10,6 +10,10 @@ on:
       - "school-erp/admissions-portal/src/admissions-flow.test.js"
       - "school-erp/admissions-portal/src/pages/ApplicationDetail.jsx"
       - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
+      - "school-erp/backend/src/routes/admissions.js"
+      - "school-erp/backend/src/utils/admissionsNotifications.js"
+      - "school-erp/backend/src/utils/documentRequestNotification.js"
+      - "school-erp/backend/tests/document-request-notification.test.js"
   pull_request:
     paths:
       - ".github/workflows/admissions-flow-tests.yml"
@@ -17,6 +21,10 @@ on:
       - "school-erp/admissions-portal/src/admissions-flow.test.js"
       - "school-erp/admissions-portal/src/pages/ApplicationDetail.jsx"
       - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
+      - "school-erp/backend/src/routes/admissions.js"
+      - "school-erp/backend/src/utils/admissionsNotifications.js"
+      - "school-erp/backend/src/utils/documentRequestNotification.js"
+      - "school-erp/backend/tests/document-request-notification.test.js"
 
 permissions:
   contents: read
@@ -43,3 +51,26 @@ jobs:
 
       - name: Run admissions flow contract tests
         run: npm test -- --reporter=dot src/admissions-flow.test.js
+
+  document-request-batch:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school-erp/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate backend syntax
+        run: |
+          node --check src/routes/admissions.js
+          node --check src/utils/admissionsNotifications.js
+          node --check src/utils/documentRequestNotification.js
+
+      - name: Run grouped document email tests
+        run: node --test tests/document-request-notification.test.js

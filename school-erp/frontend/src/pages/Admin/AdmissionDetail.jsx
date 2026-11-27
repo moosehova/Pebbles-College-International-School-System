@@ -52,6 +52,7 @@ const ACTION_ICONS = {
   stage_changed_to_under_review:         '🔍',
   stage_changed_to_documents_required:   '📄',
   stage_changed_to_assessment_scheduled: '📅',
+  assessment_rescheduled:                   '🔁',
   stage_changed_to_assessment_completed: '✅',
   stage_changed_to_decision_pending:     '⏳',
   stage_changed_to_approved:             '🎉',

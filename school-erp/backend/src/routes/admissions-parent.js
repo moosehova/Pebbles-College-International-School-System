@@ -325,7 +325,7 @@ router.post('/:id/submit', [
            stage = 'submitted',
            status = 'pending',
            submitted_at = NOW(),
-           declaration_accepted = true,
+           declaration_accepted = 'true',
            declaration_accepted_at = NOW()
        WHERE id = $1 AND parent_user_id = $2 AND school_id = $3
        RETURNING *`,

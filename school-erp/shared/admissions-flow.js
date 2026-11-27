@@ -95,17 +95,31 @@ export function deriveAdmissionsFlow({
   } else if (stage === 'assessment_scheduled') {
     phaseKey = 'assessment'
     const due = assessment ? isAssessmentDue(assessment, now) : false
+    const online = assessment?.delivery_mode === 'online'
+    const meetingLinkReady = Boolean(assessment?.meeting_url)
     if (audience === 'staff') {
-      actionState = due
-        ? action('staff_mark_assessment_completed', 'staff', 'Assessment appointment is due',
-            'The scheduled appointment time has arrived. Open the assessment record, mark the assessment completed, then record whether the applicant passed.',
-            { assessment })
-        : action('staff_prepare_scheduled_assessment', 'scheduled', 'Assessment booked',
-            'The parent has booked this appointment. The school’s next responsibility is to conduct the assessment at the scheduled time and record the outcome.',
-            { assessment })
+      if (due) {
+        actionState = action('staff_mark_assessment_completed', 'staff', 'Assessment appointment is due',
+          'The scheduled appointment time has arrived. Mark the assessment completed, then record whether the applicant passed.',
+          { assessment })
+      } else if (online && !meetingLinkReady) {
+        actionState = action('staff_add_online_meeting_details', 'staff', 'Share online assessment joining details',
+          'The parent selected an online assessment. Add the secure meeting link and any joining instructions so the parent can attend.',
+          { assessment })
+      } else {
+        actionState = action('staff_prepare_scheduled_assessment', 'scheduled', online ? 'Online assessment confirmed' : 'Assessment booked',
+          online
+            ? 'The online meeting details have been shared. The school should be ready to host the applicant at the booked time.'
+            : 'The parent selected an in-person assessment. The school should be ready to receive the applicant at the booked time.',
+          { assessment })
+      }
     } else {
-      actionState = action('parent_attend_assessment', 'scheduled', 'Assessment confirmed',
-        'Your assessment is booked. Attend Pebbles College at the date and time shown below.',
+      actionState = action('parent_attend_assessment', 'scheduled', online ? 'Online assessment confirmed' : 'Assessment confirmed',
+        online
+          ? (meetingLinkReady
+            ? 'Your online assessment is booked. Use the joining link below at the scheduled time.'
+            : 'Your online assessment is booked. The school will share the secure joining link here and by email before the appointment.')
+          : 'Your in-person assessment is booked. Attend Pebbles College at the date and time shown below.',
         { assessment })
     }
   } else if (stage === 'assessment_completed') {
@@ -190,7 +204,9 @@ export function deriveAdmissionsFlow({
 
   const substepDefinitions = {
     application: ['Application submitted', 'School review', 'Assessment invitation'],
-    assessment: ['K300 payment submitted', 'School verifies payment', 'Parent books assessment', 'Assessment and result'],
+    assessment: assessment?.delivery_mode === 'online'
+      ? ['K300 payment submitted', 'School verifies payment', 'Parent books assessment', 'School shares online joining details', 'Assessment and result']
+      : ['K300 payment submitted', 'School verifies payment', 'Parent books assessment', 'Assessment and result'],
     documents: ['School requests documents', 'Parent uploads documents', 'School reviews documents', 'Documents approved'],
     decision: ['School admission decision'],
     registration: ['K1,000 payment submitted', 'School verifies payment', 'Class placement'],
@@ -205,8 +221,9 @@ export function deriveAdmissionsFlow({
     staff_verify_assessment_payment: 1,
     parent_book_assessment: 2,
     parent_attend_assessment: 3,
-    staff_prepare_scheduled_assessment: 3,
-    staff_mark_assessment_completed: 3,
+    staff_prepare_scheduled_assessment: assessment?.delivery_mode === 'online' ? 4 : 3,
+    staff_add_online_meeting_details: 3,
+    staff_mark_assessment_completed: assessment?.delivery_mode === 'online' ? 4 : 3,
     staff_record_assessment_outcome: 3,
     staff_record_assessment_result: 3,
     staff_request_documents: 0,

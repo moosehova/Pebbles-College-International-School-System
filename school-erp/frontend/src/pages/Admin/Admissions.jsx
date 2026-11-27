@@ -18,6 +18,13 @@ const STAGE_COLORS = {
 }
 const PIPELINE = ADMISSIONS_WORKFLOW.pipelineGroups
 
+function fmt(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleDateString('en-ZM', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function Admissions() {

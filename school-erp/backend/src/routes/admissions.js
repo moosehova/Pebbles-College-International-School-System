@@ -187,18 +187,20 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
     }
     if (stage === 'assessment_completed') {
       const scheduled = await client.query(
-        `SELECT id FROM admission_assessments
+        `SELECT id, scheduled_date, scheduled_time
+         FROM admission_assessments
          WHERE admission_id=$1 AND school_id=$2
-           AND scheduled_date <= CURRENT_DATE
+           AND ((scheduled_date + COALESCE(scheduled_time, TIME '00:00')) AT TIME ZONE 'Africa/Lusaka') <= NOW()
            AND attendance IS DISTINCT FROM 'cancelled'
            AND COALESCE(outcome, '') = ''
-         ORDER BY scheduled_date DESC LIMIT 1`,
+         ORDER BY scheduled_date DESC, scheduled_time DESC
+         LIMIT 1`,
         [req.params.id, req.user.school_id]
       );
       if (!scheduled.rows[0]) {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: 'A booked assessment with no recorded result is required, and its scheduled date must have passed.',
+          error: 'The booked assessment date and time must have arrived before staff can mark it completed.',
         });
       }
     }

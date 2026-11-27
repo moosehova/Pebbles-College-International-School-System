@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { X, ChevronRight, FileText, User, BookOpen, School, Clock, MessageSquare, UserCheck } from 'lucide-react'
+import { X, ChevronRight, FileText, User, BookOpen, School, Clock, MessageSquare, UserCheck, Wallet } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
@@ -8,13 +8,16 @@ import { useAuth } from '../../context/AuthContext'
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const STAGE_LABELS = {
+  enquiry:              'Enquiry Received',
   submitted:            'Submitted',
   under_review:         'Under Review',
   documents_required:   'Documents Required',
+  assessment_invited:   'Assessment Invited',
   assessment_scheduled: 'Assessment Scheduled',
   assessment_completed: 'Assessment Completed',
   decision_pending:     'Decision Pending',
   approved:             'Approved',
+  registration_pending: 'Registration Pending',
   enrolment_pending:    'Enrolment Pending',
   enrolled:             'Enrolled',
   rejected:             'Rejected',
@@ -22,13 +25,16 @@ const STAGE_LABELS = {
 }
 
 const STAGE_COLORS = {
+  enquiry:              'badge-blue',
   submitted:            'badge-gray',
   under_review:         'badge-blue',
   documents_required:   'badge-amber',
+  assessment_invited:   'badge-amber',
   assessment_scheduled: 'badge-blue',
   assessment_completed: 'badge-blue',
   decision_pending:     'badge-amber',
   approved:             'badge-green',
+  registration_pending: 'badge-amber',
   enrolment_pending:    'badge-amber',
   enrolled:             'badge-green',
   rejected:             'badge-red',
@@ -44,7 +50,7 @@ const STATUS_COLORS = {
 
 // Stages reachable via PATCH /stage — ordered for the dropdown
 const ADVANCEABLE_STAGES = [
-  'submitted', 'under_review', 'documents_required',
+  'enquiry', 'under_review', 'documents_required', 'assessment_invited',
   'assessment_scheduled', 'assessment_completed', 'decision_pending',
 ]
 
@@ -105,6 +111,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const basePath = user?.role === 'admin_officer' ? '/admin-officer' : '/admin'
 
   const [adm, setAdm] = useState(null)
+  const [payments, setPayments] = useState([])
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('info')
 
@@ -132,6 +139,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       const r = await api.get(`/admissions/${admissionId}`)
       setAdm(r.data)
       setTargetStage(r.data.stage)
+      const pay = await api.get(`/admissions/${admissionId}/payments`).catch(() => ({ data: [] }))
+      setPayments(pay.data || [])
     } catch {
       toast.error('Could not load application')
     } finally {
@@ -147,6 +156,22 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [onClose])
+
+  const handlePaymentDecision = async (paymentId, verification_status) => {
+    const rejection_reason = verification_status === 'rejected'
+      ? window.prompt('Enter the reason for rejecting this payment:') : undefined
+    if (verification_status === 'rejected' && !rejection_reason?.trim()) return
+    try {
+      await api.patch(`/admissions/${admissionId}/payments/${paymentId}/verify`, {
+        verification_status, rejection_reason: rejection_reason?.trim(),
+      })
+      toast.success(verification_status === 'verified' ? 'Payment verified' : 'Payment rejected')
+      await load()
+      onUpdated?.()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not update payment')
+    }
+  }
 
   const handleStageChange = async () => {
     if (targetStage === adm.stage || stageSaving) return
@@ -298,6 +323,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
           <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
             {[
               { key: 'info',     label: 'Application' },
+              { key: 'payments', label: `Payments${payments.length ? ` (${payments.length})` : ''}` },
               { key: 'activity', label: `Activity${adm.activity?.length ? ` (${adm.activity.length})` : ''}` },
               { key: 'notes',    label: 'Notes' },
               ...((!isTerminal) ? [{ key: 'actions', label: 'Actions' }] : []),
@@ -389,6 +415,36 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                 </div>
               </Section>
             </>
+          )}
+
+          {adm && activeTab === 'payments' && (
+            <Section icon={Wallet} title="Manual Fee Payments">
+              <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>
+                Verify the payment against the school's cashbook, mobile-money statement or bank record before approving it.
+              </div>
+              {payments.length === 0 ? (
+                <div style={{ color: 'var(--muted)', fontSize: 14 }}>No payment submissions recorded.</div>
+              ) : payments.map(p => (
+                <div key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                    <strong style={{ color: 'var(--ink)', fontSize: 14 }}>{p.fee_type === 'assessment' ? 'Assessment Fee · K300' : 'Registration Fee · K1,000'}</strong>
+                    <span className={p.verification_status === 'verified' ? 'badge badge-green' : p.verification_status === 'rejected' ? 'badge badge-red' : 'badge badge-amber'}>{p.verification_status}</span>
+                  </div>
+                  <Field label="Method" value={String(p.payment_method || '').replace(/_/g, ' ')} />
+                  <Field label="Transaction reference" value={p.transaction_reference} />
+                  <Field label="Receipt number" value={p.receipt_number} />
+                  <Field label="Amount submitted" value={`K${Number(p.amount_paid).toLocaleString('en-ZM')}`} />
+                  <Field label="Submitted" value={fmtDateTime(p.created_at)} />
+                  {p.rejection_reason && <Field label="Rejection reason" value={p.rejection_reason} />}
+                  {p.verification_status === 'pending' && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                      <button className="btn btn-primary btn-sm" onClick={() => handlePaymentDecision(p.id, 'verified')}>Verify payment</button>
+                      <button className="btn btn-danger btn-sm" onClick={() => handlePaymentDecision(p.id, 'rejected')}>Reject</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </Section>
           )}
 
           {adm && activeTab === 'activity' && (

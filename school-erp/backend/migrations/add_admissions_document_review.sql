@@ -6,16 +6,12 @@ ALTER TABLE admission_documents
   ADD COLUMN IF NOT EXISTS reviewed_by UUID REFERENCES users(id),
   ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'admission_documents_review_status_check'
-  ) THEN
-    ALTER TABLE admission_documents
-      ADD CONSTRAINT admission_documents_review_status_check
-      CHECK (review_status IN ('pending', 'approved', 'rejected'));
-  END IF;
-END $$;
+ALTER TABLE admission_documents
+  DROP CONSTRAINT IF EXISTS admission_documents_review_status_check;
+
+ALTER TABLE admission_documents
+  ADD CONSTRAINT admission_documents_review_status_check
+  CHECK (review_status IN ('pending', 'approved', 'rejected'));
 
 CREATE INDEX IF NOT EXISTS idx_adoc_review_status
   ON admission_documents(school_id, admission_id, review_status);

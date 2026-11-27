@@ -142,7 +142,6 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const [enrolling, setEnrolling] = useState(false)
 
   // Approval
-  const [approveClassId, setApproveClassId] = useState('')
   const [approving, setApproving] = useState(false)
 
   const load = async () => {
@@ -220,7 +219,6 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     try {
       const r = await api.put(`/admissions/${admissionId}/status`, {
         status: 'approved',
-        class_id: approveClassId || undefined,
       })
       toast.success(r.data.student ? `Student record created: ${r.data.student?.student_number || r.data.student_number}` : 'Application approved')
       if (r.data.parent_notification?.status === 'sent') toast.success('Parent emailed: K1,000 registration fee is now due')
@@ -569,16 +567,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
               {isPending && ['assessment_completed','decision_pending'].includes(adm.stage) && (
                 <div style={{ marginBottom: 28 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 12, color: 'var(--ink)' }}>Approve Application</div>
-                  <div style={{ marginBottom: 10 }}>
-                    <label className="form-label">Assign to class (optional)</label>
-                    <select className="form-control" value={approveClassId} onChange={e => setApproveClassId(e.target.value)}>
-                      <option value="">No class yet — set stage to Enrolment Pending</option>
-                      {classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.grade_name ? ` — ${c.grade_name}` : ''}</option>)}
-                    </select>
-                    <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-                      {approveClassId ? 'Student will be enrolled in the selected class immediately after approval.' : 'You can assign a class later.'}
-                      {' '}Approval sends the parent the K1,000 registration instructions. Final enrolment remains locked until that payment is verified.
-                    </div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>
+                    Approving records the decision and sends the parent the K1,000 registration instructions. Class placement is completed later, after the school verifies the registration payment.
                   </div>
                   {!assessmentPaymentVerified && (
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>

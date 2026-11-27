@@ -781,12 +781,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                   <Field label="Amount submitted" value={`K${Number(p.amount_paid).toLocaleString('en-ZM')}`} />
                   <Field label="Submitted" value={fmtDateTime(p.created_at)} />
                   {p.rejection_reason && <Field label="Rejection reason" value={p.rejection_reason} />}
-                  {p.verification_status === 'pending' && (
-                    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                      <button className="btn btn-primary btn-sm" onClick={() => handlePaymentDecision(p.id, 'verified')}>Verify payment</button>
-                      <button className="btn btn-danger btn-sm" onClick={() => handlePaymentDecision(p.id, 'rejected')}>Reject</button>
-                    </div>
-                  )}
+
                 </div>
               ))}
             </Section>

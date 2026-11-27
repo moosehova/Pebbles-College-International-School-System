@@ -5,12 +5,14 @@ on:
     branches:
       - admissions-release-integration
     paths:
+      - ".github/workflows/admissions-flow-tests.yml"
       - "school-erp/shared/admissions-flow.js"
       - "school-erp/admissions-portal/src/admissions-flow.test.js"
       - "school-erp/admissions-portal/src/pages/ApplicationDetail.jsx"
       - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
   pull_request:
     paths:
+      - ".github/workflows/admissions-flow-tests.yml"
       - "school-erp/shared/admissions-flow.js"
       - "school-erp/admissions-portal/src/admissions-flow.test.js"
       - "school-erp/admissions-portal/src/pages/ApplicationDetail.jsx"

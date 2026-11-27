@@ -26,6 +26,10 @@ const DOC_TYPE_LABELS = {
   school_report:       'Previous School Report',
   immunization_record: 'Immunization / Vaccination Records',
   proof_of_address:    'Proof of Address',
+  national_id:         'National ID',
+  guardian_id:         'Parent or Guardian ID',
+  utility_bill:        'Proof of Address',
+  recommendation_letter: 'Recommendation Letter',
   other:               'Other Document',
 }
 
@@ -60,6 +64,11 @@ export default function ApplicationDetail() {
   const navigate    = useNavigate()
   const [app, setApp]         = useState(null)
   const [docs, setDocs]       = useState([])
+  const [docRequests, setDocRequests] = useState([])
+  const [documentFiles, setDocumentFiles] = useState({})
+  const [documentBusy, setDocumentBusy] = useState({})
+  const [documentMessages, setDocumentMessages] = useState({})
+  const [documentInputKey, setDocumentInputKey] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
   // Per-document download errors keyed by doc.id
@@ -83,6 +92,7 @@ export default function ApplicationDetail() {
         setApp(res.data)
         setDocs(res.data.documents || [])
         api.get(`/admissions/my/${id}/payments`).then(r => setPayments(r.data || [])).catch(() => {})
+        api.get(`/admissions/my/${id}/document-requests`).then(r => setDocRequests(r.data || [])).catch(() => setDocRequests([]))
         setLoading(false)
       })
       .catch(err => {
@@ -123,6 +133,39 @@ export default function ApplicationDetail() {
     } catch (err) {
       setBookingMessage(err.response?.data?.error || 'Could not book this assessment time. Please try another.')
     } finally { setBookingBusy(false) }
+  }
+
+  async function handleDocumentUpload(request) {
+    const file = documentFiles[request.id]
+    if (!file) {
+      setDocumentMessages(prev => ({ ...prev, [request.id]: { type: 'error', text: 'Choose a PDF, JPG or PNG file first.' } }))
+      return
+    }
+    setDocumentBusy(prev => ({ ...prev, [request.id]: true }))
+    setDocumentMessages(prev => ({ ...prev, [request.id]: null }))
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('doc_type', request.doc_type)
+      await api.post(`/admissions/my/${id}/documents`, formData)
+      const [application, requests] = await Promise.all([
+        api.get(`/admissions/my/${id}`),
+        api.get(`/admissions/my/${id}/document-requests`),
+      ])
+      setApp(application.data)
+      setDocs(application.data.documents || [])
+      setDocRequests(requests.data || [])
+      setDocumentFiles(prev => ({ ...prev, [request.id]: null }))
+      setDocumentInputKey(prev => prev + 1)
+      setDocumentMessages(prev => ({ ...prev, [request.id]: { type: 'success', text: 'Document uploaded successfully. The school can now review it.' } }))
+    } catch (err) {
+      setDocumentMessages(prev => ({
+        ...prev,
+        [request.id]: { type: 'error', text: err.response?.data?.error || 'Upload failed. Please try again.' },
+      }))
+    } finally {
+      setDocumentBusy(prev => ({ ...prev, [request.id]: false }))
+    }
   }
 
   async function handleDownload(doc) {
@@ -252,6 +295,56 @@ export default function ApplicationDetail() {
             </DetailSection>
           )}
 
+          {app.stage === 'documents_required' && (
+            <DetailSection title="Documents Requested by the School">
+              <p className="detail-help">
+                Your child has passed the admissions assessment. Upload each document requested below. Files must be PDF, JPG or PNG and no larger than 10 MB.
+              </p>
+              {docRequests.length === 0 ? (
+                <div className="callout callout--info">
+                  The assessment has been passed. The school is preparing the document checklist. Your requested documents will appear here when they are ready.
+                </div>
+              ) : docRequests.map(request => (
+                <div key={request.id} className="detail-status-card" style={{ marginBottom: 12 }}>
+                  <div className="detail-row">
+                    <span className="detail-lbl">{DOC_TYPE_LABELS[request.doc_type] || request.doc_type}</span>
+                    <strong className="detail-val">
+                      {request.status === 'fulfilled' ? 'Received' : request.status === 'cancelled' ? 'Cancelled' : 'Required'}
+                    </strong>
+                  </div>
+                  {request.note && <p>{request.note}</p>}
+                  {request.status === 'open' && (
+                    <div>
+                      <label className="form-label" htmlFor={`document-${request.id}`}>Choose document</label>
+                      <input
+                        key={`${request.id}-${documentInputKey}`}
+                        id={`document-${request.id}`}
+                        type="file"
+                        className="form-control"
+                        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                        onChange={e => setDocumentFiles(prev => ({ ...prev, [request.id]: e.target.files?.[0] || null }))}
+                      />
+                      {documentFiles[request.id] && <p className="detail-help">Selected: {documentFiles[request.id].name}</p>}
+                      {documentMessages[request.id] && (
+                        <div className={documentMessages[request.id].type === 'success' ? 'callout callout--info' : 'callout callout--error'} role="status">
+                          {documentMessages[request.id].text}
+                        </div>
+                      )}
+                      <button
+                        className="btn btn-primary"
+                        type="button"
+                        disabled={!!documentBusy[request.id]}
+                        onClick={() => handleDocumentUpload(request)}
+                      >
+                        {documentBusy[request.id] ? 'Uploading…' : 'Upload document'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </DetailSection>
+          )}
+
           {docs.length > 0 && (
             <DetailSection title="Supporting Documents">
               <table className="doc-table">
@@ -313,7 +406,12 @@ export default function ApplicationDetail() {
           {app.assessments?.length > 0 && (
             <div className="detail-status-card">
               <h3>Assessment schedule</h3>
-              {app.assessments.map((a, index) => <div key={a.id || index} className="detail-row"><span className="detail-lbl">{new Date(a.scheduled_date).toLocaleDateString('en-ZM')}</span><span className="detail-val">{String(a.scheduled_time || '').slice(0,5)} · {a.location || 'School'}</span></div>)}
+              {app.assessments.map((a, index) => (
+                <div key={a.id || index}>
+                  <div className="detail-row"><span className="detail-lbl">{new Date(a.scheduled_date).toLocaleDateString('en-ZM')}</span><span className="detail-val">{String(a.scheduled_time || '').slice(0,5)} · {a.location || 'School'}</span></div>
+                  {a.outcome && <div className="detail-row"><span className="detail-lbl">Outcome</span><strong className="detail-val">{a.outcome === 'passed' ? 'Passed' : a.outcome === 'failed' ? 'Not passed' : a.outcome}</strong></div>}
+                </div>
+              ))}
             </div>
           )}
           {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled' || app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && (
@@ -344,12 +442,7 @@ export default function ApplicationDetail() {
               {payments.length > 0 && <div className="payment-history"><h4>Payment history</h4>{payments.map(p => <div key={p.id} className="detail-row"><span className="detail-lbl">{p.fee_type === 'assessment' ? 'Assessment · K300' : 'Registration · K1,000'}</span><span className="detail-val">{p.verification_status === 'verified' ? 'Verified' : p.verification_status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</span></div>)}</div>}
             </div>
           )}
-          {app.stage === 'documents_required' && (
-            <div className="callout callout--warning">
-              <strong>Action required:</strong> The admissions team has requested
-              additional documents. Please contact the school.
-            </div>
-          )}
+
         </div>
       </div>
     </div>

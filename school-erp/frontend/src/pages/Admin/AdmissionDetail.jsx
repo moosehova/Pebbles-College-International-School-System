@@ -403,9 +403,9 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   }
 
   const handleAssessmentOutcome = async (outcome) => {
-    const assessment = [...(adm?.assessments || [])].sort((a, b) =>
-      new Date(b.scheduled_date) - new Date(a.scheduled_date)
-    )[0]
+    const assessment = [...(adm?.assessments || [])]
+      .filter(item => item.attendance !== 'cancelled')
+      .sort((a, b) => `${String(b.scheduled_date).slice(0, 10)}T${String(b.scheduled_time || '').slice(0, 5)}`.localeCompare(`${String(a.scheduled_date).slice(0, 10)}T${String(a.scheduled_time || '').slice(0, 5)}`))[0]
     if (!assessment?.id || assessmentOutcomeBusy) {
       toast.error('No booked assessment is available to record a result')
       return
@@ -729,7 +729,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                   <Field label="Outcome" value={assessment.outcome || 'Awaiting result'} />
                 </div>
               ))}
-              {adm.stage === 'assessment_completed' && !(adm.assessments || []).some(a => a.outcome) && (
+              {adm.stage === 'assessment_completed' && flow.assessment && !flow.assessment.outcome && (
                 <div>
                   <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 12 }}>
                     Record the assessment result. Passing moves the application to Documents Requested and enables parent uploads. Not passing records the unsuccessful result.

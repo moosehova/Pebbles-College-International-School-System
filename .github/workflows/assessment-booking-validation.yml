@@ -32,12 +32,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: school-erp/backend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
+          node-version: 22
 
       - name: Run isolated assessment booking validation tests
-        run: npm test -- --runInBand --runTestsByPath tests/assessment-booking-validation.test.js
+        run: node --test tests/assessment-booking-validation.test.js

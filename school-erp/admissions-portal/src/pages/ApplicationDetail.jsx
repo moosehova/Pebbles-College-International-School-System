@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link, Navigate } from 'react-router-dom'
 import api from '../utils/api'
 import ADMISSIONS_WORKFLOW from '../../../shared/admissions-workflow.json'
+import { deriveAdmissionsFlow } from '../../../shared/admissions-flow.js'
 
 const STAGE_CONFIG = ADMISSIONS_WORKFLOW.stages
 
@@ -23,33 +24,78 @@ function StageBadge({ stage }) {
   return <span className={`stage-badge stage-badge--${cfg.variant}`}>{cfg.label}</span>
 }
 
-function WorkflowProgress({ stage }) {
-  const currentIndex = ADMISSIONS_WORKFLOW.progressSteps.findIndex(step => step.stages.includes(stage))
-  const terminal = ['rejected', 'waitlisted'].includes(stage)
+function WorkflowProgress({ flow }) {
   return (
-    <div className="detail-status-card" aria-label={`Admissions progress: ${STAGE_CONFIG[stage]?.label || stage}`} style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
-      {ADMISSIONS_WORKFLOW.progressSteps.map((step, index) => {
-        const complete = currentIndex >= 0 && index < currentIndex
-        const active = index === currentIndex
-        return (
-          <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <span style={{
-              width: 23, height: 23, flexShrink: 0, borderRadius: '50%',
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 11, fontWeight: 700,
-              background: complete ? '#16a34a' : active ? 'var(--accent)' : 'var(--border)',
-              color: complete || active ? '#fff' : 'var(--muted)',
-            }}>{complete ? '✓' : index + 1}</span>
-            <span style={{ fontSize: 12, lineHeight: 1.2, fontWeight: active ? 700 : 500, color: active ? 'var(--ink)' : 'var(--muted)' }}>
-              {step.label}
+    <div className="detail-status-card" aria-label="Admissions progress" style={{ display: 'grid', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+        {flow.progressSteps.map((step, index) => {
+          const complete = flow.currentIndex >= 0 && index < flow.currentIndex
+          const active = index === flow.currentIndex
+          return (
+            <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span style={{
+                width: 23, height: 23, flexShrink: 0, borderRadius: '50%',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 11, fontWeight: 700,
+                background: complete ? '#16834A' : active ? 'var(--accent)' : 'var(--border)',
+                color: complete || active ? '#fff' : 'var(--muted)',
+              }}>{complete ? '✓' : index + 1}</span>
+              <span style={{ fontSize: 12, lineHeight: 1.2, fontWeight: active ? 700 : 500, color: active ? 'var(--ink)' : 'var(--muted)' }}>
+                {step.label}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      {flow.substeps?.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {flow.substeps.map((step, index) => (
+            <span key={step.label} style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              padding: '5px 8px', borderRadius: 20, fontSize: 10, fontWeight: 600,
+              background: step.state === 'complete' ? '#e8f5ee' : step.state === 'current' ? '#e8efff' : 'var(--surface)',
+              color: step.state === 'complete' ? '#176b3a' : step.state === 'current' ? '#244db5' : 'var(--muted)',
+              border: '1px solid var(--border)',
+            }}>
+              {step.state === 'complete' ? '✓' : index + 1} {step.label}
             </span>
-          </div>
-        )
-      })}
-      {terminal && <p style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--muted)', margin: 0 }}>Application outcome: {STAGE_CONFIG[stage]?.label || stage}</p>}
+          ))}
+        </div>
+      )}
     </div>
   )
 }
+
+function WorkflowActionPanel({ flow }) {
+  if (!flow?.action) return null
+  const { action } = flow
+  const waitingForSchool = action.owner === 'staff'
+  const completed = action.owner === 'none'
+  const payment = action.payment
+  return (
+    <div className={waitingForSchool ? 'callout callout--info' : completed ? 'callout callout--info' : 'callout callout--warning'} role="status" style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 5 }}>
+        <strong>{completed ? 'Journey completed' : waitingForSchool ? 'Waiting for the school' : 'Your next step'}</strong>
+        <span className={waitingForSchool ? 'badge badge-blue' : completed ? 'badge badge-green' : 'badge badge-amber'}>
+          {completed ? 'Complete' : waitingForSchool ? 'School action' : 'Action required'}
+        </span>
+      </div>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>{action.title}</div>
+      <div>{action.message}</div>
+      {payment && (
+        <div className="detail-status-card" style={{ marginTop: 10, marginBottom: 0 }}>
+          <div className="detail-row"><span className="detail-lbl">Amount submitted</span><strong className="detail-val">K{Number(payment.amount_paid).toLocaleString('en-ZM')}</strong></div>
+          <div className="detail-row"><span className="detail-lbl">Method</span><span className="detail-val">{String(payment.payment_method || '').replace(/_/g, ' ')}</span></div>
+          {payment.transaction_reference && <div className="detail-row"><span className="detail-lbl">Reference</span><span className="detail-val">{payment.transaction_reference}</span></div>}
+          <div className="detail-row"><span className="detail-lbl">Payment status</span><strong className="detail-val">{payment.verification_status === 'verified' ? 'Verified' : payment.verification_status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</strong></div>
+          {payment.rejection_reason && <div className="callout callout--error" style={{ marginTop: 8 }}>School feedback: {payment.rejection_reason}</div>}
+        </div>
+      )}
+      {waitingForSchool && <p style={{ margin: '8px 0 0', fontSize: 12 }}>You do not need to submit anything else at this step. This page will update when the school has completed its action.</p>}
+    </div>
+  )
+}
+
 
 function DetailRow({ label, value }) {
   if (!value) return null
@@ -88,7 +134,6 @@ export default function ApplicationDetail() {
   const [paymentMethod, setPaymentMethod] = useState('airtel_money')
   const [paymentReference, setPaymentReference] = useState('')
   const [paymentReceipt, setPaymentReceipt] = useState('')
-  const [paymentFee, setPaymentFee] = useState('')
   const [paymentBusy, setPaymentBusy] = useState(false)
   const [paymentError, setPaymentError] = useState('')
   const [paymentNotice, setPaymentNotice] = useState('')
@@ -96,6 +141,20 @@ export default function ApplicationDetail() {
   const [assessmentTime, setAssessmentTime] = useState('')
   const [bookingBusy, setBookingBusy] = useState(false)
   const [bookingMessage, setBookingMessage] = useState('')
+
+  const flow = deriveAdmissionsFlow({
+    admission: app || {},
+    payments,
+    documentRequests: docRequests,
+    documents: docs,
+  })
+  const paymentActionKeys = [
+    'parent_submit_assessment_payment',
+    'parent_resubmit_assessment_payment',
+    'parent_submit_registration_payment',
+    'parent_resubmit_registration_payment',
+  ]
+  const showPaymentForm = paymentActionKeys.includes(flow.action.key)
 
   async function refreshApplication(reportError = false) {
     try {
@@ -134,11 +193,12 @@ export default function ApplicationDetail() {
 
   async function handlePaymentSubmit(e) {
     e.preventDefault()
-    if (!paymentFee) return setPaymentError('Choose which fee you are recording.')
+    const feeType = flow.action.feeType
+    if (!feeType) return setPaymentError('The current step does not require a payment.')
     setPaymentBusy(true); setPaymentError(''); setPaymentNotice('')
     try {
-      const { data } = await api.post(`/admissions/my/${id}/payments`, {
-        fee_type: paymentFee, payment_method: paymentMethod,
+      await api.post(`/admissions/my/${id}/payments`, {
+        fee_type: feeType, payment_method: paymentMethod,
         transaction_reference: paymentReference.trim() || undefined,
         receipt_number: paymentReceipt.trim() || undefined,
       })
@@ -289,12 +349,8 @@ export default function ApplicationDetail() {
         )}
       </div>
 
-      <WorkflowProgress stage={app.stage} />
-      {STAGE_CONFIG[app.stage]?.parentAction && (
-        <div className="callout callout--info" role="status" style={{ marginBottom: 16 }}>
-          <strong>Next step:</strong> {STAGE_CONFIG[app.stage].parentAction}
-        </div>
-      )}
+      <WorkflowProgress flow={flow} />
+      <WorkflowActionPanel flow={flow} />
 
       <div className="detail-layout">
         <div className="detail-main">
@@ -437,7 +493,7 @@ export default function ApplicationDetail() {
             )}
           </div>
 
-          {app.stage === 'assessment_invited' && payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified') && (
+          {flow.action.key === 'parent_book_assessment' && (
             <div className="detail-status-card">
               <h3>Book your assessment</h3>
               <p>Your K300 assessment fee has been verified. Choose your preferred date and time below.</p>
@@ -462,32 +518,47 @@ export default function ApplicationDetail() {
               ))}
             </div>
           )}
-          {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled' || app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && (
+          {showPaymentForm && (
             <div className="detail-status-card">
-              <h3>Fees &amp; Payments</h3>
-              <p>Payments are made manually. Submit the details below, then wait for the school to verify them.</p>
-              {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled') && <p><strong>Assessment fee: K300</strong><br/><small>Non-refundable. Payment verification is required before your assessment booking is confirmed.</small></p>}
-              {(app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && <p><strong>Registration fee: K1,000</strong><br/><small>Pay only after receiving an offer following a successful assessment.</small></p>}
+              <h3>{flow.action.feeType === 'assessment' ? 'Assessment fee · K300' : 'Registration fee · K1,000'}</h3>
+              <p>{flow.action.message}</p>
+              {flow.action.payment?.rejection_reason && (
+                <div className="callout callout--error" role="alert" style={{ marginBottom: 12 }}>
+                  <strong>Payment correction required:</strong> {flow.action.payment.rejection_reason}
+                </div>
+              )}
               <form onSubmit={handlePaymentSubmit}>
-                <label className="form-label" htmlFor="payment-fee">Fee</label>
-                <select id="payment-fee" className="form-control" value={paymentFee} onChange={e => setPaymentFee(e.target.value)} required>
-                  <option value="">Select fee…</option>
-                  {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled') && <option value="assessment">Assessment fee · K300</option>}
-                  {(app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && <option value="registration">Registration fee · K1,000</option>}
-                </select>
                 <label className="form-label" htmlFor="payment-method">Payment method</label>
                 <select id="payment-method" className="form-control" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
-                  <option value="airtel_money">Airtel Money</option><option value="mtn_momo">MTN MoMo</option><option value="zamtel_kwacha">Zamtel Kwacha</option><option value="cash">Cash at school</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option>
+                  <option value="airtel_money">Airtel Money</option>
+                  <option value="mtn_momo">MTN MoMo</option>
+                  <option value="zamtel_kwacha">Zamtel Kwacha</option>
+                  <option value="cash">Cash at school</option>
+                  <option value="bank_transfer">Bank transfer</option>
+                  <option value="other">Other</option>
                 </select>
                 <label className="form-label" htmlFor="payment-reference">Transaction reference</label>
-                <input id="payment-reference" className="form-control" value={paymentReference} onChange={e => setPaymentReference(e.target.value)} maxLength={120} placeholder="Enter transaction / receipt reference" />
+                <input id="payment-reference" className="form-control" value={paymentReference} onChange={e => setPaymentReference(e.target.value)} maxLength={120} placeholder="Enter transaction reference" required />
                 <label className="form-label" htmlFor="payment-receipt">Receipt number (optional)</label>
                 <input id="payment-receipt" className="form-control" value={paymentReceipt} onChange={e => setPaymentReceipt(e.target.value)} maxLength={80} />
                 {paymentError && <div className="callout callout--error" role="alert">{paymentError}</div>}
                 {paymentNotice && <div className="callout callout--info" role="status">{paymentNotice}</div>}
-                <button className="btn btn-primary" type="submit" disabled={paymentBusy}>{paymentBusy ? 'Submitting…' : 'Submit payment details'}</button>
+                <button className="btn btn-primary" type="submit" disabled={paymentBusy}>
+                  {paymentBusy ? 'Submitting…' : 'Submit payment details'}
+                </button>
               </form>
-              {payments.length > 0 && <div className="payment-history"><h4>Payment history</h4>{payments.map(p => <div key={p.id} className="detail-row"><span className="detail-lbl">{p.fee_type === 'assessment' ? 'Assessment · K300' : 'Registration · K1,000'}</span><span className="detail-val">{p.verification_status === 'verified' ? 'Verified' : p.verification_status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</span></div>)}</div>}
+            </div>
+          )}
+
+          {payments.length > 0 && (
+            <div className="detail-status-card">
+              <h3>Payment history</h3>
+              {payments.map(payment => (
+                <div key={payment.id} className="detail-row">
+                  <span className="detail-lbl">{payment.fee_type === 'assessment' ? 'Assessment · K300' : 'Registration · K1,000'}</span>
+                  <span className="detail-val">{payment.verification_status === 'verified' ? 'Verified' : payment.verification_status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</span>
+                </div>
+              ))}
             </div>
           )}
 

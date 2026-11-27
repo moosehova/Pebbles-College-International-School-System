@@ -65,6 +65,7 @@ const MINIMAL_JPEG = Buffer.from([
 
 let userId1, userId2, bearerToken1, bearerToken2, adminToken;
 let testAdmissionId;
+let testSchoolId;
 
 beforeAll(async () => {
   await waitForMigrations();
@@ -93,6 +94,22 @@ beforeAll(async () => {
     .set('Authorization', `Bearer ${bearerToken1}`)
     .send({ first_name: 'DocKid', last_name: 'Test', grade_applied: 'Grade 3' });
   testAdmissionId = r.body.id;
+  const admissionRow = await pool.query('SELECT school_id FROM admissions WHERE id=$1', [testAdmissionId]);
+  testSchoolId = admissionRow.rows[0].school_id;
+  await pool.query("UPDATE admissions SET stage='documents_required' WHERE id=$1", [testAdmissionId]);
+  await pool.query(
+    `INSERT INTO admission_assessments
+       (school_id, admission_id, scheduled_date, scheduled_time, location, attendance, outcome, created_by)
+     VALUES ($1,$2,CURRENT_DATE - 1,'09:00','Pebbles College','present','passed',$3)`,
+    [testSchoolId, testAdmissionId, userId1]
+  );
+  for (const docType of ['birth_certificate', 'passport', 'other']) {
+    await pool.query(
+      `INSERT INTO admission_document_requests (school_id, admission_id, doc_type, requested_by)
+       VALUES ($1,$2,$3,$4)`,
+      [testSchoolId, testAdmissionId, docType, userId1]
+    );
+  }
 
   // Admin token
   adminToken = (await loginAsAdmin()).token;
@@ -101,7 +118,8 @@ beforeAll(async () => {
 afterAll(async () => {
   // Clean up admission documents, then admission, then users
   if (testAdmissionId) {
-    await pool.query('DELETE FROM admission_activity  WHERE admission_id = $1', [testAdmissionId]);
+    await pool.query('DELETE FROM admission_activity WHERE admission_id = $1', [testAdmissionId]);
+    await pool.query('DELETE FROM admission_document_requests WHERE admission_id = $1', [testAdmissionId]);
     await pool.query('DELETE FROM admission_documents WHERE admission_id = $1', [testAdmissionId]);
     await pool.query('DELETE FROM admissions          WHERE id = $1',           [testAdmissionId]);
   }
@@ -131,6 +149,45 @@ describe('document upload — valid file', () => {
     // Verify DB record was created
     const r = await pool.query('SELECT id FROM admission_documents WHERE id = $1', [res.body.id]);
     expect(r.rowCount).toBe(1);
+  });
+});
+
+describe('document upload — school review and replacement', () => {
+  test('rejection reopens the request and parent can upload a replacement', async () => {
+    const rejected = await request(app)
+      .patch(`/api/admissions/${testAdmissionId}/documents/${uploadedDocId}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ review_status: 'rejected', review_note: 'The scan is blurred. Please upload a clear copy.' });
+
+    expect(rejected.status).toBe(200);
+    expect(rejected.body.document.review_status).toBe('rejected');
+    expect(rejected.body.request_status).toBe('open');
+
+    const requestsAfterRejection = await request(app)
+      .get(`/api/admissions/my/${testAdmissionId}/document-requests`)
+      .set('Authorization', `Bearer ${bearerToken1}`);
+    const birthRequest = requestsAfterRejection.body.find(r => r.doc_type === 'birth_certificate');
+    expect(birthRequest.status).toBe('open');
+
+    const replacement = await request(app)
+      .post(`/api/admissions/my/${testAdmissionId}/documents`)
+      .set('Authorization', `Bearer ${bearerToken1}`)
+      .field('doc_type', 'birth_certificate')
+      .attach('file', MINIMAL_PDF, { filename: 'birth_cert_replacement.pdf', contentType: 'application/pdf' });
+    expect(replacement.status).toBe(201);
+    expect(replacement.body.review_status).toBe('pending');
+
+    const approved = await request(app)
+      .patch(`/api/admissions/${testAdmissionId}/documents/${replacement.body.id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ review_status: 'approved' });
+    expect(approved.status).toBe(200);
+    expect(approved.body.document.review_status).toBe('approved');
+
+    const requestsAfterApproval = await request(app)
+      .get(`/api/admissions/my/${testAdmissionId}/document-requests`)
+      .set('Authorization', `Bearer ${bearerToken1}`);
+    expect(requestsAfterApproval.body.find(r => r.doc_type === 'birth_certificate').status).toBe('fulfilled');
   });
 });
 

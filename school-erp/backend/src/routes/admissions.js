@@ -13,7 +13,6 @@ const {
   notifyParentOfAssessmentOutcome,
   notifyParentOfOnlineAssessmentDetails,
   notifyParentOfDocumentRequests,
-  notifyParentOfDocumentRequest,
   notifyParentOfDocumentReview,
 } = require('../utils/admissionsNotifications');
 

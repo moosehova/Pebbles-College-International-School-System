@@ -322,7 +322,7 @@ router.post('/:id/submit', [
     const refRes = await client.query(
       `UPDATE admissions
        SET application_reference = 'PCI-' || TO_CHAR(NOW(), 'YYYY') || '-' || LPAD(nextval('admission_ref_seq')::text, 6, '0'),
-           stage = 'submitted',
+           stage = 'enquiry',
            status = 'pending',
            submitted_at = NOW(),
            declaration_accepted = 'true',
@@ -336,10 +336,10 @@ router.post('/:id/submit', [
     await logActivity(client, {
       schoolId: req.user.school_id,
       admissionId: submitted.id,
-      action: 'submitted',
+      action: 'enquiry_received',
       actorId: req.user.id,
       actorRole: 'parent',
-      note: `Application submitted with reference ${submitted.application_reference}`,
+      note: `Enquiry received with reference ${submitted.application_reference}`,
     });
 
     await client.query('COMMIT');
@@ -350,8 +350,8 @@ router.post('/:id/submit', [
     if (parentEmail) {
       sendMail({
         to: parentEmail,
-        subject: `Application received — ${submitted.application_reference}`,
-        text: `Dear Parent,\n\nWe have received your application for ${submitted.first_name} ${submitted.last_name}.\n\nYour application reference is: ${submitted.application_reference}\n\nOur admissions team will be in touch shortly.\n\nPebbles College International School`,
+        subject: `Enquiry received — ${submitted.application_reference}`,
+        text: `Dear Parent,\n\nWe have received your enquiry for ${submitted.first_name} ${submitted.last_name}.\n\nYour application reference is: ${submitted.application_reference}\n\nOur admissions team will be in touch shortly.\n\nPebbles College International School`,
         html: `<p>Dear Parent,</p><p>We have received your application for <strong>${submitted.first_name} ${submitted.last_name}</strong>.</p><p>Your application reference is: <strong>${submitted.application_reference}</strong></p><p>Our admissions team will be in touch shortly.</p><p>Pebbles College International School</p>`,
       }).catch(e => console.error('[submit email]', e.message));
     }

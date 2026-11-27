@@ -138,6 +138,22 @@ describe('shared admissions hand-off state', () => {
     expect(staffFlow.action.key).toBe('staff_mark_assessment_completed')
   })
 
+  it('does not unlock staff completion during the booked start minute before the exact start second', () => {
+    const assessment = {
+      id: 'assessment-exact-start',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '12:00:00',
+      attendance: 'scheduled',
+    }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-30T09:59:59.900Z'), // 11:59:59.900 in Zambia
+      audience: 'staff',
+    })
+    expect(flow.action.key).toBe('staff_prepare_scheduled_assessment')
+    expect(flow.canReschedule).toBe(true)
+  })
+
   it('uses the latest active appointment for the reschedule and completion hand-off', () => {
     const previousSlot = {
       id: 'older-slot',

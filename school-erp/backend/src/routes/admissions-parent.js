@@ -154,7 +154,7 @@ router.post('/', [
          WHERE parent_user_id=$1 AND school_id=$2
            AND LOWER(first_name)=LOWER($3) AND LOWER(last_name)=LOWER($4)
            AND academic_year_target=$5 AND stage IN ('draft','submitted','under_review',
-             'documents_required','assessment_scheduled','assessment_completed','decision_pending')`,
+             'documents_required','assessment_invited','assessment_scheduled','assessment_completed','decision_pending','enquiry')`,
         [req.user.id, req.user.school_id, first_name, last_name, academic_year_target]
       );
       if (dup.rows.length) {
@@ -352,7 +352,7 @@ router.post('/:id/submit', [
         to: parentEmail,
         subject: `Enquiry received — ${submitted.application_reference}`,
         text: `Dear Parent,\n\nWe have received your enquiry for ${submitted.first_name} ${submitted.last_name}.\n\nYour application reference is: ${submitted.application_reference}\n\nOur admissions team will be in touch shortly.\n\nPebbles College International School`,
-        html: `<p>Dear Parent,</p><p>We have received your application for <strong>${submitted.first_name} ${submitted.last_name}</strong>.</p><p>Your application reference is: <strong>${submitted.application_reference}</strong></p><p>Our admissions team will be in touch shortly.</p><p>Pebbles College International School</p>`,
+        html: `<p>Dear Parent,</p><p>We have received your enquiry for <strong>${submitted.first_name} ${submitted.last_name}</strong>.</p><p>Your application reference is: <strong>${submitted.application_reference}</strong></p><p>Our admissions team will be in touch shortly.</p><p>Pebbles College International School</p>`,
       }).catch(e => console.error('[submit email]', e.message));
     }
 

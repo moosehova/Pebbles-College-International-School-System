@@ -184,9 +184,63 @@ async function notifyParentOfAssessmentBooking(admission, booking) {
   });
 }
 
+
+function documentLabel(docType) {
+  const labels = {
+    birth_certificate: 'Birth Certificate',
+    passport: 'Passport',
+    national_id: 'National ID',
+    school_report: 'Previous School Report',
+    immunization_record: 'Immunization / Vaccination Record',
+    guardian_id: 'Parent or Guardian ID',
+    utility_bill: 'Proof of Address',
+    recommendation_letter: 'Recommendation Letter',
+    other: 'Other Supporting Document',
+  };
+  return labels[docType] || String(docType || 'Supporting Document').replace(/_/g, ' ');
+}
+
+async function notifyParentOfAssessmentOutcome(admission, outcome) {
+  if (outcome === 'passed') {
+    return notifyAdmissionParent(admission, {
+      subject: 'Assessment passed — supporting documents required',
+      paragraphs: [
+        'Congratulations. Your child has passed the admissions assessment.',
+        'The next step is to provide the supporting documents requested by the school. Please sign in to the Parent Admissions Portal and upload each requested document against this application.',
+        'The registration fee is not due until the school has reviewed the required documents and issued an approval.',
+      ],
+      ctaLabel: 'Upload supporting documents',
+    });
+  }
+  return notifyAdmissionParent(admission, {
+    subject: 'Admissions assessment result',
+    paragraphs: [
+      'The admissions team has recorded the outcome of your child’s assessment.',
+      'Please sign in to the Parent Admissions Portal to view the application status or contact the school if you need clarification.',
+    ],
+    ctaLabel: 'View application status',
+  });
+}
+
+async function notifyParentOfDocumentRequest(admission, request) {
+  const label = documentLabel(request?.doc_type);
+  const extra = String(request?.note || '').trim();
+  return notifyAdmissionParent(admission, {
+    subject: `Supporting document requested: ${label}`,
+    paragraphs: [
+      `The admissions team has requested the following document for ${admission?.first_name || 'your child'} ${admission?.last_name || ''}: ${label}.`,
+      ...(extra ? [`School note: ${extra}`] : []),
+      'Please sign in to the Parent Admissions Portal, open this application and upload the requested file. Accepted formats are PDF, JPG and PNG, up to 10 MB per file.',
+    ],
+    ctaLabel: 'Upload requested document',
+  });
+}
+
 module.exports = {
   notifyParentOfStageChange,
   notifyParentOfDecision,
   notifyParentOfPaymentReview,
   notifyParentOfAssessmentBooking,
+  notifyParentOfAssessmentOutcome,
+  notifyParentOfDocumentRequest,
 };

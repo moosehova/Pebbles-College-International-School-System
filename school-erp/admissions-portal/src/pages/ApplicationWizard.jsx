@@ -625,11 +625,11 @@ function SubmissionConfirmation({ application }) {
   return (
     <div className="confirm-screen">
       <div className="confirm-icon" aria-hidden="true">✓</div>
-      <h1>Application Submitted!</h1>
-      <p>Your application reference number is:</p>
+      <h1>Enquiry Received!</h1>
+      <p>Your enquiry reference number is:</p>
       <div className="confirm-ref">{application.application_reference}</div>
       <p className="confirm-sub">
-        Our admissions team will review your application and be in touch shortly.
+        Our admissions team will review your enquiry and contact you about the next steps.
       </p>
       <div className="confirm-actions">
         <Link to="/dashboard" className="btn btn-primary">Back to dashboard</Link>

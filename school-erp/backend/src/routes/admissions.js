@@ -10,6 +10,8 @@ const {
   notifyParentOfStageChange,
   notifyParentOfDecision,
   notifyParentOfPaymentReview,
+  notifyParentOfAssessmentOutcome,
+  notifyParentOfDocumentRequest,
 } = require('../utils/admissionsNotifications');
 
 router.use(authenticate);
@@ -157,14 +159,16 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
     // Enforce the admissions sequence. Assessment scheduling is performed by
     // the parent booking endpoint only after the K300 assessment fee is verified.
     const allowedTransitions = {
-      enquiry: ['under_review', 'documents_required', 'assessment_invited'],
-      submitted: ['under_review', 'documents_required', 'assessment_invited'],
-      pending: ['under_review', 'documents_required', 'assessment_invited'],
-      under_review: ['documents_required', 'assessment_invited'],
-      documents_required: ['under_review', 'assessment_invited'],
+      enquiry: ['under_review', 'assessment_invited'],
+      submitted: ['under_review', 'assessment_invited'],
+      pending: ['under_review', 'assessment_invited'],
+      under_review: ['assessment_invited'],
+      // This stage is entered only by the assessment-result endpoint after a pass.
+      documents_required: ['decision_pending'],
       assessment_invited: [],
       assessment_scheduled: ['assessment_completed'],
-      assessment_completed: ['decision_pending'],
+      // Assessment outcome is recorded through the dedicated outcome endpoint.
+      assessment_completed: [],
       decision_pending: [],
     };
     if (stage !== admission.stage && !(allowedTransitions[admission.stage] || []).includes(stage)) {
@@ -186,14 +190,43 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
          WHERE admission_id=$1 AND school_id=$2
            AND scheduled_date <= CURRENT_DATE
            AND attendance IS DISTINCT FROM 'cancelled'
+           AND COALESCE(outcome, '') = ''
          ORDER BY scheduled_date DESC LIMIT 1`,
         [req.params.id, req.user.school_id]
       );
       if (!scheduled.rows[0]) {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: 'An assessment can only be marked completed after its booked date has passed.',
+          error: 'A booked assessment with no recorded result is required, and its scheduled date must have passed.',
         });
+      }
+    }
+
+    if (stage === 'decision_pending') {
+      const requests = await client.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status='open')::int AS open
+         FROM admission_document_requests
+         WHERE admission_id=$1 AND school_id=$2`,
+        [req.params.id, req.user.school_id]
+      );
+      if (!requests.rows[0]?.total || requests.rows[0].open > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          error: requests.rows[0]?.open > 0
+            ? 'All requested documents must be uploaded before moving to Decision Pending.'
+            : 'Request the required supporting documents from the parent before moving to Decision Pending.',
+        });
+      }
+      const passed = await client.query(
+        `SELECT id FROM admission_assessments
+         WHERE admission_id=$1 AND school_id=$2 AND outcome='passed'
+         LIMIT 1`,
+        [req.params.id, req.user.school_id]
+      );
+      if (!passed.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'A passed assessment is required before document review can be completed.' });
       }
     }
 
@@ -254,6 +287,91 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[admissions PATCH /:id/stage]', err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ─── PATCH /:id/assessments/:assessmentId/outcome — record assessment result ──
+router.patch('/:id/assessments/:assessmentId/outcome', authorize('admin', 'super_admin', 'admin_officer'), [
+  body('outcome').isIn(['passed', 'failed']).withMessage('Outcome must be passed or failed'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFail(res, errors);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const admissionRes = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const admission = admissionRes.rows[0];
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found' });
+    }
+    if (admission.stage !== 'assessment_completed') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Mark the booked assessment completed before recording its result.' });
+    }
+
+    const assessmentRes = await client.query(
+      `SELECT * FROM admission_assessments
+       WHERE id=$1 AND admission_id=$2 AND school_id=$3
+         AND scheduled_date <= CURRENT_DATE
+         AND attendance IS DISTINCT FROM 'cancelled'
+       FOR UPDATE`,
+      [req.params.assessmentId, req.params.id, req.user.school_id]
+    );
+    const assessment = assessmentRes.rows[0];
+    if (!assessment) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'A completed, non-cancelled assessment record was not found.' });
+    }
+    if (assessment.outcome) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'An outcome has already been recorded for this assessment.' });
+    }
+
+    const outcome = req.body.outcome;
+    const updatedAssessment = await client.query(
+      `UPDATE admission_assessments
+       SET outcome=$1, attendance='present', updated_by=$2, updated_at=NOW()
+       WHERE id=$3 AND admission_id=$4 AND school_id=$5 RETURNING *`,
+      [outcome, req.user.id, assessment.id, req.params.id, req.user.school_id]
+    );
+    const newStage = outcome === 'passed' ? 'documents_required' : 'rejected';
+    const newStatus = outcome === 'passed' ? admission.status : 'rejected';
+    const updatedAdmission = await client.query(
+      `UPDATE admissions
+       SET stage=$1, status=$2, reviewed_by=$3, reviewed_at=NOW()
+       WHERE id=$4 AND school_id=$5 RETURNING *`,
+      [newStage, newStatus, req.user.id, req.params.id, req.user.school_id]
+    );
+    await client.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note, metadata)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [req.user.school_id, req.params.id, outcome === 'passed' ? 'assessment_passed' : 'assessment_failed',
+       req.user.id, req.user.role, req.body.note || null,
+       JSON.stringify({ assessment_id: assessment.id, outcome })]
+    );
+    await client.query('COMMIT');
+
+    logAudit(req, {
+      action: outcome === 'passed' ? 'assessment_passed' : 'assessment_failed',
+      entityType: 'admission', entityId: req.params.id,
+      entityLabel: `${admission.first_name} ${admission.last_name}`,
+      before: { stage: admission.stage }, after: { stage: newStage, assessment_outcome: outcome },
+    });
+
+    const parent_notification = await notifyParentOfAssessmentOutcome(updatedAdmission.rows[0], outcome);
+    res.json({ ...updatedAdmission.rows[0], assessment: updatedAssessment.rows[0], parent_notification });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions PATCH assessment outcome]', err);
     res.status(500).json({ error: 'Server error' });
   } finally {
     client.release();
@@ -380,9 +498,30 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
     }
 
     if (status === 'approved') {
-      if (!['assessment_completed','decision_pending'].includes(admission.stage)) {
+      if (admission.stage !== 'decision_pending') {
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'An admission can only be approved after the assessment has been completed and reviewed.' });
+        return res.status(409).json({ error: 'An admission can only be approved after the assessment is passed and all requested documents have been submitted and reviewed.' });
+      }
+      const documents = await client.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status='open')::int AS open
+         FROM admission_document_requests
+         WHERE admission_id=$1 AND school_id=$2`,
+        [admission.id, req.user.school_id]
+      );
+      if (!documents.rows[0]?.total || documents.rows[0].open > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'All requested supporting documents must be submitted before approval.' });
+      }
+      const passedAssessment = await client.query(
+        `SELECT id FROM admission_assessments
+         WHERE admission_id=$1 AND school_id=$2 AND outcome='passed'
+         LIMIT 1`,
+        [admission.id, req.user.school_id]
+      );
+      if (!passedAssessment.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'A passed assessment result is required before approval.' });
       }
       const assessmentPaid = await client.query(
         `SELECT id FROM admission_fee_payments
@@ -642,10 +781,22 @@ router.post('/:id/document-requests', authorize('admin', 'super_admin', 'admin_o
 
   try {
     const check = await pool.query(
-      'SELECT id FROM admissions WHERE id=$1 AND school_id=$2',
+      'SELECT * FROM admissions WHERE id=$1 AND school_id=$2',
       [req.params.id, req.user.school_id]
     );
-    if (!check.rows[0]) return res.status(404).json({ error: 'Application not found' });
+    const admission = check.rows[0];
+    if (!admission) return res.status(404).json({ error: 'Application not found' });
+    if (admission.stage !== 'documents_required') {
+      return res.status(409).json({ error: 'Supporting documents can only be requested after the applicant has passed the assessment.' });
+    }
+    const passedAssessment = await pool.query(
+      `SELECT id FROM admission_assessments
+       WHERE admission_id=$1 AND school_id=$2 AND outcome='passed' LIMIT 1`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!passedAssessment.rows[0]) {
+      return res.status(409).json({ error: 'A passed assessment result is required before requesting documents.' });
+    }
 
     const { doc_type, note } = req.body;
 
@@ -673,7 +824,15 @@ router.post('/:id/document-requests', authorize('admin', 'super_admin', 'admin_o
        VALUES ($1,$2,$3,$4,$5) RETURNING *`,
       [req.user.school_id, req.params.id, doc_type, req.user.id, note || null]
     );
-    res.status(201).json(r.rows[0]);
+    await pool.query(
+      `INSERT INTO admission_activity
+         (school_id, admission_id, action, actor_id, actor_role, note, metadata)
+       VALUES ($1,$2,'document_requested',$3,$4,$5,$6)`,
+      [req.user.school_id, req.params.id, req.user.id, req.user.role,
+       note || `Requested ${doc_type}`, JSON.stringify({ document_request_id: r.rows[0].id, doc_type })]
+    );
+    const parent_notification = await notifyParentOfDocumentRequest(admission, r.rows[0]);
+    res.status(201).json({ ...r.rows[0], parent_notification });
   } catch (err) {
     if (err.code === '23505') {
       return res.status(409).json({ error: 'An open request for this document type already exists.' });

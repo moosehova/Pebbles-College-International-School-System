@@ -4,15 +4,18 @@ import api from '../utils/api'
 
 const STAGE_LABELS = {
   draft:                 { label: 'Draft',              variant: 'draft' },
+  enquiry:               { label: 'Enquiry Received',   variant: 'info' },
   submitted:             { label: 'Submitted',          variant: 'info' },
   under_review:          { label: 'Under Review',       variant: 'info' },
   documents_required:    { label: 'Documents Needed',   variant: 'warning' },
+  assessment_invited:    { label: 'Assessment Invited', variant: 'warning' },
   assessment_scheduled:  { label: 'Assessment Scheduled', variant: 'info' },
   assessment_completed:  { label: 'Assessment Done',    variant: 'info' },
   decision_pending:      { label: 'Decision Pending',   variant: 'info' },
   approved:              { label: 'Approved',           variant: 'success' },
   rejected:              { label: 'Rejected',           variant: 'error' },
   waitlisted:            { label: 'Waitlisted',         variant: 'neutral' },
+  registration_pending:  { label: 'Registration Pending', variant: 'warning' },
   enrolment_pending:     { label: 'Enrolment Pending',  variant: 'warning' },
   enrolled:              { label: 'Enrolled',           variant: 'success' },
 }

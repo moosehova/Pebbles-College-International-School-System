@@ -16,6 +16,7 @@ const { savePrivateFile, generateSignedDownloadUrl, FIREBASE_CONFIGURED } = requ
 const { sendMail } = require('../utils/mailer');
 const { notifyParentOfAssessmentBooking } = require('../utils/admissionsNotifications');
 const { ADMISSION_DOC_TYPES } = require('../utils/docTypes');
+const { isValidAssessmentTime } = require('../utils/assessmentBooking');
 
 const ALLOWED_DOC_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
 const ALLOWED_DOC_MIMETYPES = ['application/pdf', 'image/jpeg', 'image/png'];
@@ -775,9 +776,7 @@ router.post('/:id/payments', [
 
 router.post('/:id/assessment-booking', [
   body('scheduled_date').isISO8601().withMessage('Choose a valid assessment date'),
-  // HTML time inputs submit 24-hour HH:mm values. A doubled backslash here
-  // would match a literal "\\d" and reject every normal time value.
-  body('scheduled_time').matches(/^([01]\d|2[0-3]):[0-5]\d$/).withMessage('Choose a valid assessment time (24-hour HH:mm).'),
+  body('scheduled_time').custom(isValidAssessmentTime).withMessage('Choose a valid assessment time (24-hour HH:mm).'),
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });

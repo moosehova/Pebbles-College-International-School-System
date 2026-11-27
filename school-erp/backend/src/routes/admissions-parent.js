@@ -14,6 +14,7 @@ const pool = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const { savePrivateFile, generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/storage');
 const { sendMail } = require('../utils/mailer');
+const { notifyParentOfAssessmentBooking } = require('../utils/admissionsNotifications');
 const { ADMISSION_DOC_TYPES } = require('../utils/docTypes');
 
 const ALLOWED_DOC_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
@@ -802,7 +803,8 @@ router.post('/:id/assessment-booking', [
       note: `Assessment booking selected for ${date} at ${time}`,
     });
     await client.query('COMMIT');
-    res.status(201).json(booking.rows[0]);
+    const parent_notification = await notifyParentOfAssessmentBooking(admission, booking.rows[0]);
+    res.status(201).json({ ...booking.rows[0], parent_notification });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[admissions-parent POST assessment-booking]', err);

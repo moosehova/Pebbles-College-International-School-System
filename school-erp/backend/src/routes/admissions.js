@@ -333,7 +333,7 @@ router.patch('/:id/assessments/:assessmentId/outcome', authorize('admin', 'super
     const assessmentRes = await client.query(
       `SELECT * FROM admission_assessments
        WHERE id=$1 AND admission_id=$2 AND school_id=$3
-         AND scheduled_date <= CURRENT_DATE
+         AND ((scheduled_date + COALESCE(scheduled_time, TIME '00:00')) AT TIME ZONE 'Africa/Lusaka') <= NOW()
          AND attendance IS DISTINCT FROM 'cancelled'
        FOR UPDATE`,
       [req.params.assessmentId, req.params.id, req.user.school_id]

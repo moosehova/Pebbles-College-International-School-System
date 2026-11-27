@@ -100,6 +100,67 @@ describe('shared admissions hand-off state', () => {
     expect(flow.action.assessment.scheduled_time).toBe('23:10:00')
   })
 
+  it('allows the parent to reschedule while the booked appointment is still in the future', () => {
+    const assessment = {
+      id: 'assessment-reschedule',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '12:00:00',
+      delivery_mode: 'in_person',
+      attendance: 'scheduled',
+    }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-27T21:00:00Z'),
+      audience: 'parent',
+    })
+    expect(flow.canReschedule).toBe(true)
+    expect(flow.action.assessment.id).toBe('assessment-reschedule')
+  })
+
+  it('closes parent rescheduling when the booked appointment start time arrives', () => {
+    const assessment = {
+      id: 'assessment-started',
+      scheduled_date: '2026-11-30',
+      scheduled_time: '12:00:00',
+      attendance: 'scheduled',
+    }
+    const parentFlow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-30T10:00:00Z'), // 12:00 in Africa/Lusaka
+      audience: 'parent',
+    })
+    const staffFlow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [assessment] },
+      now: new Date('2026-11-30T10:00:00Z'),
+      audience: 'staff',
+    })
+    expect(parentFlow.canReschedule).toBe(false)
+    expect(staffFlow.action.key).toBe('staff_mark_assessment_completed')
+  })
+
+  it('uses the latest active appointment for the reschedule and completion hand-off', () => {
+    const previousSlot = {
+      id: 'older-slot',
+      scheduled_date: '2026-11-27',
+      scheduled_time: '10:00:00',
+      attendance: 'scheduled',
+    }
+    const rescheduledSlot = {
+      id: 'latest-slot',
+      scheduled_date: '2026-12-02',
+      scheduled_time: '14:30:00',
+      attendance: 'scheduled',
+    }
+    const flow = deriveAdmissionsFlow({
+      admission: { ...admission('assessment_scheduled'), assessments: [previousSlot, rescheduledSlot] },
+      now: new Date('2026-11-30T10:00:00Z'),
+      audience: 'staff',
+    })
+    expect(flow.action.key).toBe('staff_prepare_scheduled_assessment')
+    expect(flow.action.assessment.id).toBe('latest-slot')
+    expect(flow.canReschedule).toBe(true)
+  })
+
   it('shows online bookings as waiting for the school to share joining details', () => {
     const assessment = {
       id: 'online-assessment-1',

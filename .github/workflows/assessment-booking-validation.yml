@@ -1,0 +1,43 @@
+name: Assessment booking validation tests
+
+on:
+  push:
+    branches:
+      - admissions-release-integration
+    paths:
+      - ".github/workflows/assessment-booking-validation.yml"
+      - "school-erp/backend/src/utils/assessmentBooking.js"
+      - "school-erp/backend/src/routes/admissions-parent.js"
+      - "school-erp/backend/tests/assessment-booking-validation.test.js"
+  pull_request:
+    paths:
+      - ".github/workflows/assessment-booking-validation.yml"
+      - "school-erp/backend/src/utils/assessmentBooking.js"
+      - "school-erp/backend/src/routes/admissions-parent.js"
+      - "school-erp/backend/tests/assessment-booking-validation.test.js"
+
+permissions:
+  contents: read
+
+jobs:
+  assessment-booking-validation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school-erp/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: school-erp/backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run isolated assessment booking validation tests
+        run: npm test -- --runInBand --runTestsByPath tests/assessment-booking-validation.test.js

@@ -8,6 +8,8 @@ import AdmissionDetail from './AdmissionDetail'
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const STAGE_LABELS = {
+  enquiry:              'Enquiry Received',
+  assessment_invited:   'Assessment Invited',
   submitted:            'Submitted',
   under_review:         'Under Review',
   documents_required:   'Documents Required',
@@ -22,6 +24,8 @@ const STAGE_LABELS = {
 }
 
 const STAGE_COLORS = {
+  enquiry:              'badge-blue',
+  assessment_invited:   'badge-amber',
   submitted:            'badge-gray',
   under_review:         'badge-blue',
   documents_required:   'badge-amber',
@@ -38,7 +42,7 @@ const STAGE_COLORS = {
 // Pipeline group definitions: each has a tab label and the stages it covers
 const PIPELINE = [
   { key: 'all',              label: 'All',              stages: null },
-  { key: 'inbox',            label: 'Inbox',            stages: ['submitted'] },
+  { key: 'inbox',            label: 'Enquiries & Inbox', stages: ['enquiry', 'submitted'] },
   { key: 'in_review',        label: 'In Review',        stages: ['under_review', 'documents_required', 'assessment_scheduled', 'assessment_completed', 'decision_pending'] },
   { key: 'approved',         label: 'Approved',         stages: ['approved'] },
   { key: 'enrolment',        label: 'Enrolment Pending', stages: ['enrolment_pending'] },
@@ -116,7 +120,7 @@ export default function Admissions() {
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to submit application') }
   }
 
-  const pendingCount = admissions.filter(a => a.stage === 'submitted').length
+  const pendingCount = admissions.filter(a => ['enquiry', 'submitted'].includes(a.stage)).length
   const enrolmentCount = admissions.filter(a => a.stage === 'enrolment_pending').length
 
   return (
@@ -126,7 +130,7 @@ export default function Admissions() {
         <div>
           <h1 className="page-title">Admissions</h1>
           <p className="page-subtitle">
-            {pendingCount > 0 && <>{pendingCount} new application{pendingCount !== 1 ? 's' : ''} to review</>}
+            {pendingCount > 0 && <>{pendingCount} new enquir{pendingCount !== 1 ? 'ies' : 'y'} to review</>}
             {pendingCount > 0 && enrolmentCount > 0 && ' · '}
             {enrolmentCount > 0 && <>{enrolmentCount} awaiting class placement</>}
             {pendingCount === 0 && enrolmentCount === 0 && 'All applications up to date'}

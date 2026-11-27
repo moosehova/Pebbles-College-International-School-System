@@ -64,12 +64,21 @@ export default function ApplicationDetail() {
   const [error, setError]     = useState(null)
   // Per-document download errors keyed by doc.id
   const [downloadErrors, setDownloadErrors] = useState({})
+  const [payments, setPayments] = useState([])
+  const [paymentMethod, setPaymentMethod] = useState('airtel_money')
+  const [paymentReference, setPaymentReference] = useState('')
+  const [paymentReceipt, setPaymentReceipt] = useState('')
+  const [paymentFee, setPaymentFee] = useState('')
+  const [paymentBusy, setPaymentBusy] = useState(false)
+  const [paymentError, setPaymentError] = useState('')
+  const [paymentNotice, setPaymentNotice] = useState('')
 
   useEffect(() => {
     api.get(`/admissions/my/${id}`)
       .then(res => {
         setApp(res.data)
         setDocs(res.data.documents || [])
+        api.get(`/admissions/my/${id}/payments`).then(r => setPayments(r.data || [])).catch(() => {})
         setLoading(false)
       })
       .catch(err => {
@@ -77,6 +86,24 @@ export default function ApplicationDetail() {
         setLoading(false)
       })
   }, [id])
+
+  async function handlePaymentSubmit(e) {
+    e.preventDefault()
+    if (!paymentFee) return setPaymentError('Choose which fee you are recording.')
+    setPaymentBusy(true); setPaymentError(''); setPaymentNotice('')
+    try {
+      const { data } = await api.post(`/admissions/my/${id}/payments`, {
+        fee_type: paymentFee, payment_method: paymentMethod,
+        transaction_reference: paymentReference.trim() || undefined,
+        receipt_number: paymentReceipt.trim() || undefined,
+      })
+      setPayments(prev => [data, ...prev])
+      setPaymentReference(''); setPaymentReceipt('')
+      setPaymentNotice('Payment details submitted. The school will verify your payment before the next step is unlocked.')
+    } catch (err) {
+      setPaymentError(err.response?.data?.error || 'Could not submit payment details. Please try again.')
+    } finally { setPaymentBusy(false) }
+  }
 
   async function handleDownload(doc) {
     setDownloadErrors(prev => ({ ...prev, [doc.id]: null }))
@@ -249,6 +276,34 @@ export default function ApplicationDetail() {
             )}
           </div>
 
+          {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled' || app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && (
+            <div className="detail-status-card">
+              <h3>Fees &amp; Payments</h3>
+              <p>Payments are made manually. Submit the details below, then wait for the school to verify them.</p>
+              {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled') && <p><strong>Assessment fee: K300</strong><br/><small>Non-refundable. Payment verification is required before your assessment booking is confirmed.</small></p>}
+              {(app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && <p><strong>Registration fee: K1,000</strong><br/><small>Pay only after receiving an offer following a successful assessment.</small></p>}
+              <form onSubmit={handlePaymentSubmit}>
+                <label className="form-label" htmlFor="payment-fee">Fee</label>
+                <select id="payment-fee" className="form-control" value={paymentFee} onChange={e => setPaymentFee(e.target.value)} required>
+                  <option value="">Select fee…</option>
+                  {(app.stage === 'assessment_invited' || app.stage === 'assessment_scheduled') && <option value="assessment">Assessment fee · K300</option>}
+                  {(app.stage === 'approved' || app.stage === 'registration_pending' || app.stage === 'enrolment_pending') && <option value="registration">Registration fee · K1,000</option>}
+                </select>
+                <label className="form-label" htmlFor="payment-method">Payment method</label>
+                <select id="payment-method" className="form-control" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
+                  <option value="airtel_money">Airtel Money</option><option value="mtn_momo">MTN MoMo</option><option value="zamtel_kwacha">Zamtel Kwacha</option><option value="cash">Cash at school</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option>
+                </select>
+                <label className="form-label" htmlFor="payment-reference">Transaction reference</label>
+                <input id="payment-reference" className="form-control" value={paymentReference} onChange={e => setPaymentReference(e.target.value)} maxLength={120} placeholder="Enter transaction / receipt reference" />
+                <label className="form-label" htmlFor="payment-receipt">Receipt number (optional)</label>
+                <input id="payment-receipt" className="form-control" value={paymentReceipt} onChange={e => setPaymentReceipt(e.target.value)} maxLength={80} />
+                {paymentError && <div className="callout callout--error" role="alert">{paymentError}</div>}
+                {paymentNotice && <div className="callout callout--info" role="status">{paymentNotice}</div>}
+                <button className="btn btn-primary" type="submit" disabled={paymentBusy}>{paymentBusy ? 'Submitting…' : 'Submit payment details'}</button>
+              </form>
+              {payments.length > 0 && <div className="payment-history"><h4>Payment history</h4>{payments.map(p => <div key={p.id} className="detail-row"><span className="detail-lbl">{p.fee_type === 'assessment' ? 'Assessment · K300' : 'Registration · K1,000'}</span><span className="detail-val">{p.verification_status === 'verified' ? 'Verified' : p.verification_status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</span></div>)}</div>}
+            </div>
+          )}
           {app.stage === 'documents_required' && (
             <div className="callout callout--warning">
               <strong>Action required:</strong> The admissions team has requested

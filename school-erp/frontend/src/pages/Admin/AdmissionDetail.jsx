@@ -18,7 +18,7 @@ const STAGE_LABELS = {
   decision_pending:     'Decision Pending',
   approved:             'Approved',
   registration_pending: 'Registration Pending',
-  enrolment_pending:    'Enrolment Pending',
+  enrolment_pending:    'Registration Pending',
   enrolled:             'Enrolled',
   rejected:             'Rejected',
   waitlisted:           'Waitlisted',
@@ -48,11 +48,23 @@ const STATUS_COLORS = {
   waitlisted: 'badge-blue',
 }
 
-// Stages reachable via PATCH /stage — ordered for the dropdown
-const ADVANCEABLE_STAGES = [
-  'enquiry', 'under_review', 'documents_required', 'assessment_invited',
-  'assessment_scheduled', 'assessment_completed', 'decision_pending',
-]
+// Only show valid next steps for the current workflow stage. Assessment
+// scheduling is triggered by the parent after the K300 payment is verified.
+const STAGE_TRANSITIONS = {
+  enquiry:              ['under_review', 'documents_required', 'assessment_invited'],
+  submitted:            ['under_review', 'documents_required', 'assessment_invited'],
+  pending:              ['under_review', 'documents_required', 'assessment_invited'],
+  under_review:         ['documents_required', 'assessment_invited'],
+  documents_required:   ['under_review', 'assessment_invited'],
+  assessment_invited:   [],
+  assessment_scheduled: ['assessment_completed'],
+  assessment_completed: ['decision_pending'],
+  decision_pending:     [],
+}
+
+const ENQUIRY_REVIEW_STAGES = new Set(['enquiry', 'submitted', 'pending', 'under_review', 'documents_required', 'assessment_invited'])
+const ASSESSMENT_STAGES = new Set(['assessment_scheduled', 'assessment_completed'])
+const DECISION_STAGES = new Set(['decision_pending'])
 
 const ACTION_ICONS = {
   stage_changed_to_submitted:            '📥',
@@ -162,10 +174,13 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       ? window.prompt('Enter the reason for rejecting this payment:') : undefined
     if (verification_status === 'rejected' && !rejection_reason?.trim()) return
     try {
-      await api.patch(`/admissions/${admissionId}/payments/${paymentId}/verify`, {
+      const response = await api.patch(`/admissions/${admissionId}/payments/${paymentId}/verify`, {
         verification_status, rejection_reason: rejection_reason?.trim(),
       })
+      const parentStatus = response.data.parent_notification?.status
       toast.success(verification_status === 'verified' ? 'Payment verified' : 'Payment rejected')
+      if (parentStatus === 'sent') toast.success('Parent notified by email')
+      else if (parentStatus === 'failed') toast.error(`Payment saved, but parent email failed: ${response.data.parent_notification.reason}`)
       await load()
       onUpdated?.()
     } catch (err) {
@@ -177,8 +192,15 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     if (targetStage === adm.stage || stageSaving) return
     setStageSaving(true)
     try {
-      await api.patch(`/admissions/${admissionId}/stage`, { stage: targetStage, note: stageNote || undefined })
+      const response = await api.patch(`/admissions/${admissionId}/stage`, { stage: targetStage, note: stageNote || undefined })
       toast.success(`Stage updated to "${STAGE_LABELS[targetStage]}"`)
+      if (response.data.parent_notification?.status === 'sent') {
+        toast.success('Parent notification email sent')
+      } else if (response.data.parent_notification?.status === 'failed') {
+        toast.error(`Stage saved, but parent email failed: ${response.data.parent_notification.reason}`)
+      } else if (response.data.parent_notification?.status === 'skipped') {
+        toast.error('Stage saved, but no parent email address is recorded')
+      }
       setStageNote('')
       await load()
       onUpdated?.()
@@ -197,7 +219,9 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
         status: 'approved',
         class_id: approveClassId || undefined,
       })
-      toast.success(r.data.student ? `Enrolled as ${r.data.student?.student_number || r.data.student_number}` : 'Application approved')
+      toast.success(r.data.student ? `Student record created: ${r.data.student?.student_number || r.data.student_number}` : 'Application approved')
+      if (r.data.parent_notification?.status === 'sent') toast.success('Parent emailed: K1,000 registration fee is now due')
+      else if (r.data.parent_notification?.status === 'failed') toast.error(`Approved, but parent email failed: ${r.data.parent_notification.reason}`)
       await load()
       onUpdated?.()
     } catch (err) {
@@ -209,8 +233,10 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   const handleReject = async () => {
     try {
-      await api.put(`/admissions/${admissionId}/status`, { status: 'rejected' })
+      const r = await api.put(`/admissions/${admissionId}/status`, { status: 'rejected' })
       toast.success('Application rejected')
+      if (r.data.parent_notification?.status === 'sent') toast.success('Parent notified by email')
+      else if (r.data.parent_notification?.status === 'failed') toast.error(`Application rejected, but parent email failed: ${r.data.parent_notification.reason}`)
       await load()
       onUpdated?.()
     } catch (err) {
@@ -255,10 +281,23 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const isEnrolmentPending = adm?.stage === 'enrolment_pending'
   const isPending = adm?.status === 'pending'
 
-  // Stages available for PATCH — exclude terminal and post-approval stages handled via PUT
+  // Keep the dropdown in the application's actual sequence. Parents, not
+  // staff, create the assessment booking after the verified K300 payment.
   const availableStages = isApproved
     ? ['approved', 'enrolment_pending']
-    : ADVANCEABLE_STAGES
+    : [...new Set([adm?.stage, ...(STAGE_TRANSITIONS[adm?.stage] || [])].filter(Boolean))]
+  const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
+  const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
+  const stageGuidance = {
+    enquiry: 'Enquiry is free. No payment is due at this stage.',
+    submitted: 'Enquiry is free. Review the application before sending an assessment invitation.',
+    under_review: 'Review the application. When ready, send an assessment invitation. The parent will then be asked to pay the K300 non-refundable assessment fee.',
+    documents_required: 'Request the missing documents. Once received, return the application to review or send the assessment invitation.',
+    assessment_invited: 'The parent has been invited. They must submit the K300 non-refundable assessment fee. Assessment booking opens only after the school verifies the payment.',
+    assessment_scheduled: 'The parent has booked an assessment after payment verification. Mark it completed after the booked date.',
+    assessment_completed: 'Assessment completed. Move the application to Decision Pending before approving or declining it.',
+    decision_pending: 'Record the assessment decision. Approval opens the K1,000 registration step.',
+  }[adm?.stage] || ''
 
   return (
     <>
@@ -532,7 +571,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                       {classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.grade_name ? ` — ${c.grade_name}` : ''}</option>)}
                     </select>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-                      {approveClassId ? 'Student will be enrolled in the selected class immediately.' : 'You can assign a class later.'}
+                      {approveClassId ? 'Student will be enrolled in the selected class immediately after approval.' : 'You can assign a class later.'}
+                      {' '}Approval sends the parent the K1,000 registration instructions. Final enrolment remains locked until that payment is verified.
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -549,14 +589,17 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                 <div style={{ marginBottom: 28, padding: 16, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: 'var(--ink)' }}>Assign Class & Enrol</div>
                   <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-                    This student has been approved but needs a class assignment to complete enrolment.
+                    This student has passed the assessment decision. The K1,000 registration payment must be verified before final enrolment and class placement.
+                  </div>
+                  <div className={registrationPaymentVerified ? 'badge badge-green' : 'badge badge-amber'} style={{ display: 'inline-block', marginBottom: 12 }}>
+                    Registration payment {registrationPaymentVerified ? 'verified' : 'awaiting verification'}
                   </div>
                   <select className="form-control" value={enrolClassId} onChange={e => setEnrolClassId(e.target.value)} style={{ marginBottom: 10 }}>
                     <option value="">Select a class…</option>
                     {classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.grade_name ? ` — ${c.grade_name}` : ''}</option>)}
                   </select>
-                  <button className="btn btn-primary" disabled={!enrolClassId || enrolling} onClick={handleEnrol}>
-                    {enrolling ? 'Enrolling…' : 'Enrol Student'}
+                  <button className="btn btn-primary" disabled={!enrolClassId || enrolling || !registrationPaymentVerified} onClick={handleEnrol}>
+                    {enrolling ? 'Enrolling…' : !registrationPaymentVerified ? 'Awaiting K1,000 verification' : 'Enrol Student'}
                   </button>
                 </div>
               )}
@@ -573,10 +616,29 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                     onChange={e => setTargetStage(e.target.value)}
                     style={{ marginBottom: 8 }}
                   >
-                    {availableStages.map(s => (
-                      <option key={s} value={s}>{STAGE_LABELS[s]}</option>
-                    ))}
+                    {availableStages.some(s => ENQUIRY_REVIEW_STAGES.has(s)) && (
+                      <optgroup label="1. Enquiry & application review">
+                        {availableStages.filter(s => ENQUIRY_REVIEW_STAGES.has(s)).map(s => (
+                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {availableStages.some(s => ASSESSMENT_STAGES.has(s)) && (
+                      <optgroup label="2. Assessment">
+                        {availableStages.filter(s => ASSESSMENT_STAGES.has(s)).map(s => (
+                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {availableStages.some(s => DECISION_STAGES.has(s)) && (
+                      <optgroup label="3. Decision">
+                        {availableStages.filter(s => DECISION_STAGES.has(s)).map(s => (
+                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
+                  {stageGuidance && <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.5 }}>{stageGuidance}</div>}
                   <textarea
                     className="form-control"
                     rows={2}

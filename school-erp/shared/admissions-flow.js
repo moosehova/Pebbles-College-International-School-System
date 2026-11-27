@@ -1,0 +1,188 @@
+const PAYMENT_LABELS = {
+  assessment: 'K300 assessment fee',
+  registration: 'K1,000 registration fee',
+}
+
+function latestPayment(payments, feeType) {
+  return [...(payments || [])]
+    .filter(payment => payment.fee_type === feeType)
+    .sort((a, b) => new Date(b.created_at || b.paid_at || 0) - new Date(a.created_at || a.paid_at || 0))[0] || null
+}
+
+function action(key, owner, title, message, extras = {}) {
+  return { key, owner, title, message, ...extras }
+}
+
+/**
+ * Derives the single current hand-off from the admission and its related
+ * payment, assessment, and document records. Both portals use this exact
+ * function so they cannot disagree about who acts next.
+ */
+export function deriveAdmissionsFlow({
+  admission = {},
+  payments = [],
+  documentRequests = [],
+  documents = admission.documents || [],
+  now = new Date(),
+} = {}) {
+  const stage = admission.stage || 'draft'
+  const assessmentPayment = latestPayment(payments, 'assessment')
+  const registrationPayment = latestPayment(payments, 'registration')
+  const activeRequests = (documentRequests || []).filter(request => request.status !== 'cancelled')
+  const assessment = [...(admission.assessments || [])]
+    .sort((a, b) => new Date(a.scheduled_date || 0) - new Date(b.scheduled_date || 0))[0] || null
+
+  let actionState
+  let phaseKey
+
+  if (stage === 'draft') {
+    phaseKey = 'application'
+    actionState = action('parent_submit_application', 'parent', 'Complete and submit the application',
+      'Finish the application form and submit it to Pebbles College for review.')
+  } else if (['enquiry', 'submitted', 'under_review'].includes(stage)) {
+    phaseKey = 'application'
+    actionState = stage === 'under_review'
+      ? action('staff_send_assessment_invitation', 'staff', 'Review and invite for assessment',
+          'The application is under review. When it is ready, send the assessment invitation.')
+      : action('staff_review_application', 'staff', 'Application submitted',
+          'The school has received the application. Review the details before sending an assessment invitation.')
+  } else if (stage === 'assessment_invited') {
+    phaseKey = 'assessment'
+    if (assessmentPayment?.verification_status === 'verified') {
+      actionState = action('parent_book_assessment', 'parent', 'Book your assessment',
+        'The K300 assessment fee is verified. The parent can now choose an available date and time.',
+        { payment: assessmentPayment, feeType: 'assessment' })
+    } else if (assessmentPayment?.verification_status === 'pending') {
+      actionState = action('staff_verify_assessment_payment', 'staff', 'Verify K300 assessment payment',
+        'The parent has submitted payment details. Check the transaction against the school account before verifying.',
+        { payment: assessmentPayment, feeType: 'assessment' })
+    } else if (assessmentPayment?.verification_status === 'rejected') {
+      actionState = action('parent_resubmit_assessment_payment', 'parent', 'Correct and resubmit assessment payment',
+        assessmentPayment.rejection_reason || 'The school could not verify the submitted payment. Review the details and submit the correct transaction.',
+        { payment: assessmentPayment, feeType: 'assessment' })
+    } else {
+      actionState = action('parent_submit_assessment_payment', 'parent', 'Submit K300 assessment payment',
+        'Submit the payment method and transaction reference. The school will verify the payment before assessment booking is unlocked.',
+        { feeType: 'assessment' })
+    }
+  } else if (stage === 'assessment_scheduled') {
+    phaseKey = 'assessment'
+    const assessmentDate = assessment?.scheduled_date ? new Date(assessment.scheduled_date) : null
+    const today = new Date(now)
+    today.setHours(0, 0, 0, 0)
+    const bookedDay = assessmentDate ? new Date(assessmentDate) : null
+    if (bookedDay) bookedDay.setHours(0, 0, 0, 0)
+    const isPastOrToday = bookedDay && bookedDay <= today
+    actionState = isPastOrToday
+      ? action('staff_record_assessment_outcome', 'staff', 'Record assessment outcome',
+          'The booked assessment date has arrived. Record attendance and the assessment outcome in the assessment section.',
+          { assessment })
+      : action('parent_attend_assessment', 'parent', 'Attend your scheduled assessment',
+          'Your assessment is booked. Attend Pebbles College at the date and time shown below.',
+          { assessment })
+  } else if (stage === 'assessment_completed') {
+    phaseKey = 'assessment'
+    actionState = action('staff_record_assessment_result', 'staff', 'Record assessment result',
+      'Record the assessment outcome. A pass opens the supporting-document stage.')
+  } else if (stage === 'documents_required') {
+    phaseKey = 'documents'
+    const requestDetails = activeRequests.map(request => {
+      const linked = documents.find(doc => doc.id && doc.id === request.fulfilled_doc_id)
+        || (documents || []).find(doc => doc.doc_type === request.doc_type)
+        || request
+      return { request, document: linked }
+    })
+    const hasReplacement = requestDetails.some(({ request, document }) =>
+      request.status === 'open' && (document.review_status === 'rejected' || Boolean(document.review_note)))
+    const hasOpenRequests = requestDetails.some(({ request }) => request.status === 'open')
+    const awaitingReview = requestDetails.some(({ request, document }) =>
+      request.status === 'fulfilled' && (document.review_status || request.review_status || 'pending') === 'pending')
+    const allApproved = requestDetails.length > 0 && requestDetails.every(({ request, document }) =>
+      request.status === 'fulfilled' && (document.review_status || request.review_status) === 'approved')
+
+    if (!activeRequests.length) {
+      actionState = action('staff_request_documents', 'staff', 'Request supporting documents',
+        'The assessment has been passed. Select the documents the parent must upload.')
+    } else if (hasReplacement) {
+      actionState = action('parent_upload_replacement', 'parent', 'Upload a replacement document',
+        'At least one uploaded document needs correction. Read the school feedback and upload a replacement.')
+    } else if (awaitingReview) {
+      actionState = action('staff_review_documents', 'staff', 'Review submitted documents',
+        'The parent has uploaded supporting documents. Approve each acceptable file or request a replacement.')
+    } else if (hasOpenRequests) {
+      actionState = action('parent_upload_documents', 'parent', 'Upload requested documents',
+        'Upload each supporting document requested by the school.')
+    } else if (allApproved) {
+      actionState = action('staff_advance_to_decision', 'staff', 'Documents approved',
+        'All requested documents have been approved. Move the application to Decision Pending.')
+    } else {
+      actionState = action('staff_review_documents', 'staff', 'Review supporting documents',
+        'Review the current document checklist and its uploaded files.')
+    }
+  } else if (stage === 'decision_pending') {
+    phaseKey = 'decision'
+    actionState = action('staff_make_admission_decision', 'staff', 'Make admission decision',
+      'The assessment has been passed and the required documents approved. Approve, reject or waitlist the application.')
+  } else if (['approved', 'registration_pending', 'enrolment_pending'].includes(stage)) {
+    phaseKey = 'registration'
+    if (registrationPayment?.verification_status === 'verified') {
+      actionState = action('staff_complete_enrolment', 'staff', 'Assign class and complete enrolment',
+        'The K1,000 registration fee is verified. Select the class and complete enrolment.',
+        { payment: registrationPayment, feeType: 'registration' })
+    } else if (registrationPayment?.verification_status === 'pending') {
+      actionState = action('staff_verify_registration_payment', 'staff', 'Verify K1,000 registration payment',
+        'The parent has submitted registration payment details. Verify the payment before class placement.',
+        { payment: registrationPayment, feeType: 'registration' })
+    } else if (registrationPayment?.verification_status === 'rejected') {
+      actionState = action('parent_resubmit_registration_payment', 'parent', 'Correct and resubmit registration payment',
+        registrationPayment.rejection_reason || 'The school could not verify the submitted registration payment. Review the details and resubmit.',
+        { payment: registrationPayment, feeType: 'registration' })
+    } else {
+      actionState = action('parent_submit_registration_payment', 'parent', 'Submit K1,000 registration payment',
+        'Your application has been approved. Submit the registration payment details for school verification.',
+        { feeType: 'registration' })
+    }
+  } else if (stage === 'enrolled') {
+    phaseKey = 'enrolled'
+    actionState = action('completed', 'none', 'Enrolment completed',
+      'The student has been enrolled successfully.')
+  } else if (stage === 'rejected') {
+    phaseKey = 'decision'
+    actionState = action('closed', 'none', 'Application unsuccessful',
+      'The school has recorded an unsuccessful outcome.')
+  } else if (stage === 'waitlisted') {
+    phaseKey = 'decision'
+    actionState = action('closed', 'none', 'Application waitlisted',
+      'The application is on the waiting list. The school will contact the parent when an update is available.')
+  } else {
+    phaseKey = 'application'
+    actionState = action('staff_review_application', 'staff', 'Review application',
+      'The school will review this application and update its status.')
+  }
+
+  const progressSteps = [
+    { key: 'application', label: 'Application' },
+    { key: 'assessment', label: 'Assessment' },
+    { key: 'documents', label: 'Documents' },
+    { key: 'decision', label: 'Decision' },
+    { key: 'registration', label: 'Registration' },
+    { key: 'enrolled', label: 'Enrolled' },
+  ]
+  const currentIndex = progressSteps.findIndex(step => step.key === phaseKey)
+  const closed = ['rejected', 'waitlisted'].includes(stage)
+
+  return {
+    stage,
+    phaseKey,
+    currentIndex,
+    progressSteps,
+    closed,
+    action: actionState,
+    assessmentPayment,
+    registrationPayment,
+    assessment,
+    documentRequests: activeRequests,
+  }
+}
+
+export const getLatestAdmissionPayment = latestPayment

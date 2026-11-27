@@ -132,7 +132,7 @@ function WorkflowProgress({ flow }) {
   )
 }
 
-function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab }) {
+function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab, onMarkAssessmentCompleted }) {
   if (!flow?.action) return null
   const { action } = flow
   const paymentAction = ['staff_verify_assessment_payment', 'staff_verify_registration_payment'].includes(action.key)
@@ -141,6 +141,8 @@ function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab 
     staff_send_assessment_invitation: 'actions',
     staff_record_assessment_outcome: 'assessment',
     staff_record_assessment_result: 'assessment',
+    staff_prepare_scheduled_assessment: 'assessment',
+    staff_mark_assessment_completed: 'assessment',
     staff_request_documents: 'documents',
     staff_review_documents: 'documents',
     staff_advance_to_decision: 'actions',
@@ -148,7 +150,14 @@ function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab 
     staff_complete_enrolment: 'actions',
   }
   const tab = actionTabs[action.key]
-  const ownerLabel = action.owner === 'staff' ? 'School action' : action.owner === 'parent' ? 'Waiting for parent' : 'Completed'
+  const ownerLabel = action.owner === 'staff'
+    ? 'School action'
+    : action.owner === 'scheduled'
+      ? 'Scheduled'
+      : action.owner === 'parent'
+        ? 'Waiting for parent'
+        : 'Completed'
+  const appointment = action.assessment
   return (
     <div style={{ margin: '14px 16px 0', padding: 14, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 7 }}>
@@ -157,6 +166,13 @@ function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab 
       </div>
       <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)', marginBottom: 5 }}>{action.title}</div>
       <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--muted)' }}>{action.message}</div>
+      {appointment && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 10, padding: 10, borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--border)' }}>
+          <Field label="Assessment date" value={fmt(appointment.scheduled_date)} />
+          <Field label="Time" value={String(appointment.scheduled_time || '').slice(0, 5)} />
+          <Field label="Location" value={appointment.location || 'Pebbles College'} />
+        </div>
+      )}
       {paymentAction && action.payment && (
         <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--border)' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -172,9 +188,19 @@ function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab 
           </div>
         </div>
       )}
-      {!paymentAction && action.owner === 'staff' && tab && (
+      {action.key === 'staff_mark_assessment_completed' && (
+        <button className="btn btn-primary btn-sm" style={{ marginTop: 10 }} onClick={onMarkAssessmentCompleted}>
+          Mark assessment completed
+        </button>
+      )}
+      {!paymentAction && action.owner === 'staff' && action.key !== 'staff_mark_assessment_completed' && tab && (
         <button className="btn btn-primary btn-sm" style={{ marginTop: 10 }} onClick={() => onOpenTab(tab)}>
           Open next action
+        </button>
+      )}
+      {action.owner === 'scheduled' && tab && (
+        <button className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={() => onOpenTab(tab)}>
+          View assessment record
         </button>
       )}
     </div>
@@ -350,6 +376,32 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     }
   }
 
+  const handleMarkAssessmentCompleted = async () => {
+    if (!adm?.assessments?.length || stageSaving) return
+    const latestAssessment = [...adm.assessments]
+      .filter(item => item.attendance !== 'cancelled')
+      .sort((a, b) => `${b.scheduled_date}T${String(b.scheduled_time || '').slice(0, 5)}`.localeCompare(`${a.scheduled_date}T${String(a.scheduled_time || '').slice(0, 5)}`))[0]
+    if (!latestAssessment?.id) {
+      toast.error('No active assessment booking was found')
+      return
+    }
+    setStageSaving(true)
+    try {
+      await api.patch(`/admissions/${admissionId}/stage`, {
+        stage: 'assessment_completed',
+        note: 'Booked assessment completed; outcome ready to record.',
+      })
+      toast.success('Assessment marked completed. Record the outcome.')
+      await load()
+      setActiveTab('assessment')
+      onUpdated?.()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not mark assessment completed')
+    } finally {
+      setStageSaving(false)
+    }
+  }
+
   const handleAssessmentOutcome = async (outcome) => {
     const assessment = [...(adm?.assessments || [])].sort((a, b) =>
       new Date(b.scheduled_date) - new Date(a.scheduled_date)
@@ -497,6 +549,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     payments,
     documentRequests,
     documents: adm?.documents || [],
+    audience: 'staff',
   })
   const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
   const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
@@ -593,6 +646,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
             onVerifyPayment={handlePaymentDecision}
             onRejectPayment={handlePaymentDecision}
             onOpenTab={setActiveTab}
+            onMarkAssessmentCompleted={handleMarkAssessmentCompleted}
           />
         )}
 

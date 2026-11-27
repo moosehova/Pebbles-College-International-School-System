@@ -259,6 +259,35 @@ async function notifyParentOfAssessmentOutcome(admission, outcome) {
   });
 }
 
+async function notifyParentOfDocumentRequests(admission, requests, generalNote = '') {
+  const items = [...(requests || [])]
+    .filter(request => request?.doc_type)
+    .map(request => ({
+      label: documentLabel(request.doc_type),
+      note: String(request.note || '').trim(),
+    }));
+  if (!items.length) {
+    return { status: 'skipped', reason: 'No document requests were supplied.' };
+  }
+
+  const childName = `${admission?.first_name || 'your child'} ${admission?.last_name || ''}`.trim();
+  const paragraphs = [
+    `The admissions team has requested the following supporting documents for ${childName}:`,
+    ...items.map((item, index) => `${index + 1}. ${item.label}${item.note ? ` — ${item.note}` : ''}`),
+    ...(String(generalNote || '').trim() && !items.some(item => item.note === String(generalNote).trim())
+      ? [`Additional instructions: ${String(generalNote).trim()}`]
+      : []),
+    'Please sign in to the Parent Admissions Portal, open this application and upload each requested file against its matching item. You can upload the files separately and return later to complete the checklist.',
+    'Accepted formats are PDF, JPG and PNG, up to 10 MB per file.',
+  ];
+
+  return notifyAdmissionParent(admission, {
+    subject: `Supporting documents requested (${items.length}) — Pebbles College`,
+    paragraphs,
+    ctaLabel: 'Upload requested documents',
+  });
+}
+
 async function notifyParentOfDocumentRequest(admission, request) {
   const label = documentLabel(request?.doc_type);
   const extra = String(request?.note || '').trim();
@@ -300,6 +329,7 @@ module.exports = {
   notifyParentOfAssessmentReschedule,
   notifyParentOfOnlineAssessmentDetails,
   notifyParentOfAssessmentOutcome,
+  notifyParentOfDocumentRequests,
   notifyParentOfDocumentRequest,
   notifyParentOfDocumentReview,
 };

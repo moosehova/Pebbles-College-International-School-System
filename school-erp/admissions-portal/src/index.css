@@ -2118,3 +2118,42 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
     padding: 0.8rem;
   }
 }
+
+
+.workflow-reschedule {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.9rem;
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.workflow-reschedule > .btn {
+  min-height: 44px;
+  width: fit-content;
+  padding: 0.65rem 1rem;
+}
+
+.workflow-reschedule .workflow-form {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.workflow-reschedule .workflow-form-actions {
+  flex-wrap: wrap;
+}
+
+.workflow-reschedule .workflow-form-actions .btn {
+  min-width: 190px;
+}
+
+@media (max-width: 680px) {
+  .workflow-reschedule > .btn {
+    width: 100%;
+  }
+
+  .workflow-reschedule .workflow-form-actions .btn {
+    width: 100%;
+  }
+}

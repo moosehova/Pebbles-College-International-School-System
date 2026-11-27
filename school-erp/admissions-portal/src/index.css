@@ -1709,3 +1709,32 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 
   .detail-sidebar { order: -1; }
 }
+
+
+/* ── Admissions enquiry premium form ─────────────────────────────── */
+.wizard-layout { max-width: 1120px; margin: 0 auto; padding: clamp(1.25rem, 3vw, 2.75rem); }
+.wizard-header { display:flex; align-items:center; gap:1.25rem; margin-bottom:1.5rem; }
+.wizard-title { font-family:var(--font-heading); font-size:clamp(1.45rem,2.5vw,2rem); letter-spacing:-.04em; }
+.wizard-card { max-width:900px; margin:0 auto; padding:clamp(1.25rem,3.5vw,2.75rem); background:linear-gradient(145deg,#fff 0%,#fbfdfc 100%); border:1px solid #e3ebe7; border-radius:20px; box-shadow:0 16px 44px rgba(15,43,36,.07),0 2px 8px rgba(15,43,36,.035); }
+.wizard-step-title { font-family:var(--font-heading); font-size:1.55rem; letter-spacing:-.035em; margin-bottom:.4rem; color:var(--color-primary-dark); }
+.step-desc { max-width:680px; color:var(--color-text-secondary); margin-bottom:2rem; }
+.wizard-card .doc-upload-title { display:flex; align-items:center; gap:.65rem; margin:2rem 0 1.15rem; padding-bottom:.75rem; border-bottom:1px solid #e8eeeb; color:var(--color-primary); font-family:var(--font-heading); font-size:1rem; font-weight:750; letter-spacing:-.015em; }
+.wizard-card .doc-upload-title:first-of-type { margin-top:0; }
+.wizard-card .form-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.15rem 1.35rem; }
+.wizard-card .form-group { min-width:0; margin-bottom:1.2rem; }
+.wizard-card .form-label { font-size:.82rem; font-weight:700; color:#263b35; margin-bottom:.45rem; }
+.wizard-card .req-mark { color:#b77932; }
+.wizard-card .form-control { width:100%; min-height:48px; padding:.7rem .9rem; border:1px solid #dbe5df; border-radius:10px; background:#fff; color:#172a24; outline:none; box-shadow:0 1px 2px rgba(16,40,31,.025); transition:border-color .18s,box-shadow .18s,background .18s; }
+.wizard-card .form-control:hover { border-color:#b8cbc0; }
+.wizard-card .form-control:focus { border-color:var(--color-primary); box-shadow:0 0 0 4px rgba(23,63,55,.10); background:#fff; }
+.wizard-card .form-control:disabled { background:#f3f6f4; color:#718078; cursor:not-allowed; }
+.wizard-card select.form-control { appearance:none; padding-right:2.8rem; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23576d63' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right .9rem center; }
+.wizard-card .form-hint { display:block; margin-top:.35rem; color:#7b8982; font-size:.76rem; }
+.wizard-card .form-hint--warning { color:#98621c; }
+.wizard-card .form-error { display:block; margin-top:.35rem; font-size:.78rem; color:var(--color-error); }
+.wizard-card .callout { border:1px solid #dce9df; border-radius:12px; padding:1.1rem 1.25rem; margin-top:1.5rem; background:linear-gradient(135deg,#f3f8f2,#f8faf7); color:#355348; }
+.wizard-card .callout ol { padding-left:1.25rem; margin:.6rem 0; }
+.wizard-card .callout li { padding:.15rem 0; }
+.wizard-card .wizard-nav { display:flex; justify-content:flex-end; margin-top:1.5rem; padding-top:1.25rem; border-top:1px solid #e8eeeb; }
+.wizard-card .wizard-nav .btn { width:auto; min-width:220px; height:50px; border-radius:11px; font-weight:700; box-shadow:0 5px 14px rgba(23,63,55,.14); }
+@media(max-width:640px) { .wizard-card .form-row { grid-template-columns:1fr; gap:0; } .wizard-header { flex-wrap:wrap; } .wizard-card .wizard-nav .btn { width:100%; } }

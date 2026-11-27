@@ -580,13 +580,6 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   // staff, create the assessment booking after the verified K300 payment.
   const activeDocumentRequests = documentRequests.filter(r => r.status !== 'cancelled')
   const documentRequestsComplete = activeDocumentRequests.length > 0 && activeDocumentRequests.every(r => r.status === 'fulfilled' && adm?.documents?.some(d => d.id === r.fulfilled_doc_id && d.review_status === 'approved'))
-  const stageOptions = STAGE_TRANSITIONS[adm?.stage] || []
-  const availableStages = isApproved
-    ? ['approved', 'enrolment_pending']
-    : [...new Set([adm?.stage, ...stageOptions].filter(Boolean))]
-      .filter(s => !(adm?.stage === 'documents_required' && s === 'decision_pending' && !documentRequestsComplete))
-  const nextStageOptions = availableStages.filter(stage => stage !== adm?.stage)
-  const stageGuidance = STAGE_CONFIG[adm?.stage]?.staffNextAction || STAGE_CONFIG[adm?.stage]?.parentAction || ''
   const flow = deriveAdmissionsFlow({
     admission: adm || {},
     payments,
@@ -594,6 +587,14 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     documents: adm?.documents || [],
     audience: 'staff',
   })
+  const stageOptions = STAGE_TRANSITIONS[adm?.stage] || []
+  const availableStages = isApproved
+    ? ['approved', 'enrolment_pending']
+    : [...new Set([adm?.stage, ...stageOptions].filter(Boolean))]
+      .filter(s => !(adm?.stage === 'documents_required' && s === 'decision_pending' && !documentRequestsComplete))
+      .filter(s => s !== 'assessment_completed' || flow.action.key === 'staff_mark_assessment_completed')
+  const nextStageOptions = availableStages.filter(stage => stage !== adm?.stage)
+  const stageGuidance = STAGE_CONFIG[adm?.stage]?.staffNextAction || STAGE_CONFIG[adm?.stage]?.parentAction || ''
   const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
   const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
   return (

@@ -64,12 +64,13 @@ router.get('/', async (req, res) => {
     let filter = '';
     if (academic_year_id) { params.push(academic_year_id); filter = ` AND c.academic_year_id=$${params.length}`; }
     const result = await pool.query(`
-      SELECT c.*, gl.name as grade_name, COUNT(DISTINCT e.id) as enrolled,
+      SELECT c.*, gl.name as grade_name, ay.name AS academic_year_name, COUNT(DISTINCT e.id) as enrolled,
              ft.first_name as form_teacher_first_name, ft.last_name as form_teacher_last_name
       FROM classes c JOIN grade_levels gl ON gl.id=c.grade_level_id
+      LEFT JOIN academic_years ay ON ay.id=c.academic_year_id AND ay.school_id=c.school_id
       LEFT JOIN enrollments e ON e.class_id=c.id AND e.status='active'
       LEFT JOIN staff ft ON ft.id = c.form_teacher_id
-      WHERE c.school_id=$1${filter} GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name ORDER BY gl.sort_order, c.name
+      WHERE c.school_id=$1${filter} GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name, ay.name ORDER BY gl.sort_order, c.name
     `, params);
     res.json(result.rows);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }

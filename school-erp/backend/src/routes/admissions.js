@@ -3,6 +3,7 @@ const { body, validationResult } = require('express-validator');
 const path = require('path');
 const fs = require('fs');
 const pool = require('../config/database');
+const { findAcademicYearForTarget } = require('../utils/admissionsAcademicYear');
 const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 const { generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/storage');
@@ -1205,8 +1206,25 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
     }
     const cls = classRes.rows[0];
 
-    // Resolve academic year
-    let academicYearId = reqYearId || null;
+    // Resolve the academic year. Admissions with a target intake year must use
+    // that year; never silently place a future-intake applicant into the current year.
+    const yearsRes = await client.query(
+      'SELECT id, name, is_current, start_date FROM academic_years WHERE school_id=$1 ORDER BY is_current DESC, start_date DESC',
+      [req.user.school_id]
+    );
+    const targetYear = admission.academic_year_target
+      ? findAcademicYearForTarget(yearsRes.rows, admission.academic_year_target)
+      : null;
+
+    if (admission.academic_year_target && !targetYear) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'No academic year is configured for the admission target intake (' +
+          admission.academic_year_target + '). Create that academic year before completing enrolment.',
+      });
+    }
+
+    let academicYearId = reqYearId || targetYear?.id || null;
     if (academicYearId) {
       const ayRes = await client.query(
         'SELECT id FROM academic_years WHERE id=$1 AND school_id=$2',
@@ -1215,6 +1233,13 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
       if (!ayRes.rows[0]) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'Academic year not found or does not belong to this school.' });
+      }
+      if (targetYear && academicYearId !== targetYear.id) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: 'The selected academic year does not match the admission target intake (' +
+            admission.academic_year_target + ').',
+        });
       }
     } else {
       const ayRes = await client.query(

@@ -586,6 +586,10 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const isApproved = adm?.status === 'approved'
   const isEnrolmentPending = adm?.stage === 'enrolment_pending'
   const isPending = adm?.status === 'pending'
+  const targetIntakeYear = String(adm?.academic_year_target || '').match(/(?:19|20|21)\d{2}/)?.[0] || ''
+  const enrolmentClasses = targetIntakeYear
+    ? classes.filter(c => !c.academic_year_id || String(c.academic_year_name || '').includes(targetIntakeYear))
+    : classes
 
   // Keep the dropdown in the application's actual sequence. Parents, not
   // staff, create the assessment booking after the verified K300 payment.
@@ -1100,10 +1104,27 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                     Registration payment {registrationPaymentVerified ? 'verified' : 'awaiting verification'}
                   </div>
                   <select className="form-control" value={enrolClassId} onChange={e => setEnrolClassId(e.target.value)} style={{ marginBottom: 10 }}>
-                    <option value="">Select a class…</option>
-                    {classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.grade_name ? ` — ${c.grade_name}` : ''}</option>)}
+                    <option value="">
+                      {enrolmentClasses.length
+                        ? 'Select a class…'
+                        : targetIntakeYear
+                          ? 'No classes configured for ' + targetIntakeYear + ' intake'
+                          : 'No classes configured'}
+                    </option>
+                    {enrolmentClasses.map(c => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}{c.grade_name ? ` — ${c.grade_name}` : ''}{c.academic_year_name ? ` (${c.academic_year_name})` : ''}
+                      </option>
+                    ))}
                   </select>
-                  <button className="btn btn-primary" disabled={!enrolClassId || enrolling || !registrationPaymentVerified} onClick={handleEnrol}>
+                  {!enrolmentClasses.length && (
+                    <div role="status" style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>
+                      {targetIntakeYear
+                        ? 'There are no class sections configured for the ' + targetIntakeYear + ' intake. Set up that academic year and its class sections before enrolling.'
+                        : 'There are no class sections configured for this school. Add classes in Academics before enrolling.'}
+                    </div>
+                  )}
+                  <button className="btn btn-primary" disabled={!enrolmentClasses.length || !enrolClassId || enrolling || !registrationPaymentVerified} onClick={handleEnrol}>
                     {enrolling ? 'Enrolling…' : !registrationPaymentVerified ? 'Awaiting K1,000 verification' : 'Enrol Student'}
                   </button>
                 </div>

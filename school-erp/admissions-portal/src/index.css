@@ -1926,3 +1926,30 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
     width: 100%;
   }
 }
+
+
+.workflow-appointment-summary {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.9rem 1rem;
+  margin-top: 0.85rem;
+  background: #f4f8f5;
+  border: 1px solid #dce9e0;
+  border-radius: 10px;
+}
+
+.workflow-appointment-summary .detail-row {
+  align-items: center;
+  padding: 0.45rem 0;
+}
+
+.workflow-appointment-summary .detail-lbl {
+  width: 130px;
+  font-size: 0.8rem;
+}
+
+.workflow-appointment-summary .detail-val {
+  font-size: 0.85rem;
+  color: var(--color-primary-dark);
+}
+

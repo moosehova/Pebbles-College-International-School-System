@@ -230,7 +230,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const [adm, setAdm] = useState(null)
   const [payments, setPayments] = useState([])
   const [documentRequests, setDocumentRequests] = useState([])
-  const [documentType, setDocumentType] = useState('birth_certificate')
+  const [selectedDocumentTypes, setSelectedDocumentTypes] = useState([])
   const [documentNote, setDocumentNote] = useState('')
   const [documentRequestBusy, setDocumentRequestBusy] = useState(false)
   const [documentReviewingId, setDocumentReviewingId] = useState(null)
@@ -325,21 +325,31 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   const handleRequestDocument = async () => {
     if (documentRequestBusy) return
+    if (!selectedDocumentTypes.length) {
+      toast.error('Select at least one document to request')
+      return
+    }
     setDocumentRequestBusy(true)
     try {
       const r = await api.post(`/admissions/${admissionId}/document-requests`, {
-        doc_type: documentType,
+        doc_types: selectedDocumentTypes,
         note: documentNote.trim() || undefined,
       })
-      toast.success(`${DOC_TYPE_LABELS[documentType]} requested`)
-      if (r.data.parent_notification?.status === 'sent') toast.success('Parent notified by email')
-      else if (r.data.parent_notification?.status === 'failed') toast.error(`Request saved, but email failed: ${r.data.parent_notification.reason}`)
-      else if (r.data.parent_notification?.status === 'not_configured') toast.error('Request saved, but the email provider is not configured')
+      const count = r.data.requested_count || r.data.requests?.length || selectedDocumentTypes.length
+      toast.success(`${count} document request${count === 1 ? '' : 's'} created`)
+      if (r.data.parent_notification?.status === 'sent') {
+        toast.success('One combined email sent to the parent')
+      } else if (r.data.parent_notification?.status === 'failed') {
+        toast.error(`Requests saved, but email failed: ${r.data.parent_notification.reason}`)
+      } else if (r.data.parent_notification?.status === 'not_configured') {
+        toast.error('Requests saved, but the email provider is not configured')
+      }
+      setSelectedDocumentTypes([])
       setDocumentNote('')
       await load()
       onUpdated?.()
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Could not request document')
+      toast.error(err.response?.data?.error || 'Could not create document requests')
     } finally {
       setDocumentRequestBusy(false)
     }
@@ -595,6 +605,15 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       .filter(s => !(adm?.stage === 'documents_required' && s === 'decision_pending' && !documentRequestsComplete))
       .filter(s => s !== 'assessment_completed' || flow.action.key === 'staff_mark_assessment_completed')
   const nextStageOptions = availableStages.filter(stage => stage !== adm?.stage)
+  const openDocumentTypes = new Set(documentRequests.filter(request => request.status === 'open').map(request => request.doc_type))
+  const availableDocumentTypes = Object.entries(DOC_TYPE_LABELS).filter(([type]) => !openDocumentTypes.has(type))
+  const allAvailableDocumentsSelected = availableDocumentTypes.length > 0 && availableDocumentTypes.every(([type]) => selectedDocumentTypes.includes(type))
+  const toggleDocumentType = type => setSelectedDocumentTypes(current =>
+    current.includes(type) ? current.filter(value => value !== type) : [...current, type]
+  )
+  const toggleAllAvailableDocuments = () => setSelectedDocumentTypes(
+    allAvailableDocumentsSelected ? [] : availableDocumentTypes.map(([type]) => type)
+  )
   const stageGuidance = STAGE_CONFIG[adm?.stage]?.staffNextAction || STAGE_CONFIG[adm?.stage]?.parentAction || ''
   const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
   const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
@@ -846,16 +865,56 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
               {adm.stage === 'documents_required' && (
                 <Section icon={FileText} title="Request Supporting Documents">
                   <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 12 }}>
-                    This section is available only after the applicant has passed the assessment. Each request appears in the parent's portal and triggers an email.
+                    Select all documents the parent needs. Each selection becomes its own upload checklist item, but the parent receives one combined email for this batch.
                   </p>
-                  <label className="form-label">Document type</label>
-                  <select className="form-control" value={documentType} onChange={e => setDocumentType(e.target.value)} style={{ marginBottom: 8 }}>
-                    {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                    <strong style={{ fontSize: 12, color: 'var(--ink)' }}>
+                      {selectedDocumentTypes.length} selected
+                    </strong>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={toggleAllAvailableDocuments}
+                      disabled={!availableDocumentTypes.length || documentRequestBusy}
+                    >
+                      {allAvailableDocumentsSelected ? 'Clear selection' : 'Select all available'}
+                    </button>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginBottom: 14 }}>
+                    {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => {
+                      const alreadyOpen = openDocumentTypes.has(value)
+                      const selected = selectedDocumentTypes.includes(value)
+                      return (
+                        <label
+                          key={value}
+                          style={{
+                            display: 'flex', alignItems: 'center', gap: 9,
+                            padding: '10px 11px', minWidth: 0,
+                            border: `1px solid ${selected ? 'var(--accent)' : 'var(--border)'}`,
+                            borderRadius: 8,
+                            background: selected ? 'var(--accent-soft, #eef3ff)' : 'var(--surface)',
+                            cursor: alreadyOpen || documentRequestBusy ? 'not-allowed' : 'pointer',
+                            opacity: alreadyOpen ? 0.6 : 1,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            disabled={alreadyOpen || documentRequestBusy}
+                            onChange={() => toggleDocumentType(value)}
+                          />
+                          <span style={{ minWidth: 0, flex: 1, fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>{label}</span>
+                          {alreadyOpen && <span className="badge badge-gray" style={{ flexShrink: 0, fontSize: 9 }}>Already open</span>}
+                        </label>
+                      )
+                    })}
+                  </div>
                   <label className="form-label">Instructions for parent (optional)</label>
-                  <textarea className="form-control" rows={2} value={documentNote} onChange={e => setDocumentNote(e.target.value)} placeholder="For example: Upload a clear copy of the original document." style={{ marginBottom: 8 }} />
-                  <button className="btn btn-primary btn-sm" disabled={documentRequestBusy} onClick={handleRequestDocument}>
-                    {documentRequestBusy ? 'Sending request…' : 'Request document'}
+                  <textarea className="form-control" rows={2} value={documentNote} onChange={e => setDocumentNote(e.target.value)} placeholder="For example: Upload clear, readable copies of all requested documents." style={{ marginBottom: 10 }} />
+                  <button className="btn btn-primary btn-sm" disabled={documentRequestBusy || !selectedDocumentTypes.length} onClick={handleRequestDocument}>
+                    {documentRequestBusy
+                      ? 'Creating requests and sending one email…'
+                      : `Send one email for ${selectedDocumentTypes.length || 'selected'} document${selectedDocumentTypes.length === 1 ? '' : 's'}`}
                   </button>
                 </Section>
               )}

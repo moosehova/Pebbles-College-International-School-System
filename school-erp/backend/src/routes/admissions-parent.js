@@ -14,7 +14,7 @@ const pool = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const { savePrivateFile, generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/storage');
 const { sendMail } = require('../utils/mailer');
-const { notifyParentOfAssessmentBooking } = require('../utils/admissionsNotifications');
+const { notifyParentOfAssessmentBooking, notifyParentOfAssessmentReschedule } = require('../utils/admissionsNotifications');
 const { ADMISSION_DOC_TYPES } = require('../utils/docTypes');
 const { isValidAssessmentTime } = require('../utils/assessmentBooking');
 
@@ -859,6 +859,138 @@ router.post('/:id/assessment-booking', [
     console.error('[admissions-parent POST assessment-booking]', err);
     res.status(500).json({ error: 'Server error' });
   } finally { client.release(); }
+});
+
+
+// Parents may reschedule their own active assessment only before the currently
+// booked appointment starts. The existing appointment row is updated so the
+// staff and parent portals continue to reference one shared booking.
+router.patch('/:id/assessment-booking/:assessmentId', [
+  body('scheduled_date').isISO8601().withMessage('Choose a valid assessment date'),
+  body('scheduled_time').custom(isValidAssessmentTime).withMessage('Choose a valid assessment time (24-hour HH:mm).'),
+  body('delivery_mode').isIn(['in_person', 'online']).withMessage('Choose an in-person or online assessment.'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const owned = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND parent_user_id=$2 AND school_id=$3 FOR UPDATE',
+      [req.params.id, req.user.id, req.user.school_id]
+    );
+    const admission = owned.rows[0];
+    if (!admission) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Application not found.' });
+    }
+    if (admission.stage !== 'assessment_scheduled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This assessment can no longer be rescheduled through the parent portal.' });
+    }
+
+    const currentResult = await client.query(
+      `SELECT *,
+         (((scheduled_date + COALESCE(scheduled_time, TIME '00:00')) AT TIME ZONE 'Africa/Lusaka') > NOW()) AS reschedule_open
+       FROM admission_assessments
+       WHERE id=$1 AND admission_id=$2 AND school_id=$3
+         AND attendance IS DISTINCT FROM 'cancelled'
+       FOR UPDATE`,
+      [req.params.assessmentId, admission.id, req.user.school_id]
+    );
+    const current = currentResult.rows[0];
+    if (!current) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Active assessment booking not found.' });
+    }
+    if (!current.reschedule_open) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'The rescheduling window has closed because the booked assessment time has arrived. Please contact the school for assistance.',
+      });
+    }
+
+    const date = req.body.scheduled_date;
+    const time = req.body.scheduled_time;
+    const deliveryMode = req.body.delivery_mode;
+    const futureSlot = await client.query(
+      `SELECT (($1::date + $2::time) AT TIME ZONE 'Africa/Lusaka') > NOW() AS is_future`,
+      [date, time]
+    );
+    if (!futureSlot.rows[0]?.is_future) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Choose a future assessment date and time in Zambia.' });
+    }
+
+    const occupied = await client.query(
+      `SELECT id FROM admission_assessments
+       WHERE school_id=$1 AND scheduled_date=$2::date AND scheduled_time=$3::time
+         AND attendance IS DISTINCT FROM 'cancelled'
+         AND id <> $4
+       LIMIT 1`,
+      [req.user.school_id, date, time, current.id]
+    );
+    if (occupied.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'That assessment time is already booked. Please choose another date or time.' });
+    }
+
+    const location = deliveryMode === 'online'
+      ? 'Online assessment'
+      : 'Pebbles College International School';
+    const updatedResult = await client.query(
+      `UPDATE admission_assessments
+       SET scheduled_date=$1::date,
+           scheduled_time=$2::time,
+           delivery_mode=$3,
+           location=$4,
+           meeting_url=NULL,
+           meeting_instructions=NULL,
+           attendance='scheduled',
+           outcome=NULL,
+           updated_by=NULL,
+           updated_at=NOW()
+       WHERE id=$5 AND admission_id=$6 AND school_id=$7
+       RETURNING id, scheduled_date, scheduled_time, location, delivery_mode,
+                 meeting_url, meeting_instructions, attendance, outcome, updated_at`,
+      [date, time, deliveryMode, location, current.id, admission.id, req.user.school_id]
+    );
+    const updated = updatedResult.rows[0];
+
+    await logActivity(client, {
+      schoolId: req.user.school_id,
+      admissionId: admission.id,
+      action: 'assessment_rescheduled',
+      actorId: req.user.id,
+      actorRole: 'parent',
+      note: `Assessment rescheduled from ${String(current.scheduled_date).slice(0, 10)} at ${String(current.scheduled_time || '').slice(0, 5)} to ${date} at ${time}.`,
+      metadata: {
+        assessment_id: current.id,
+        previous: {
+          scheduled_date: current.scheduled_date,
+          scheduled_time: current.scheduled_time,
+          delivery_mode: current.delivery_mode || 'in_person',
+        },
+        updated: {
+          scheduled_date: date,
+          scheduled_time: time,
+          delivery_mode: deliveryMode,
+        },
+        previous_online_link_cleared: Boolean(current.meeting_url),
+      },
+    });
+
+    await client.query('COMMIT');
+    const parent_notification = await notifyParentOfAssessmentReschedule(admission, current, updated);
+    return res.json({ ...updated, parent_notification });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions-parent PATCH assessment reschedule]', err);
+    return res.status(500).json({ error: 'Could not reschedule this assessment. Please try again.' });
+  } finally {
+    client.release();
+  }
 });
 
 module.exports = router;

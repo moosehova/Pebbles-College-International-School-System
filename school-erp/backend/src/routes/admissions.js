@@ -393,6 +393,12 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'The K300 assessment fee must be verified before an admission decision can be approved.' });
       }
+      if (class_id) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          error: 'Approve the application without a class assignment first. Class placement is available only after the K1,000 registration fee has been verified.',
+        });
+      }
     }
 
     // Enrolled admissions are terminal — no status changes permitted.

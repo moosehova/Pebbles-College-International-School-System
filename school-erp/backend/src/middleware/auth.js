@@ -114,8 +114,14 @@ const authenticate = async (req, res, next) => {
     // If a password reset has occurred after this token was issued, reject it.
     // decoded.iat is in epoch seconds; tokens_valid_after is a Date object.
     const tva = result.rows[0].tokens_valid_after;
-    if (tva && decoded.iat < Math.floor(tva.getTime() / 1000)) {
-      return res.status(401).json({ error: 'Session invalidated — please log in again.' });
+    if (tva) {
+      // tokens_valid_after is a VARCHAR in the deployed schema, so node-postgres
+      // returns it as a string rather than a Date. Parse both Date and string
+      // representations before comparing with JWT iat (epoch seconds).
+      const tvaMs = tva instanceof Date ? tva.getTime() : Date.parse(String(tva));
+      if (!Number.isFinite(tvaMs) || decoded.iat < Math.floor(tvaMs / 1000)) {
+        return res.status(401).json({ error: 'Session invalidated — please log in again.' });
+      }
     }
 
     if (!isBearer && !SAFE_METHODS.includes(req.method)) {

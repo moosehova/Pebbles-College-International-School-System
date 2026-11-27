@@ -26,7 +26,10 @@ function buildDocumentRequestNotification(admission, requests, generalNote = '')
   const childName = `${admission?.first_name || 'your child'} ${admission?.last_name || ''}`.trim();
   const paragraphs = [
     `The admissions team has requested the following supporting documents for ${childName}:`,
-    ...items.map((item, index) => `${index + 1}. ${item.label}${item.note ? ` — ${item.note}` : ''}`),
+    ...items.map((item, index) => `${index + 1}. ${item.label}`),
+    ...[...new Set(items.map(item => item.note).filter(Boolean))]
+      .filter(note => note !== String(generalNote || '').trim())
+      .map(note => `School instructions: ${note}`),
     ...(String(generalNote || '').trim() && !items.some(item => item.note === String(generalNote).trim())
       ? [`Additional instructions: ${String(generalNote).trim()}`]
       : []),

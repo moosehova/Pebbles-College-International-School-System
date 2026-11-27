@@ -181,6 +181,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       toast.success(verification_status === 'verified' ? 'Payment verified' : 'Payment rejected')
       if (parentStatus === 'sent') toast.success('Parent notified by email')
       else if (parentStatus === 'failed') toast.error(`Payment saved, but parent email failed: ${response.data.parent_notification.reason}`)
+      else if (parentStatus === 'not_configured') toast.error('Payment saved, but the email provider is not configured')
       await load()
       onUpdated?.()
     } catch (err) {
@@ -200,6 +201,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
         toast.error(`Stage saved, but parent email failed: ${response.data.parent_notification.reason}`)
       } else if (response.data.parent_notification?.status === 'skipped') {
         toast.error('Stage saved, but no parent email address is recorded')
+      } else if (response.data.parent_notification?.status === 'not_configured') {
+        toast.error('Stage saved, but the email provider is not configured')
       }
       setStageNote('')
       await load()
@@ -222,6 +225,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       toast.success(r.data.student ? `Student record created: ${r.data.student?.student_number || r.data.student_number}` : 'Application approved')
       if (r.data.parent_notification?.status === 'sent') toast.success('Parent emailed: K1,000 registration fee is now due')
       else if (r.data.parent_notification?.status === 'failed') toast.error(`Approved, but parent email failed: ${r.data.parent_notification.reason}`)
+      else if (r.data.parent_notification?.status === 'not_configured') toast.error('Approved, but the email provider is not configured')
       await load()
       onUpdated?.()
     } catch (err) {
@@ -237,6 +241,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       toast.success('Application rejected')
       if (r.data.parent_notification?.status === 'sent') toast.success('Parent notified by email')
       else if (r.data.parent_notification?.status === 'failed') toast.error(`Application rejected, but parent email failed: ${r.data.parent_notification.reason}`)
+      else if (r.data.parent_notification?.status === 'not_configured') toast.error('Application rejected, but the email provider is not configured')
       await load()
       onUpdated?.()
     } catch (err) {

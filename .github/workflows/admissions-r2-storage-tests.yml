@@ -1,4 +1,4 @@
-name: Admissions R2 storage tests
+name: Admissions storage and intake-year tests
 
 on:
   push:
@@ -8,19 +8,29 @@ on:
       - ".github/workflows/admissions-r2-storage-tests.yml"
       - "school-erp/backend/src/utils/storage.js"
       - "school-erp/backend/src/routes/health.js"
+      - "school-erp/backend/src/routes/admissions.js"
+      - "school-erp/backend/src/routes/classes.js"
+      - "school-erp/backend/src/utils/admissionsAcademicYear.js"
       - "school-erp/backend/tests/storage-r2.test.js"
+      - "school-erp/backend/tests/admissions-academic-year.test.js"
+      - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
   pull_request:
     paths:
       - ".github/workflows/admissions-r2-storage-tests.yml"
       - "school-erp/backend/src/utils/storage.js"
       - "school-erp/backend/src/routes/health.js"
+      - "school-erp/backend/src/routes/admissions.js"
+      - "school-erp/backend/src/routes/classes.js"
+      - "school-erp/backend/src/utils/admissionsAcademicYear.js"
       - "school-erp/backend/tests/storage-r2.test.js"
+      - "school-erp/backend/tests/admissions-academic-year.test.js"
+      - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
 
 permissions:
   contents: read
 
 jobs:
-  r2-storage:
+  admissions-storage-and-year:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -32,5 +42,5 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Test private R2 storage adapter
-        run: node --test tests/storage-r2.test.js
+      - name: Test private R2 and admission target-year selection
+        run: node --test tests/storage-r2.test.js tests/admissions-academic-year.test.js

@@ -775,7 +775,9 @@ router.post('/:id/payments', [
 
 router.post('/:id/assessment-booking', [
   body('scheduled_date').isISO8601().withMessage('Choose a valid assessment date'),
-  body('scheduled_time').matches(/^([01]\\d|2[0-3]):[0-5]\\d$/).withMessage('Choose a valid assessment time'),
+  // HTML time inputs submit 24-hour HH:mm values. A doubled backslash here
+  // would match a literal "\\d" and reject every normal time value.
+  body('scheduled_time').matches(/^([01]\d|2[0-3]):[0-5]\d$/).withMessage('Choose a valid assessment time (24-hour HH:mm).'),
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
@@ -814,10 +816,15 @@ router.post('/:id/assessment-booking', [
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'That assessment time is no longer available. Please choose another time.' });
     }
-    const today = await client.query("SELECT ($1::date >= CURRENT_DATE) AS valid_date", [date]);
-    if (!today.rows[0]?.valid_date) {
+    // Interpret the chosen appointment in the school's local timezone.
+    // Comparing the full timestamp prevents bookings for earlier times today.
+    const futureSlot = await client.query(
+      `SELECT (($1::date + $2::time) AT TIME ZONE 'Africa/Lusaka') > NOW() AS is_future`,
+      [date, time]
+    );
+    if (!futureSlot.rows[0]?.is_future) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Assessment date must be today or a future date.' });
+      return res.status(400).json({ error: 'Choose a future assessment date and time. Past times cannot be booked.' });
     }
     const booking = await client.query(
       `INSERT INTO admission_assessments

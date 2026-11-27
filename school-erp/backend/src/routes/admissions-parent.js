@@ -619,4 +619,82 @@ router.get('/:id/activity', async (req, res) => {
   }
 });
 
+
+// ── Manual fee payments: parents can submit payment details, never verify ──
+router.get('/:id/payments', async (req, res) => {
+  try {
+    const owned = await pool.query(
+      'SELECT id FROM admissions WHERE id=$1 AND parent_user_id=$2 AND school_id=$3',
+      [req.params.id, req.user.id, req.user.school_id]
+    );
+    if (!owned.rows[0]) return res.status(404).json({ error: 'Application not found' });
+    const r = await pool.query(
+      `SELECT id, fee_type, amount_due, amount_paid, currency, payment_method,
+              transaction_reference, paid_at, receipt_number, verification_status,
+              rejection_reason, created_at
+       FROM admission_fee_payments
+       WHERE admission_id=$1 AND school_id=$2
+       ORDER BY created_at DESC`,
+      [req.params.id, req.user.school_id]
+    );
+    res.json(r.rows);
+  } catch (err) {
+    console.error('[admissions-parent GET payments]', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.post('/:id/payments', [
+  body('fee_type').isIn(['assessment','registration']),
+  body('payment_method').isIn(['cash','airtel_money','mtn_momo','zamtel_kwacha','bank_transfer','other']),
+  body('transaction_reference').optional({ nullable: true }).trim().isLength({ max: 120 }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const owned = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND parent_user_id=$2 AND school_id=$3 FOR UPDATE',
+      [req.params.id, req.user.id, req.user.school_id]
+    );
+    const admission = owned.rows[0];
+    if (!admission) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Application not found' }); }
+    const feeType = req.body.fee_type;
+    const allowed = feeType === 'assessment'
+      ? ['assessment_invited','assessment_scheduled']
+      : ['approved','registration_pending','enrolment_pending'];
+    if (!allowed.includes(admission.stage)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: feeType === 'assessment'
+        ? 'The school must invite you to an assessment before recording this payment.'
+        : 'Registration payment is available only after the school approves the assessment.' });
+    }
+    const existing = await client.query(
+      `SELECT id FROM admission_fee_payments
+       WHERE admission_id=$1 AND fee_type=$2 AND verification_status='verified'`,
+      [admission.id, feeType]
+    );
+    if (existing.rows[0]) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'This fee has already been verified.' }); }
+    const amount = feeType === 'assessment' ? 300 : 1000;
+    const r = await client.query(
+      `INSERT INTO admission_fee_payments
+       (school_id, admission_id, fee_type, amount_due, amount_paid, payment_method,
+        transaction_reference, paid_at, receipt_number, recorded_by, notes)
+       VALUES ($1,$2,$3,$4,$4,$5,$6,COALESCE($7,NOW()),$8,$9,$10)
+       RETURNING id, fee_type, amount_due, amount_paid, currency, payment_method,
+                 transaction_reference, paid_at, receipt_number, verification_status, created_at`,
+      [req.user.school_id, admission.id, feeType, amount, req.body.payment_method,
+       req.body.transaction_reference || null, req.body.paid_at || null,
+       req.body.receipt_number || null, req.user.id, req.body.notes || null]
+    );
+    await client.query('COMMIT');
+    res.status(201).json(r.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions-parent POST payments]', err);
+    res.status(500).json({ error: 'Server error' });
+  } finally { client.release(); }
+});
+
 module.exports = router;

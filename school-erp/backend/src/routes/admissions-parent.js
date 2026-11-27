@@ -680,7 +680,8 @@ router.get('/:id/activity', async (req, res) => {
            'rejected',
            'waitlisted',
            'stage_changed_to_documents_required',
-           'stage_changed_to_assessment_scheduled'
+           'stage_changed_to_assessment_scheduled',
+           'assessment_rescheduled'
          )
        ORDER BY a.created_at ASC`,
       [req.params.id]

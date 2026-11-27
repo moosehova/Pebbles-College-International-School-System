@@ -123,7 +123,7 @@ router.get('/classes', async (req, res) => {
   try {
     const response = await fetch(`${base}/api/public/admissions-classes`, {
       method: 'GET',
-      headers: { 'x-admissions-catalog-key': key, accept: 'application/json' },
+      headers: { 'x-admissions-catalog-key': key, 'x-vercel-protection-bypass': process.env.SCHOOL_CATALOG_VERCEL_BYPASS_SECRET || '', accept: 'application/json' },
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) {

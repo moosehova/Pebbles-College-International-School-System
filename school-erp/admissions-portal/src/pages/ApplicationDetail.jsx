@@ -242,6 +242,8 @@ export default function ApplicationDetail() {
     return <Navigate to={`/applications/${id}/edit`} replace />
   }
 
+  const latestDocumentForRequest = request => docs.find(doc => doc.doc_type === request.doc_type) || null
+
   const submittedDate = app.submitted_at
     ? new Date(app.submitted_at).toLocaleDateString('en-ZM', {
         day: 'numeric', month: 'long', year: 'numeric',
@@ -304,15 +306,27 @@ export default function ApplicationDetail() {
                 <div className="callout callout--info">
                   The assessment has been passed. The school is preparing the document checklist. Your requested documents will appear here when they are ready.
                 </div>
-              ) : docRequests.map(request => (
+              ) : docRequests.map(request => {
+                const latestDoc = latestDocumentForRequest(request)
+                const statusLabel = request.status === 'fulfilled'
+                  ? (latestDoc?.review_status === 'approved' ? 'Approved' : 'Received · Awaiting review')
+                  : request.status === 'cancelled'
+                    ? 'Cancelled'
+                    : latestDoc?.review_status === 'rejected' ? 'Replacement required' : 'Required'
+                return (
                 <div key={request.id} className="detail-status-card" style={{ marginBottom: 12 }}>
                   <div className="detail-row">
                     <span className="detail-lbl">{DOC_TYPE_LABELS[request.doc_type] || request.doc_type}</span>
                     <strong className="detail-val">
-                      {request.status === 'fulfilled' ? 'Received' : request.status === 'cancelled' ? 'Cancelled' : 'Required'}
+                      {statusLabel}
                     </strong>
                   </div>
                   {request.note && <p>{request.note}</p>}
+                  {request.status === 'open' && latestDoc?.review_status === 'rejected' && latestDoc.review_note && (
+                    <div className="callout callout--error" role="status">
+                      School feedback: {latestDoc.review_note}
+                    </div>
+                  )}
                   {request.status === 'open' && (
                     <div>
                       <label className="form-label" htmlFor={`document-${request.id}`}>Choose document</label>
@@ -341,7 +355,8 @@ export default function ApplicationDetail() {
                     </div>
                   )}
                 </div>
-              ))}
+                )
+              })}
             </DetailSection>
           )}
 
@@ -349,13 +364,15 @@ export default function ApplicationDetail() {
             <DetailSection title="Supporting Documents">
               <table className="doc-table">
                 <thead>
-                  <tr><th>Type</th><th>Filename</th><th></th></tr>
+                  <tr><th>Type</th><th>Filename</th><th>Review status</th><th>School feedback</th><th></th></tr>
                 </thead>
                 <tbody>
                   {docs.map(doc => (
                     <tr key={doc.id}>
                       <td>{DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type}</td>
                       <td className="doc-filename">{doc.original_filename}</td>
+                      <td>{doc.review_status === 'approved' ? 'Approved' : doc.review_status === 'rejected' ? 'Replacement required' : 'Awaiting school review'}</td>
+                      <td>{doc.review_note || '—'}</td>
                       <td>
                         <button className="btn-link" onClick={() => handleDownload(doc)}>
                           Download

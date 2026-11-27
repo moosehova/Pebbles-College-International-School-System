@@ -1,71 +1,38 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { X, ChevronRight, FileText, User, BookOpen, School, Clock, MessageSquare, UserCheck, Wallet } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
+import ADMISSIONS_WORKFLOW from '../../../../shared/admissions-workflow.json'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const STAGE_LABELS = {
-  enquiry:              'Enquiry Received',
-  submitted:            'Submitted',
-  under_review:         'Under Review',
-  documents_required:   'Documents Requested',
-  assessment_invited:   'Assessment Invited',
-  assessment_scheduled: 'Assessment Scheduled',
-  assessment_completed: 'Assessment Result Pending',
-  decision_pending:     'Decision Pending',
-  approved:             'Approved',
-  registration_pending: 'Registration Pending',
-  enrolment_pending:    'Registration Pending',
-  enrolled:             'Enrolled',
-  rejected:             'Rejected',
-  waitlisted:           'Waitlisted',
-}
-
+const STAGE_CONFIG = ADMISSIONS_WORKFLOW.stages
+const STAGE_LABELS = Object.fromEntries(
+  Object.entries(STAGE_CONFIG).map(([key, config]) => [key, config.label])
+)
 const STAGE_COLORS = {
-  enquiry:              'badge-blue',
-  submitted:            'badge-gray',
-  under_review:         'badge-blue',
-  documents_required:   'badge-amber',
-  assessment_invited:   'badge-amber',
-  assessment_scheduled: 'badge-blue',
-  assessment_completed: 'badge-blue',
-  decision_pending:     'badge-amber',
-  approved:             'badge-green',
-  registration_pending: 'badge-amber',
-  enrolment_pending:    'badge-amber',
-  enrolled:             'badge-green',
-  rejected:             'badge-red',
-  waitlisted:           'badge-blue',
+  neutral: 'badge-gray',
+  info: 'badge-blue',
+  warning: 'badge-amber',
+  success: 'badge-green',
+  error: 'badge-red',
 }
 
-const STATUS_COLORS = {
-  pending:    'badge-amber',
-  approved:   'badge-green',
-  rejected:   'badge-red',
-  waitlisted: 'badge-blue',
-}
-
-// Only show valid next steps for the current workflow stage. Assessment
-// scheduling is triggered by the parent after the K300 payment is verified.
+// Parent payment and booking actions advance their own stages on the shared
+// admissions record. Staff can perform only the explicitly allowed transitions.
 const STAGE_TRANSITIONS = {
   enquiry:              ['under_review', 'assessment_invited'],
   submitted:            ['under_review', 'assessment_invited'],
   pending:              ['under_review', 'assessment_invited'],
   under_review:         ['assessment_invited'],
-  documents_required:   ['decision_pending'],
   assessment_invited:   [],
   assessment_scheduled: ['assessment_completed'],
   assessment_completed: [],
+  documents_required:   ['decision_pending'],
   decision_pending:     [],
 }
-
-const ENQUIRY_REVIEW_STAGES = new Set(['enquiry', 'submitted', 'pending', 'under_review'])
-const DOCUMENT_STAGES = new Set(['documents_required'])
-const ASSESSMENT_STAGES = new Set(['assessment_invited', 'assessment_scheduled', 'assessment_completed'])
-const DECISION_STAGES = new Set(['decision_pending'])
 
 const DOC_TYPE_LABELS = {
   birth_certificate: 'Birth Certificate',
@@ -117,6 +84,44 @@ function Field({ label, value }) {
   )
 }
 
+function WorkflowProgress({ stage }) {
+  const currentIndex = ADMISSIONS_WORKFLOW.progressSteps.findIndex(step => step.stages.includes(stage))
+  const terminal = ['rejected', 'waitlisted'].includes(stage)
+  return (
+    <div
+      aria-label={`Admissions progress: ${STAGE_CONFIG[stage]?.label || stage}`}
+      style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '12px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg)' }}
+    >
+      {ADMISSIONS_WORKFLOW.progressSteps.map((step, index) => {
+        const complete = currentIndex >= 0 && index < currentIndex
+        const active = index === currentIndex
+        return (
+          <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <span style={{
+              width: 21, height: 21, borderRadius: '50%', flexShrink: 0,
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 11, fontWeight: 700,
+              background: complete ? 'var(--success, #16a34a)' : active ? 'var(--accent)' : 'var(--border)',
+              color: complete || active ? '#fff' : 'var(--muted)',
+            }}>{complete ? '✓' : index + 1}</span>
+            <span style={{
+              fontSize: 11, lineHeight: 1.2, minWidth: 0,
+              fontWeight: active ? 700 : 500,
+              color: active ? 'var(--ink)' : 'var(--muted)',
+              overflowWrap: 'anywhere',
+            }}>{step.label}</span>
+          </div>
+        )
+      })}
+      {terminal && (
+        <div style={{ gridColumn: '1 / -1', fontSize: 11, color: 'var(--muted)' }}>
+          This application has reached a closed outcome: {STAGE_CONFIG[stage]?.label || stage}.
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Section({ icon: Icon, title, children }) {
   return (
     <div style={{ marginBottom: 24 }}>
@@ -163,8 +168,10 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   // Approval
   const [approving, setApproving] = useState(false)
 
-  const load = async () => {
-    setLoading(true)
+  const stageSelectionDirty = useRef(false)
+
+  const load = async ({ silent = false, preserveStageSelection = false } = {}) => {
+    if (!silent) setLoading(true)
     try {
       const [r, pay, requests] = await Promise.all([
         api.get(`/admissions/${admissionId}`),
@@ -172,17 +179,32 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
         api.get(`/admissions/${admissionId}/document-requests`).catch(() => ({ data: [] })),
       ])
       setAdm(r.data)
-      setTargetStage(r.data.stage)
+      if (!preserveStageSelection || !stageSelectionDirty.current) {
+        setTargetStage(r.data.stage)
+        stageSelectionDirty.current = false
+      }
       setPayments(pay.data || [])
       setDocumentRequests(requests.data || [])
     } catch {
-      toast.error('Could not load application')
+      if (!silent) toast.error('Could not load application')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
-  useEffect(() => { if (admissionId) load() }, [admissionId])
+  useEffect(() => {
+    if (!admissionId) return
+    load()
+    const refresh = () => {
+      if (document.visibilityState === 'visible') load({ silent: true, preserveStageSelection: true })
+    }
+    const timer = window.setInterval(refresh, ADMISSIONS_WORKFLOW.refreshIntervalMs)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [admissionId])
 
   // Close on Escape key
   useEffect(() => {
@@ -319,6 +341,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
         toast.error('Stage saved, but the email provider is not configured')
       }
       setStageNote('')
+      stageSelectionDirty.current = false
       await load()
       onUpdated?.()
     } catch (err) {
@@ -408,19 +431,10 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     ? ['approved', 'enrolment_pending']
     : [...new Set([adm?.stage, ...stageOptions].filter(Boolean))]
       .filter(s => !(adm?.stage === 'documents_required' && s === 'decision_pending' && !documentRequestsComplete))
+  const nextStageOptions = availableStages.filter(stage => stage !== adm?.stage)
+  const stageGuidance = STAGE_CONFIG[adm?.stage]?.staffNextAction || STAGE_CONFIG[adm?.stage]?.parentAction || ''
   const assessmentPaymentVerified = payments.some(p => p.fee_type === 'assessment' && p.verification_status === 'verified')
   const registrationPaymentVerified = payments.some(p => p.fee_type === 'registration' && p.verification_status === 'verified')
-  const stageGuidance = {
-    enquiry: 'Enquiry is free. No payment is due at this stage.',
-    submitted: 'Enquiry is free. Review the application before sending an assessment invitation.',
-    under_review: 'Review the application. When ready, send an assessment invitation. The parent will then be asked to pay the K300 non-refundable assessment fee.',
-    documents_required: 'The assessment has been passed. Request the required documents here. The parent uploads each requested file in the Parent Admissions Portal. Move to Decision Pending only after every requested document has been uploaded and approved by the school.',
-    assessment_invited: 'The parent has been invited. They must submit the K300 non-refundable assessment fee. Assessment booking opens only after the school verifies the payment.',
-    assessment_scheduled: 'The parent has booked an assessment after payment verification. Mark it completed after the booked date.',
-    assessment_completed: 'Record the assessment outcome in the Assessment tab. A pass opens the supporting-document collection step.',
-    decision_pending: 'Record the assessment decision. Approval opens the K1,000 registration step.',
-  }[adm?.stage] || ''
-
   return (
     <>
       {/* Backdrop */}
@@ -459,11 +473,6 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                     <span className={`badge ${STAGE_COLORS[adm.stage] || 'badge-gray'}`} style={{ textTransform: 'capitalize' }}>
                       {STAGE_LABELS[adm.stage] || adm.stage}
                     </span>
-                    {adm.status !== adm.stage && (
-                      <span className={`badge ${STATUS_COLORS[adm.status] || 'badge-gray'}`} style={{ textTransform: 'capitalize' }}>
-                        {adm.status}
-                      </span>
-                    )}
                     {adm.student_id && (
                       <Link to={`${basePath}/students/${adm.student_id}`} className="btn btn-ghost btn-sm" style={{ fontSize: 12, padding: '2px 8px' }}>
                         View student <ChevronRight size={11} />
@@ -511,6 +520,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
             ))}
           </div>
         )}
+
+        {adm && <WorkflowProgress stage={adm.stage} />}
 
         {/* Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
@@ -823,46 +834,25 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                 </div>
               )}
 
-              {isPending && !['assessment_completed','decision_pending'].includes(adm.stage) && <div style={{ padding: 12, borderRadius: 8, background: 'var(--bg)', color: 'var(--muted)', fontSize: 13, marginBottom: 20 }}>Approval is locked until the assessment has been completed and recorded.</div>}
+              {isPending && adm.stage !== 'decision_pending' && <div style={{ padding: 12, borderRadius: 8, background: 'var(--bg)', color: 'var(--muted)', fontSize: 13, marginBottom: 20 }}>The admission decision unlocks after the assessment is passed, every requested document is approved, and the application reaches Decision Pending.</div>}
 
-              {/* Stage progression for pre-decision stages */}
-              {!isApproved && !isEnrolmentPending && (
+              {/* Stage controls show only actions that can move the shared application forward. */}
+              {!isApproved && !isEnrolmentPending && nextStageOptions.length > 0 && (
                 <div style={{ marginBottom: 28 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: 'var(--ink)' }}>Advance Stage</div>
                   <select
                     className="form-control"
-                    value={targetStage}
-                    onChange={e => setTargetStage(e.target.value)}
+                    value={nextStageOptions.includes(targetStage) ? targetStage : ''}
+                    onChange={e => {
+                      stageSelectionDirty.current = true
+                      setTargetStage(e.target.value)
+                    }}
                     style={{ marginBottom: 8 }}
                   >
-                    {availableStages.some(s => ENQUIRY_REVIEW_STAGES.has(s)) && (
-                      <optgroup label="1. Enquiry & application review">
-                        {availableStages.filter(s => ENQUIRY_REVIEW_STAGES.has(s)).map(s => (
-                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {availableStages.some(s => ASSESSMENT_STAGES.has(s)) && (
-                      <optgroup label="2. Assessment">
-                        {availableStages.filter(s => ASSESSMENT_STAGES.has(s)).map(s => (
-                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {availableStages.some(s => DOCUMENT_STAGES.has(s)) && (
-                      <optgroup label="3. Supporting documents">
-                        {availableStages.filter(s => DOCUMENT_STAGES.has(s)).map(s => (
-                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {availableStages.some(s => DECISION_STAGES.has(s)) && (
-                      <optgroup label="4. Decision">
-                        {availableStages.filter(s => DECISION_STAGES.has(s)).map(s => (
-                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
-                        ))}
-                      </optgroup>
-                    )}
+                    <option value="">Choose the next stage…</option>
+                    {nextStageOptions.map(stage => (
+                      <option key={stage} value={stage}>{STAGE_LABELS[stage] || stage}</option>
+                    ))}
                   </select>
                   {stageGuidance && <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.5 }}>{stageGuidance}</div>}
                   <textarea
@@ -875,11 +865,17 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                   />
                   <button
                     className="btn btn-primary btn-sm"
-                    disabled={targetStage === adm.stage || stageSaving}
+                    disabled={!nextStageOptions.includes(targetStage) || stageSaving}
                     onClick={handleStageChange}
                   >
                     {stageSaving ? 'Saving…' : 'Update Stage'}
                   </button>
+                </div>
+              )}
+              {!isApproved && !isEnrolmentPending && nextStageOptions.length === 0 && stageGuidance && (
+                <div style={{ marginBottom: 28, padding: 14, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--ink)', marginBottom: 5 }}>Next workflow action</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>{stageGuidance}</div>
                 </div>
               )}
             </div>

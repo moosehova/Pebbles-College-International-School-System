@@ -62,8 +62,8 @@ const STAGE_TRANSITIONS = {
   decision_pending:     [],
 }
 
-const ENQUIRY_REVIEW_STAGES = new Set(['enquiry', 'submitted', 'pending', 'under_review', 'documents_required', 'assessment_invited'])
-const ASSESSMENT_STAGES = new Set(['assessment_scheduled', 'assessment_completed'])
+const ENQUIRY_REVIEW_STAGES = new Set(['enquiry', 'submitted', 'pending', 'under_review', 'documents_required'])
+const ASSESSMENT_STAGES = new Set(['assessment_invited', 'assessment_scheduled', 'assessment_completed'])
 const DECISION_STAGES = new Set(['decision_pending'])
 
 const ACTION_ICONS = {
@@ -575,8 +575,13 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                       {' '}Approval sends the parent the K1,000 registration instructions. Final enrolment remains locked until that payment is verified.
                     </div>
                   </div>
+                  {!assessmentPaymentVerified && (
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
+                      Approval is locked until the K300 non-refundable assessment fee is verified in the Payments tab.
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn btn-primary" disabled={approving} onClick={handleApprove}>
+                    <button className="btn btn-primary" disabled={approving || !assessmentPaymentVerified} onClick={handleApprove}>
                       <UserCheck size={14} strokeWidth={2} /> {approving ? 'Approving…' : 'Approve'}
                     </button>
                     <button className="btn btn-danger" onClick={handleReject}>Reject</button>

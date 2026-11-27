@@ -205,16 +205,17 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
     if (stage === 'decision_pending') {
       const requests = await client.query(
         `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status='open')::int AS open
+                COUNT(*) FILTER (WHERE status='open')::int AS open,
+                COUNT(*) FILTER (WHERE status='fulfilled')::int AS fulfilled
          FROM admission_document_requests
          WHERE admission_id=$1 AND school_id=$2`,
         [req.params.id, req.user.school_id]
       );
-      if (!requests.rows[0]?.total || requests.rows[0].open > 0) {
+      if (!requests.rows[0]?.total || requests.rows[0].open > 0 || requests.rows[0].fulfilled !== requests.rows[0].total) {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: requests.rows[0]?.open > 0
-            ? 'All requested documents must be uploaded before moving to Decision Pending.'
+          error: requests.rows[0]?.open > 0 || (requests.rows[0]?.total && requests.rows[0].fulfilled !== requests.rows[0].total)
+            ? 'Every requested document must be uploaded before moving to Decision Pending.'
             : 'Request the required supporting documents from the parent before moving to Decision Pending.',
         });
       }
@@ -504,14 +505,15 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
       }
       const documents = await client.query(
         `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status='open')::int AS open
+                COUNT(*) FILTER (WHERE status='open')::int AS open,
+                COUNT(*) FILTER (WHERE status='fulfilled')::int AS fulfilled
          FROM admission_document_requests
          WHERE admission_id=$1 AND school_id=$2`,
         [admission.id, req.user.school_id]
       );
-      if (!documents.rows[0]?.total || documents.rows[0].open > 0) {
+      if (!documents.rows[0]?.total || documents.rows[0].open > 0 || documents.rows[0].fulfilled !== documents.rows[0].total) {
         await client.query('ROLLBACK');
-        return res.status(409).json({ error: 'All requested supporting documents must be submitted before approval.' });
+        return res.status(409).json({ error: 'Every requested supporting document must be submitted before approval.' });
       }
       const passedAssessment = await client.query(
         `SELECT id FROM admission_assessments

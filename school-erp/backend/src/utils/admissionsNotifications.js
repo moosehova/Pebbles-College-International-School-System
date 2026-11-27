@@ -236,6 +236,25 @@ async function notifyParentOfDocumentRequest(admission, request) {
   });
 }
 
+
+async function notifyParentOfDocumentReview(admission, document, reviewStatus) {
+  if (reviewStatus !== 'rejected') {
+    return { status: 'skipped', reason: 'No parent email is sent for an approved document.' };
+  }
+
+  const label = documentLabel(document?.doc_type);
+  const reason = String(document?.review_note || '').trim();
+  return notifyAdmissionParent(admission, {
+    subject: `Replacement document required: ${label}`,
+    paragraphs: [
+      `The admissions team has reviewed the ${label.toLowerCase()} uploaded for ${admission?.first_name || 'your child'} ${admission?.last_name || ''} and could not accept it.`,
+      ...(reason ? [`Reason: ${reason}`] : []),
+      'Please sign in to the Parent Admissions Portal and upload a replacement file against the open document request. The K1,000 registration fee is not due until all requested documents have been approved.',
+    ],
+    ctaLabel: 'Upload replacement document',
+  });
+}
+
 module.exports = {
   notifyParentOfStageChange,
   notifyParentOfDecision,
@@ -243,4 +262,6 @@ module.exports = {
   notifyParentOfAssessmentBooking,
   notifyParentOfAssessmentOutcome,
   notifyParentOfDocumentRequest,
+  notifyParentOfDocumentReview,
+  notifyParentOfDocumentReview,
 };

@@ -1,24 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate, Link, Navigate } from 'react-router-dom'
 import api from '../utils/api'
+import ADMISSIONS_WORKFLOW from '../../../shared/admissions-workflow.json'
 
-const STAGE_LABELS = {
-  draft:                 { label: 'Draft',              variant: 'draft' },
-  enquiry:               { label: 'Enquiry Received',   variant: 'info' },
-  submitted:             { label: 'Submitted',          variant: 'info' },
-  under_review:          { label: 'Under Review',       variant: 'info' },
-  documents_required:    { label: 'Documents Needed',   variant: 'warning' },
-  assessment_invited:    { label: 'Assessment Invited', variant: 'warning' },
-  assessment_scheduled:  { label: 'Assessment Scheduled', variant: 'info' },
-  assessment_completed:  { label: 'Assessment Done',    variant: 'info' },
-  decision_pending:      { label: 'Decision Pending',   variant: 'info' },
-  approved:              { label: 'Approved',           variant: 'success' },
-  rejected:              { label: 'Rejected',           variant: 'error' },
-  waitlisted:            { label: 'Waitlisted',         variant: 'neutral' },
-  registration_pending:  { label: 'Registration Pending', variant: 'warning' },
-  enrolment_pending:     { label: 'Enrolment Pending',  variant: 'warning' },
-  enrolled:              { label: 'Enrolled',           variant: 'success' },
-}
+const STAGE_CONFIG = ADMISSIONS_WORKFLOW.stages
 
 const DOC_TYPE_LABELS = {
   birth_certificate:   'Birth Certificate',
@@ -34,9 +19,35 @@ const DOC_TYPE_LABELS = {
 }
 
 function StageBadge({ stage }) {
-  const cfg = STAGE_LABELS[stage] || { label: stage, variant: 'neutral' }
+  const cfg = STAGE_CONFIG[stage] || { label: stage, variant: 'neutral' }
+  return <span className={`stage-badge stage-badge--${cfg.variant}`}>{cfg.label}</span>
+}
+
+function WorkflowProgress({ stage }) {
+  const currentIndex = ADMISSIONS_WORKFLOW.progressSteps.findIndex(step => step.stages.includes(stage))
+  const terminal = ['rejected', 'waitlisted'].includes(stage)
   return (
-    <span className={`stage-badge stage-badge--${cfg.variant}`}>{cfg.label}</span>
+    <div className="detail-status-card" aria-label={`Admissions progress: ${STAGE_CONFIG[stage]?.label || stage}`} style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+      {ADMISSIONS_WORKFLOW.progressSteps.map((step, index) => {
+        const complete = currentIndex >= 0 && index < currentIndex
+        const active = index === currentIndex
+        return (
+          <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span style={{
+              width: 23, height: 23, flexShrink: 0, borderRadius: '50%',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 11, fontWeight: 700,
+              background: complete ? '#16a34a' : active ? 'var(--accent)' : 'var(--border)',
+              color: complete || active ? '#fff' : 'var(--muted)',
+            }}>{complete ? '✓' : index + 1}</span>
+            <span style={{ fontSize: 12, lineHeight: 1.2, fontWeight: active ? 700 : 500, color: active ? 'var(--ink)' : 'var(--muted)' }}>
+              {step.label}
+            </span>
+          </div>
+        )
+      })}
+      {terminal && <p style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--muted)', margin: 0 }}>Application outcome: {STAGE_CONFIG[stage]?.label || stage}</p>}
+    </div>
   )
 }
 
@@ -86,19 +97,39 @@ export default function ApplicationDetail() {
   const [bookingBusy, setBookingBusy] = useState(false)
   const [bookingMessage, setBookingMessage] = useState('')
 
+  async function refreshApplication(reportError = false) {
+    try {
+      const [application, paymentResponse, requestResponse] = await Promise.all([
+        api.get(`/admissions/my/${id}`),
+        api.get(`/admissions/my/${id}/payments`).catch(() => ({ data: [] })),
+        api.get(`/admissions/my/${id}/document-requests`).catch(() => ({ data: [] })),
+      ])
+      setApp(application.data)
+      setDocs(application.data.documents || [])
+      setPayments(paymentResponse.data || [])
+      setDocRequests(requestResponse.data || [])
+      setError(null)
+      return true
+    } catch (err) {
+      if (reportError) setError(err.response?.status === 404 ? 'not_found' : 'error')
+      return false
+    }
+  }
+
   useEffect(() => {
-    api.get(`/admissions/my/${id}`)
-      .then(res => {
-        setApp(res.data)
-        setDocs(res.data.documents || [])
-        api.get(`/admissions/my/${id}/payments`).then(r => setPayments(r.data || [])).catch(() => {})
-        api.get(`/admissions/my/${id}/document-requests`).then(r => setDocRequests(r.data || [])).catch(() => setDocRequests([]))
-        setLoading(false)
-      })
-      .catch(err => {
-        setError(err.response?.status === 404 ? 'not_found' : 'error')
-        setLoading(false)
-      })
+    let mounted = true
+    setLoading(true)
+    refreshApplication(true).finally(() => { if (mounted) setLoading(false) })
+    const refresh = () => {
+      if (mounted && document.visibilityState === 'visible') refreshApplication(false)
+    }
+    const timer = window.setInterval(refresh, ADMISSIONS_WORKFLOW.refreshIntervalMs)
+    window.addEventListener('focus', refresh)
+    return () => {
+      mounted = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
   }, [id])
 
   async function handlePaymentSubmit(e) {
@@ -111,7 +142,7 @@ export default function ApplicationDetail() {
         transaction_reference: paymentReference.trim() || undefined,
         receipt_number: paymentReceipt.trim() || undefined,
       })
-      setPayments(prev => [data, ...prev])
+      await refreshApplication()
       setPaymentReference(''); setPaymentReceipt('')
       setPaymentNotice('Payment details submitted. The school will verify your payment before the next step is unlocked.')
     } catch (err) {
@@ -127,8 +158,7 @@ export default function ApplicationDetail() {
         scheduled_date: assessmentDate, scheduled_time: assessmentTime,
       })
       setBookingMessage('Your assessment date has been booked. Please check the details below.')
-      const refreshed = await api.get(`/admissions/my/${id}`)
-      setApp(refreshed.data)
+      await refreshApplication()
       setAssessmentDate(''); setAssessmentTime('')
     } catch (err) {
       setBookingMessage(err.response?.data?.error || 'Could not book this assessment time. Please try another.')
@@ -148,13 +178,7 @@ export default function ApplicationDetail() {
       formData.append('file', file)
       formData.append('doc_type', request.doc_type)
       await api.post(`/admissions/my/${id}/documents`, formData)
-      const [application, requests] = await Promise.all([
-        api.get(`/admissions/my/${id}`),
-        api.get(`/admissions/my/${id}/document-requests`),
-      ])
-      setApp(application.data)
-      setDocs(application.data.documents || [])
-      setDocRequests(requests.data || [])
+      await refreshApplication()
       setDocumentFiles(prev => ({ ...prev, [request.id]: null }))
       setDocumentInputKey(prev => prev + 1)
       setDocumentMessages(prev => ({ ...prev, [request.id]: { type: 'success', text: 'Document uploaded successfully. The school can now review it.' } }))
@@ -264,6 +288,13 @@ export default function ApplicationDetail() {
           <p className="page-ref">Ref: {app.application_reference}</p>
         )}
       </div>
+
+      <WorkflowProgress stage={app.stage} />
+      {STAGE_CONFIG[app.stage]?.parentAction && (
+        <div className="callout callout--info" role="status" style={{ marginBottom: 16 }}>
+          <strong>Next step:</strong> {STAGE_CONFIG[app.stage].parentAction}
+        </div>
+      )}
 
       <div className="detail-layout">
         <div className="detail-main">
@@ -393,7 +424,7 @@ export default function ApplicationDetail() {
 
         <div className="detail-sidebar">
           <div className="detail-status-card">
-            <h3>Application Status</h3>
+            <h3>Current Stage</h3>
             <StageBadge stage={app.stage} />
             {submittedDate && (
               <p className="detail-submitted">Submitted {submittedDate}</p>

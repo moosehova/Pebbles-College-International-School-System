@@ -2,8 +2,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://pebbles-admissions-test-bac-git-8d250c-moosehova-6389s-projects.vercel.app/api/:path*"
+      "destination": "https://pebbles-admissions-test-bac-git-21dd63-moosehova-6389s-projects.vercel.app/api/:path*"
     },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }

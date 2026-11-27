@@ -890,6 +890,20 @@ router.patch('/:id/assessment-booking/:assessmentId', [
       return res.status(409).json({ error: 'This assessment can no longer be rescheduled through the parent portal.' });
     }
 
+    const latestActive = await client.query(
+      `SELECT id
+       FROM admission_assessments
+       WHERE admission_id=$1 AND school_id=$2
+         AND attendance IS DISTINCT FROM 'cancelled'
+       ORDER BY scheduled_date DESC, scheduled_time DESC
+       LIMIT 1`,
+      [admission.id, req.user.school_id]
+    );
+    if (!latestActive.rows[0] || latestActive.rows[0].id !== req.params.assessmentId) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This booking is no longer the active appointment. Refresh the application and try again.' });
+    }
+
     const currentResult = await client.query(
       `SELECT *,
          (((scheduled_date + COALESCE(scheduled_time, TIME '00:00')) AT TIME ZONE 'Africa/Lusaka') > NOW()) AS reschedule_open
@@ -949,12 +963,12 @@ router.patch('/:id/assessment-booking/:assessmentId', [
            meeting_instructions=NULL,
            attendance='scheduled',
            outcome=NULL,
-           updated_by=NULL,
+           updated_by=$8,
            updated_at=NOW()
        WHERE id=$5 AND admission_id=$6 AND school_id=$7
        RETURNING id, scheduled_date, scheduled_time, location, delivery_mode,
                  meeting_url, meeting_instructions, attendance, outcome, updated_at`,
-      [date, time, deliveryMode, location, current.id, admission.id, req.user.school_id]
+      [date, time, deliveryMode, location, current.id, admission.id, req.user.school_id, req.user.id]
     );
     const updated = updatedResult.rows[0];
 

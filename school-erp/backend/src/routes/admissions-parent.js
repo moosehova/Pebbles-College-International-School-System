@@ -703,4 +703,77 @@ router.post('/:id/payments', [
   } finally { client.release(); }
 });
 
+
+router.post('/:id/assessment-booking', [
+  body('scheduled_date').isISO8601().withMessage('Choose a valid assessment date'),
+  body('scheduled_time').matches(/^([01]\\d|2[0-3]):[0-5]\\d$/).withMessage('Choose a valid assessment time'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const owned = await client.query(
+      'SELECT * FROM admissions WHERE id=$1 AND parent_user_id=$2 AND school_id=$3 FOR UPDATE',
+      [req.params.id, req.user.id, req.user.school_id]
+    );
+    const admission = owned.rows[0];
+    if (!admission) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Enquiry not found' }); }
+    if (admission.stage !== 'assessment_invited') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Assessment booking is available after an invitation from the school.' });
+    }
+    const paid = await client.query(
+      `SELECT id FROM admission_fee_payments
+       WHERE admission_id=$1 AND school_id=$2 AND fee_type='assessment'
+         AND verification_status='verified'`,
+      [admission.id, req.user.school_id]
+    );
+    if (!paid.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'The K300 assessment fee must be verified by the school before booking.' });
+    }
+    const date = req.body.scheduled_date;
+    const time = req.body.scheduled_time;
+    const slot = await client.query(
+      `SELECT id FROM admission_assessments
+       WHERE school_id=$1 AND scheduled_date=$2::date AND scheduled_time=$3::time
+       AND attendance IS DISTINCT FROM 'cancelled'`,
+      [req.user.school_id, date, time]
+    );
+    if (slot.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'That assessment time is no longer available. Please choose another time.' });
+    }
+    const today = await client.query("SELECT ($1::date >= CURRENT_DATE) AS valid_date", [date]);
+    if (!today.rows[0]?.valid_date) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Assessment date must be today or a future date.' });
+    }
+    const booking = await client.query(
+      `INSERT INTO admission_assessments
+       (school_id, admission_id, scheduled_date, scheduled_time, location, attendance, created_by)
+       VALUES ($1,$2,$3::date,$4::time,$5,'scheduled',$6)
+       RETURNING id, scheduled_date, scheduled_time, location, attendance, outcome`,
+      [req.user.school_id, admission.id, date, time,
+       req.body.location?.trim() || 'Pebbles College International School', req.user.id]
+    );
+    await client.query(
+      "UPDATE admissions SET stage='assessment_scheduled' WHERE id=$1 AND school_id=$2",
+      [admission.id, req.user.school_id]
+    );
+    await logActivity(client, {
+      schoolId: req.user.school_id, admissionId: admission.id,
+      action: 'assessment_booking_requested', actorId: req.user.id, actorRole: 'parent',
+      note: `Assessment booking selected for ${date} at ${time}`,
+    });
+    await client.query('COMMIT');
+    res.status(201).json(booking.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[admissions-parent POST assessment-booking]', err);
+    res.status(500).json({ error: 'Server error' });
+  } finally { client.release(); }
+});
+
 module.exports = router;

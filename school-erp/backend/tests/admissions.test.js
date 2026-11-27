@@ -90,6 +90,11 @@ beforeAll(async () => {
      VALUES ($1,$2,'birth_certificate',$3)`,
     [documentSchoolId, documentAdmissionId, userId1]
   );
+  await pool.query(
+    `INSERT INTO admission_document_requests (school_id, admission_id, doc_type, requested_by)
+     VALUES ($1,$2,'other',$3)`,
+    [documentSchoolId, documentAdmissionId, userId1]
+  );
 }, 30000);
 
 // ── Teardown ─────────────────────────────────────────────────────────────────
@@ -283,9 +288,9 @@ describe('admissions — document upload', () => {
 
   test('parent upload is rejected when the file does not start with PDF magic bytes', async () => {
     const res = await request(app)
-      .post(`/api/admissions/my/${draftAdmissionId}/documents`)
+      .post(`/api/admissions/my/${documentAdmissionId}/documents`)
       .set('Authorization', `Bearer ${bearerToken1}`)
-      .field('doc_type', 'birth_certificate')
+      .field('doc_type', 'other')
       .attach('file', FAKE_PDF, { filename: 'fake.pdf', contentType: 'application/pdf' });
     expect(res.status).toBe(400);
   });

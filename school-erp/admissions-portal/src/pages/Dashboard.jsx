@@ -2,31 +2,13 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import api from '../utils/api'
+import ADMISSIONS_WORKFLOW from '../../../shared/admissions-workflow.json'
 
-// All stage values verified from backend/src/routes/admissions.js VALID_STAGES
-// plus 'draft' from admissions-parent.js POST route.
-const STAGE_CONFIG = {
-  draft:                { label: 'Draft',              variant: 'neutral', actionNeeded: false },
-  submitted:            { label: 'Submitted',          variant: 'info',    actionNeeded: false },
-  under_review:         { label: 'Under Review',       variant: 'info',    actionNeeded: false },
-  documents_required:   { label: 'Documents Needed',   variant: 'warning', actionNeeded: true  },
-  assessment_scheduled: { label: 'Assessment Booked',  variant: 'info',    actionNeeded: false },
-  assessment_completed: { label: 'Assessment Complete', variant: 'info',   actionNeeded: false },
-  decision_pending:     { label: 'Decision Pending',   variant: 'info',    actionNeeded: false },
-  approved:             { label: 'Approved',           variant: 'success', actionNeeded: false },
-  rejected:             { label: 'Unsuccessful',       variant: 'error',   actionNeeded: false },
-  waitlisted:           { label: 'Waitlisted',         variant: 'warning', actionNeeded: false },
-  enrolment_pending:    { label: 'Enrolment Pending',  variant: 'success', actionNeeded: true  },
-  enrolled:             { label: 'Enrolled',           variant: 'success', actionNeeded: false },
-}
+const STAGE_CONFIG = ADMISSIONS_WORKFLOW.stages
 
 function StageBadge({ stage }) {
   const cfg = STAGE_CONFIG[stage] || { label: stage, variant: 'neutral' }
-  return (
-    <span className={`stage-badge stage-badge--${cfg.variant}`}>
-      {cfg.label}
-    </span>
-  )
+  return <span className={`stage-badge stage-badge--${cfg.variant}`}>{cfg.label}</span>
 }
 
 function formatDate(iso) {
@@ -112,10 +94,24 @@ export default function Dashboard() {
   const [error,        setError]        = useState(null)
 
   useEffect(() => {
-    api.get('/admissions/my')
-      .then(res => setApplications(res.data))
-      .catch(() => setError('Could not load your applications. Please refresh the page.'))
-      .finally(() => setLoading(false))
+    let mounted = true
+    const refresh = (initial = false) => {
+      api.get('/admissions/my')
+        .then(res => { if (mounted) { setApplications(res.data); setError(null) } })
+        .catch(() => { if (mounted && initial) setError('Could not load your applications. Please refresh the page.') })
+        .finally(() => { if (mounted && initial) setLoading(false) })
+    }
+    refresh(true)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh(false)
+    }, ADMISSIONS_WORKFLOW.refreshIntervalMs)
+    const onFocus = () => { if (document.visibilityState === 'visible') refresh(false) }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      mounted = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
   }, [])
 
   const actionNeeded = applications.filter(a => STAGE_CONFIG[a.stage]?.actionNeeded)
@@ -189,35 +185,16 @@ export default function Dashboard() {
       <section className="dash-section dash-section--aside" aria-labelledby="info-heading">
         <h2 className="dash-section-title" id="info-heading">Admissions process</h2>
         <ol className="process-steps">
-          <li className="process-step">
-            <span className="process-step-num" aria-hidden="true">1</span>
-            <div>
-              <strong>Start your application</strong>
-              <p>Complete the online application form with your child&apos;s details.</p>
-            </div>
-          </li>
-          <li className="process-step">
-            <span className="process-step-num" aria-hidden="true">2</span>
-            <div>
-              <strong>Upload documents</strong>
-              <p>Submit required supporting documents such as birth certificate and school reports.</p>
-            </div>
-          </li>
-          <li className="process-step">
-            <span className="process-step-num" aria-hidden="true">3</span>
-            <div>
-              <strong>Assessment</strong>
-              <p>Your child may be invited for an assessment or interview with our team.</p>
-            </div>
-          </li>
-          <li className="process-step">
-            <span className="process-step-num" aria-hidden="true">4</span>
-            <div>
-              <strong>Outcome</strong>
-              <p>We will notify you of the admissions decision by email.</p>
-            </div>
-          </li>
-        </ol>
+          {ADMISSIONS_WORKFLOW.processSteps.map((step, index) => (
+            <li className="process-step" key={step.title}>
+              <span className="process-step-num" aria-hidden="true">{index + 1}</span>
+              <div>
+                <strong>{step.title}</strong>
+                <p>{step.description}</p>
+              </div>
+            </li>
+          ))}
+        </ol>   </ol>
 
         <div className="contact-box">
           <strong>Need help?</strong>

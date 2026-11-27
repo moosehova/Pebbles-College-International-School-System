@@ -121,9 +121,26 @@ function WorkflowActionPanel({ flow, children }) {
       <p className="workflow-action-message">{action.message}</p>
       {appointment && (
         <div className="workflow-appointment-summary" role="group" aria-label="Booked assessment details">
+          <div className="detail-row"><span className="detail-lbl">Format</span><strong className="detail-val">{appointment.delivery_mode === 'online' ? 'Online assessment' : 'At school'}</strong></div>
           <div className="detail-row"><span className="detail-lbl">Assessment date</span><strong className="detail-val">{appointmentDate || 'To be confirmed'}</strong></div>
           <div className="detail-row"><span className="detail-lbl">Time</span><strong className="detail-val">{String(appointment.scheduled_time || '').slice(0, 5)} (Zambia time)</strong></div>
-          <div className="detail-row"><span className="detail-lbl">Location</span><span className="detail-val">{appointment.location || 'Pebbles College International School'}</span></div>
+          {appointment.delivery_mode === 'online' ? (
+            appointment.meeting_url ? (
+              <>
+                {appointment.meeting_instructions && <div className="workflow-meeting-instructions">{appointment.meeting_instructions}</div>}
+                <a className="workflow-join-link" href={appointment.meeting_url} target="_blank" rel="noopener noreferrer">
+                  Join online assessment
+                </a>
+              </>
+            ) : (
+              <div className="workflow-meeting-pending">
+                <strong>Joining link pending</strong>
+                <span>The school will share the secure meeting link here and by email before the appointment.</span>
+              </div>
+            )
+          ) : (
+            <div className="detail-row"><span className="detail-lbl">Location</span><span className="detail-val">{appointment.location || 'Pebbles College International School'}</span></div>
+          )}
         </div>
       )}
       {payment && (
@@ -189,6 +206,7 @@ export default function ApplicationDetail() {
   const [paymentNotice, setPaymentNotice] = useState('')
   const [assessmentDate, setAssessmentDate] = useState('')
   const [assessmentTime, setAssessmentTime] = useState('')
+  const [assessmentMode, setAssessmentMode] = useState('in_person')
   const [bookingBusy, setBookingBusy] = useState(false)
   const [bookingMessage, setBookingMessage] = useState('')
   const [bookingFeedbackType, setBookingFeedbackType] = useState('info')
@@ -286,9 +304,12 @@ export default function ApplicationDetail() {
       await api.post(`/admissions/my/${id}/assessment-booking`, {
         scheduled_date: assessmentDate,
         scheduled_time: assessmentTime,
+        delivery_mode: assessmentMode,
       })
       setBookingFeedbackType('info')
-      setBookingMessage('Your assessment is booked. The school has been notified.')
+      setBookingMessage(assessmentMode === 'online'
+        ? 'Your online assessment is booked. The school will share the joining link before your appointment.'
+        : 'Your in-person assessment is booked. The school has been notified.')
       await refreshApplication()
       setAssessmentDate('')
       setAssessmentTime('')
@@ -573,6 +594,46 @@ export default function ApplicationDetail() {
         <WorkflowActionPanel flow={flow}>
           {flow.action.key === 'parent_book_assessment' && (
             <form className="workflow-form" onSubmit={handleAssessmentBooking}>
+              <fieldset className="workflow-mode-fieldset">
+                <legend>Choose your assessment format</legend>
+                <div className="workflow-mode-options">
+                  <label className={`workflow-mode-option ${assessmentMode === 'in_person' ? 'is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="assessment-mode"
+                      value="in_person"
+                      checked={assessmentMode === 'in_person'}
+                      onChange={() => { setAssessmentMode('in_person'); setBookingMessage('') }}
+                    />
+                    <span className="workflow-mode-icon" aria-hidden="true">🏫</span>
+                    <span className="workflow-mode-copy">
+                      <strong>At school</strong>
+                      <small>Attend at Pebbles College International School</small>
+                    </span>
+                    <span className="workflow-mode-check" aria-hidden="true">{assessmentMode === 'in_person' ? '✓' : ''}</span>
+                  </label>
+                  <label className={`workflow-mode-option ${assessmentMode === 'online' ? 'is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="assessment-mode"
+                      value="online"
+                      checked={assessmentMode === 'online'}
+                      onChange={() => { setAssessmentMode('online'); setBookingMessage('') }}
+                    />
+                    <span className="workflow-mode-icon" aria-hidden="true">💻</span>
+                    <span className="workflow-mode-copy">
+                      <strong>Online</strong>
+                      <small>Join remotely using a secure meeting link shared by the school</small>
+                    </span>
+                    <span className="workflow-mode-check" aria-hidden="true">{assessmentMode === 'online' ? '✓' : ''}</span>
+                  </label>
+                </div>
+                <p className="workflow-form-hint">
+                  {assessmentMode === 'online'
+                    ? 'The school will add your joining link to this application and email it to you before the assessment.'
+                    : 'Your assessment will take place at Pebbles College International School.'}
+                </p>
+              </fieldset>
               <div className="workflow-form-grid">
                 <label className="workflow-form-field" htmlFor="assessment-date">
                   <span>Preferred date</span>

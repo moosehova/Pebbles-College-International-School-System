@@ -374,7 +374,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   // Keep the dropdown in the application's actual sequence. Parents, not
   // staff, create the assessment booking after the verified K300 payment.
-  const documentRequestsComplete = documentRequests.length > 0 && documentRequests.every(r => r.status === 'fulfilled' || r.status === 'cancelled')
+  const documentRequestsComplete = documentRequests.length > 0 && documentRequests.every(r => r.status === 'fulfilled')
   const stageOptions = STAGE_TRANSITIONS[adm?.stage] || []
   const availableStages = isApproved
     ? ['approved', 'enrolment_pending']
@@ -803,8 +803,15 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                         ))}
                       </optgroup>
                     )}
+                    {availableStages.some(s => DOCUMENT_STAGES.has(s)) && (
+                      <optgroup label="3. Supporting documents">
+                        {availableStages.filter(s => DOCUMENT_STAGES.has(s)).map(s => (
+                          <option key={s} value={s}>{STAGE_LABELS[s]}</option>
+                        ))}
+                      </optgroup>
+                    )}
                     {availableStages.some(s => DECISION_STAGES.has(s)) && (
-                      <optgroup label="3. Decision">
+                      <optgroup label="4. Decision">
                         {availableStages.filter(s => DECISION_STAGES.has(s)).map(s => (
                           <option key={s} value={s}>{STAGE_LABELS[s]}</option>
                         ))}

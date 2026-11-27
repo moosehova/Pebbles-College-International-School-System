@@ -6,6 +6,11 @@ const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 const { generateSignedDownloadUrl, FIREBASE_CONFIGURED } = require('../utils/storage');
+const {
+  notifyParentOfStageChange,
+  notifyParentOfDecision,
+  notifyParentOfPaymentReview,
+} = require('../utils/admissionsNotifications');
 
 router.use(authenticate);
 
@@ -149,6 +154,49 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
       return res.status(404).json({ error: 'Application not found' });
     }
 
+    // Enforce the admissions sequence. Assessment scheduling is performed by
+    // the parent booking endpoint only after the K300 assessment fee is verified.
+    const allowedTransitions = {
+      enquiry: ['under_review', 'documents_required', 'assessment_invited'],
+      submitted: ['under_review', 'documents_required', 'assessment_invited'],
+      pending: ['under_review', 'documents_required', 'assessment_invited'],
+      under_review: ['documents_required', 'assessment_invited'],
+      documents_required: ['under_review', 'assessment_invited'],
+      assessment_invited: [],
+      assessment_scheduled: ['assessment_completed'],
+      assessment_completed: ['decision_pending'],
+      decision_pending: [],
+    };
+    if (stage !== admission.stage && !(allowedTransitions[admission.stage] || []).includes(stage)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: `Invalid admissions sequence: cannot move from "${admission.stage}" to "${stage}".`,
+        allowed_stages: allowedTransitions[admission.stage] || [],
+      });
+    }
+    if (stage === 'assessment_scheduled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'Parents can book an assessment only after the school has verified the K300 non-refundable assessment fee.',
+      });
+    }
+    if (stage === 'assessment_completed') {
+      const scheduled = await client.query(
+        `SELECT id FROM admission_assessments
+         WHERE admission_id=$1 AND school_id=$2
+           AND scheduled_date <= CURRENT_DATE
+           AND attendance IS DISTINCT FROM 'cancelled'
+         ORDER BY scheduled_date DESC LIMIT 1`,
+        [req.params.id, req.user.school_id]
+      );
+      if (!scheduled.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          error: 'An assessment can only be marked completed after its booked date has passed.',
+        });
+      }
+    }
+
     // Enrolled admissions are terminal — no backwards movement allowed.
     if (admission.stage === 'enrolled') {
       await client.query('ROLLBACK');
@@ -201,7 +249,8 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
       before: { stage: admission.stage }, after: { stage },
     });
 
-    res.json(result.rows[0]);
+    const parent_notification = await notifyParentOfStageChange(result.rows[0], stage);
+    res.json({ ...result.rows[0], parent_notification });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[admissions PATCH /:id/stage]', err);
@@ -541,7 +590,8 @@ router.put('/:id/status', authorize('admin', 'super_admin', 'admin_officer'), as
       after: { status, stage: newStage, student_id: student?.id },
     });
 
-    res.json({ ...result.rows[0], student });
+    const parent_notification = await notifyParentOfDecision(result.rows[0], status);
+    res.json({ ...result.rows[0], student, parent_notification });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[admissions PUT /:id/status]', err.message, err.detail || '');
@@ -867,7 +917,9 @@ router.patch('/:id/payments/:paymentId/verify', authorize('admin','super_admin',
   try {
     await client.query('BEGIN');
     const pay=await client.query(
-      `SELECT p.*, a.stage, a.status AS admission_status
+      `SELECT p.*, a.stage, a.status AS admission_status,
+              a.first_name, a.last_name, a.parent_email, a.parent_user_id,
+              a.application_reference
        FROM admission_fee_payments p
        JOIN admissions a ON a.id=p.admission_id
        WHERE p.id=$1 AND p.admission_id=$2 AND p.school_id=$3
@@ -906,7 +958,10 @@ router.patch('/:id/payments/:paymentId/verify', authorize('admin','super_admin',
        req.body.rejection_reason||null,JSON.stringify({payment_id:payment.id,fee_type:payment.fee_type,amount:payment.amount_paid})]
     );
     await client.query('COMMIT');
-    res.json(updated.rows[0]);
+    const parent_notification = await notifyParentOfPaymentReview(
+      payment, updated.rows[0], req.body.verification_status
+    );
+    res.json({ ...updated.rows[0], parent_notification });
   } catch(err) {
     await client.query('ROLLBACK');
     console.error('[admissions PATCH payment verify]',err);

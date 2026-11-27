@@ -9,13 +9,13 @@
       "parentAction": "Complete and submit the application."
     },
     "enquiry": {
-      "label": "Enquiry Received",
+      "label": "Application Submitted",
       "variant": "info",
       "actionNeeded": false,
-      "parentAction": "The school will review the enquiry."
+      "parentAction": "Your application has been submitted successfully. The admissions team will review it and send the next instructions."
     },
     "submitted": {
-      "label": "Submitted",
+      "label": "Application Submitted",
       "variant": "info",
       "actionNeeded": false,
       "parentAction": "The school will review the application."
@@ -24,10 +24,10 @@
       "label": "Under Review",
       "variant": "info",
       "actionNeeded": false,
-      "parentAction": "The admissions team is reviewing the application."
+      "parentAction": "Your application is being reviewed by the admissions team. No action is needed right now."
     },
     "assessment_invited": {
-      "label": "Assessment Invited",
+      "label": "Assessment Invitation",
       "variant": "warning",
       "actionNeeded": true,
       "parentAction": "Submit the K300 assessment fee. Assessment booking opens after the school verifies the payment.",

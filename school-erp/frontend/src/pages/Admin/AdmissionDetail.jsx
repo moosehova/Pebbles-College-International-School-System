@@ -522,7 +522,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
           {adm && activeTab === 'actions' && !isTerminal && (
             <div>
               {/* Approve / Reject for pending applications */}
-              {isPending && (
+              {isPending && ['assessment_completed','decision_pending'].includes(adm.stage) && (
                 <div style={{ marginBottom: 28 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 12, color: 'var(--ink)' }}>Approve Application</div>
                   <div style={{ marginBottom: 10 }}>
@@ -560,6 +560,8 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                   </button>
                 </div>
               )}
+
+              {isPending && !['assessment_completed','decision_pending'].includes(adm.stage) && <div style={{ padding: 12, borderRadius: 8, background: 'var(--bg)', color: 'var(--muted)', fontSize: 13, marginBottom: 20 }}>Approval is locked until the assessment has been completed and recorded.</div>}
 
               {/* Stage progression for pre-decision stages */}
               {!isApproved && !isEnrolmentPending && (

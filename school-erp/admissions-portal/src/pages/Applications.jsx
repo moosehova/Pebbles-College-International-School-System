@@ -1,24 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../utils/api'
+import ADMISSIONS_WORKFLOW from '../../../shared/admissions-workflow.json'
 
-const STAGE_CONFIG = {
-  draft:                { label: 'Draft',              variant: 'neutral' },
-  enquiry:              { label: 'Enquiry Received',   variant: 'info'    },
-  submitted:            { label: 'Submitted',          variant: 'info'    },
-  under_review:         { label: 'Under Review',       variant: 'info'    },
-  documents_required:   { label: 'Documents Needed',   variant: 'warning' },
-  assessment_invited:   { label: 'Assessment Invited', variant: 'warning' },
-  assessment_scheduled: { label: 'Assessment Booked',  variant: 'info'    },
-  assessment_completed: { label: 'Assessment Complete', variant: 'info'   },
-  decision_pending:     { label: 'Decision Pending',   variant: 'info'    },
-  approved:             { label: 'Approved',           variant: 'success' },
-  rejected:             { label: 'Unsuccessful',       variant: 'error'   },
-  waitlisted:           { label: 'Waitlisted',         variant: 'warning' },
-  registration_pending: { label: 'Registration Pending', variant: 'warning' },
-  enrolment_pending:    { label: 'Enrolment Pending',  variant: 'success' },
-  enrolled:             { label: 'Enrolled',           variant: 'success' },
-}
+const STAGE_CONFIG = ADMISSIONS_WORKFLOW.stages
 
 function formatDate(iso) {
   if (!iso) return '—'
@@ -33,10 +18,24 @@ export default function Applications() {
   const [error,   setError]   = useState(null)
 
   useEffect(() => {
-    api.get('/admissions/my')
-      .then(res => setApplications(res.data))
-      .catch(() => setError('Could not load your applications. Please refresh the page.'))
-      .finally(() => setLoading(false))
+    let mounted = true
+    const refresh = (initial = false) => {
+      api.get('/admissions/my')
+        .then(res => { if (mounted) { setApplications(res.data); setError(null) } })
+        .catch(() => { if (mounted && initial) setError('Could not load your applications. Please refresh the page.') })
+        .finally(() => { if (mounted && initial) setLoading(false) })
+    }
+    refresh(true)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh(false)
+    }, ADMISSIONS_WORKFLOW.refreshIntervalMs)
+    const onFocus = () => { if (document.visibilityState === 'visible') refresh(false) }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      mounted = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
   }, [])
 
   return (
@@ -82,7 +81,7 @@ export default function Applications() {
                 <th scope="col">Reference</th>
                 <th scope="col">Year Level</th>
                 <th scope="col">Intake</th>
-                <th scope="col">Status</th>
+                <th scope="col">Current stage</th>
                 <th scope="col">Date</th>
               </tr>
             </thead>

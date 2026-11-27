@@ -42,4 +42,4 @@ jobs:
         run: npm ci
 
       - name: Run admissions flow contract tests
-        run: npm test -- --reporter=dot
+        run: npm test -- --reporter=dot src/admissions-flow.test.js

@@ -470,7 +470,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                         {adm.application_reference}
                       </span>
                     )}
-                    <span className={`badge ${STAGE_COLORS[adm.stage] || 'badge-gray'}`} style={{ textTransform: 'capitalize' }}>
+                    <span className={`badge ${STAGE_COLORS[STAGE_CONFIG[adm.stage]?.variant] || 'badge-gray'}`} style={{ textTransform: 'capitalize' }}>
                       {STAGE_LABELS[adm.stage] || adm.stage}
                     </span>
                     {adm.student_id && (

@@ -98,8 +98,15 @@ function WorkflowActionPanel({ flow, children }) {
   if (!flow?.action) return null
   const { action } = flow
   const waitingForSchool = action.owner === 'staff'
+  const scheduled = action.owner === 'scheduled'
   const completed = action.owner === 'none'
   const payment = action.payment
+  const appointment = action.assessment
+  const appointmentDate = appointment?.scheduled_date
+    ? new Date(`${String(appointment.scheduled_date).slice(0, 10)}T12:00:00+02:00`).toLocaleDateString('en-ZM', {
+        timeZone: 'Africa/Lusaka', day: 'numeric', month: 'long', year: 'numeric',
+      })
+    : null
   return (
     <section className="workflow-action-panel" aria-labelledby="workflow-action-title">
       <div className="workflow-action-heading">
@@ -107,11 +114,18 @@ function WorkflowActionPanel({ flow, children }) {
           <span className="workflow-eyebrow">Current hand-off</span>
           <h2 id="workflow-action-title">{action.title}</h2>
         </div>
-        <span className={`badge ${waitingForSchool ? 'badge-blue' : completed ? 'badge-green' : 'badge-amber'}`}>
-          {completed ? 'Complete' : waitingForSchool ? 'School action' : 'Your action'}
+        <span className={`badge ${waitingForSchool || scheduled || completed ? 'badge-green' : 'badge-amber'}`}>
+          {completed ? 'Complete' : waitingForSchool ? 'School action' : scheduled ? 'Booked' : 'Your action'}
         </span>
       </div>
       <p className="workflow-action-message">{action.message}</p>
+      {appointment && (
+        <div className="workflow-appointment-summary" role="group" aria-label="Booked assessment details">
+          <div className="detail-row"><span className="detail-lbl">Assessment date</span><strong className="detail-val">{appointmentDate || 'To be confirmed'}</strong></div>
+          <div className="detail-row"><span className="detail-lbl">Time</span><strong className="detail-val">{String(appointment.scheduled_time || '').slice(0, 5)} (Zambia time)</strong></div>
+          <div className="detail-row"><span className="detail-lbl">Location</span><span className="detail-val">{appointment.location || 'Pebbles College International School'}</span></div>
+        </div>
+      )}
       {payment && (
         <div className="workflow-payment-summary">
           <div className="detail-row"><span className="detail-lbl">Amount submitted</span><strong className="detail-val">K{Number(payment.amount_paid).toLocaleString('en-ZM')}</strong></div>
@@ -122,8 +136,12 @@ function WorkflowActionPanel({ flow, children }) {
         </div>
       )}
       {children}
-      {waitingForSchool && (
-        <p className="workflow-waiting-note">No action is needed from you right now. This page will update when the school completes its step.</p>
+      {(waitingForSchool || scheduled) && (
+        <p className="workflow-waiting-note">
+          {scheduled
+            ? 'Please attend at the booked date and time. The school will record the assessment result after your appointment.'
+            : 'No action is needed from you right now. This page will update when the school completes its step.'}
+        </p>
       )}
     </section>
   )
@@ -528,17 +546,6 @@ export default function ApplicationDetail() {
 
         <div className="detail-sidebar">
 
-          {app.assessments?.length > 0 && (
-            <div className="detail-status-card">
-              <h3>Assessment schedule</h3>
-              {app.assessments.map((a, index) => (
-                <div key={a.id || index}>
-                  <div className="detail-row"><span className="detail-lbl">{new Date(a.scheduled_date).toLocaleDateString('en-ZM')}</span><span className="detail-val">{String(a.scheduled_time || '').slice(0,5)} · {a.location || 'School'}</span></div>
-                  {a.outcome && <div className="detail-row"><span className="detail-lbl">Outcome</span><strong className="detail-val">{a.outcome === 'passed' ? 'Passed' : a.outcome === 'failed' ? 'Not passed' : a.outcome}</strong></div>}
-                </div>
-              ))}
-            </div>
-          )}
 
           {payments.length > 0 && (
             <div className="detail-status-card">

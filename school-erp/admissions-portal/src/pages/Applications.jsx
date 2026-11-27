@@ -4,15 +4,18 @@ import api from '../utils/api'
 
 const STAGE_CONFIG = {
   draft:                { label: 'Draft',              variant: 'neutral' },
+  enquiry:              { label: 'Enquiry Received',   variant: 'info'    },
   submitted:            { label: 'Submitted',          variant: 'info'    },
   under_review:         { label: 'Under Review',       variant: 'info'    },
   documents_required:   { label: 'Documents Needed',   variant: 'warning' },
+  assessment_invited:   { label: 'Assessment Invited', variant: 'warning' },
   assessment_scheduled: { label: 'Assessment Booked',  variant: 'info'    },
   assessment_completed: { label: 'Assessment Complete', variant: 'info'   },
   decision_pending:     { label: 'Decision Pending',   variant: 'info'    },
   approved:             { label: 'Approved',           variant: 'success' },
   rejected:             { label: 'Unsuccessful',       variant: 'error'   },
   waitlisted:           { label: 'Waitlisted',         variant: 'warning' },
+  registration_pending: { label: 'Registration Pending', variant: 'warning' },
   enrolment_pending:    { label: 'Enrolment Pending',  variant: 'success' },
   enrolled:             { label: 'Enrolled',           variant: 'success' },
 }

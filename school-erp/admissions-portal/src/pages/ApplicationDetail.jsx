@@ -188,6 +188,12 @@ export default function ApplicationDetail() {
     'parent_resubmit_registration_payment',
   ]
   const showPaymentForm = paymentActionKeys.includes(flow.action.key)
+  const zambiaNow = getZambiaDateTimeParts()
+  const bookingSelectionIsFuture = Boolean(
+    assessmentDate && assessmentTime &&
+    (assessmentDate > zambiaNow.date ||
+      (assessmentDate === zambiaNow.date && assessmentTime > zambiaNow.time))
+  )
 
   async function refreshApplication(reportError = false) {
     try {
@@ -379,12 +385,6 @@ export default function ApplicationDetail() {
 
   const latestDocumentForRequest = request => docs.find(doc => doc.doc_type === request.doc_type) || null
 
-  const submittedDate = app.submitted_at
-    ? new Date(app.submitted_at).toLocaleDateString('en-ZM', {
-        day: 'numeric', month: 'long', year: 'numeric',
-      })
-    : null
-
   return (
     <div className="dashboard-page">
       <div className="page-header">
@@ -561,7 +561,6 @@ export default function ApplicationDetail() {
             <span className="workflow-eyebrow">Application journey</span>
             <h2>Where you are in the admissions process</h2>
           </div>
-          <StageBadge stage={app.stage} />
         </div>
         <WorkflowProgress flow={flow} />
         <WorkflowActionPanel flow={flow}>
@@ -574,7 +573,7 @@ export default function ApplicationDetail() {
                     id="assessment-date"
                     type="date"
                     className="form-control"
-                    min={getZambiaDateTimeParts().date}
+                    min={zambiaNow.date}
                     value={assessmentDate}
                     onChange={e => { setAssessmentDate(e.target.value); setBookingMessage('') }}
                     required
@@ -586,7 +585,7 @@ export default function ApplicationDetail() {
                     id="assessment-time"
                     type="time"
                     className="form-control"
-                    min={assessmentDate === getZambiaDateTimeParts().date ? getZambiaDateTimeParts().time : undefined}
+                    min={assessmentDate === zambiaNow.date ? zambiaNow.time : undefined}
                     value={assessmentTime}
                     onChange={e => { setAssessmentTime(e.target.value); setBookingMessage('') }}
                     required
@@ -603,7 +602,7 @@ export default function ApplicationDetail() {
                 <button
                   className="btn btn-primary"
                   type="submit"
-                  disabled={bookingBusy || !assessmentDate || !assessmentTime}
+                  disabled={bookingBusy || !bookingSelectionIsFuture}
                 >
                   {bookingBusy ? 'Booking assessment…' : 'Confirm assessment booking'}
                 </button>

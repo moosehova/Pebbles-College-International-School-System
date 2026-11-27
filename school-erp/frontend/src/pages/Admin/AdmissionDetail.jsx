@@ -142,6 +142,7 @@ function WorkflowActionCard({ flow, onVerifyPayment, onRejectPayment, onOpenTab,
     staff_record_assessment_outcome: 'assessment',
     staff_record_assessment_result: 'assessment',
     staff_prepare_scheduled_assessment: 'assessment',
+    staff_add_online_meeting_details: 'assessment',
     staff_mark_assessment_completed: 'assessment',
     staff_request_documents: 'documents',
     staff_review_documents: 'documents',
@@ -233,6 +234,9 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
   const [documentRequestBusy, setDocumentRequestBusy] = useState(false)
   const [documentReviewingId, setDocumentReviewingId] = useState(null)
   const [assessmentOutcomeBusy, setAssessmentOutcomeBusy] = useState(false)
+  const [onlineMeetingUrl, setOnlineMeetingUrl] = useState('')
+  const [onlineMeetingInstructions, setOnlineMeetingInstructions] = useState('')
+  const [onlineMeetingSaving, setOnlineMeetingSaving] = useState(false)
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('info')
 
@@ -399,6 +403,45 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       toast.error(err.response?.data?.error || 'Could not mark assessment completed')
     } finally {
       setStageSaving(false)
+    }
+  }
+
+  const handleSaveOnlineMeetingDetails = async () => {
+    const assessment = flow.assessment
+    const meetingUrl = onlineMeetingUrl.trim() || assessment?.meeting_url || ''
+    if (!assessment?.id || assessment.delivery_mode !== 'online') {
+      toast.error('No active online assessment booking was found')
+      return
+    }
+    if (!/^https:\/\//i.test(meetingUrl)) {
+      toast.error('Enter a secure HTTPS meeting link')
+      return
+    }
+    if (onlineMeetingSaving) return
+    setOnlineMeetingSaving(true)
+    try {
+      const response = await api.patch(
+        `/admissions/${admissionId}/assessments/${assessment.id}/online-details`,
+        {
+          meeting_url: meetingUrl,
+          meeting_instructions: onlineMeetingInstructions.trim() || assessment.meeting_instructions || undefined,
+        }
+      )
+      toast.success('Online joining details saved')
+      if (response.data.parent_notification?.status === 'sent') {
+        toast.success('Joining link emailed to parent')
+      } else if (response.data.parent_notification?.status === 'failed') {
+        toast.error(`Link saved, but parent email failed: ${response.data.parent_notification.reason}`)
+      } else if (response.data.parent_notification?.status === 'not_configured') {
+        toast.error('Link saved, but the email provider is not configured')
+      }
+      setOnlineMeetingUrl(meetingUrl)
+      await load()
+      onUpdated?.()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not share online joining details')
+    } finally {
+      setOnlineMeetingSaving(false)
     }
   }
 
@@ -720,15 +763,65 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
           {adm && activeTab === 'assessment' && (
             <Section icon={Clock} title="Assessment Record">
+              {!adm.assessments?.length && (
+                <p style={{ color: 'var(--muted)', fontSize: 13 }}>No assessment has been booked yet.</p>
+              )}
               {(adm.assessments || []).map(assessment => (
                 <div key={assessment.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+                  <Field label="Format" value={assessment.delivery_mode === 'online' ? 'Online assessment' : 'At school'} />
                   <Field label="Scheduled date" value={fmt(assessment.scheduled_date)} />
                   <Field label="Scheduled time" value={String(assessment.scheduled_time || '').slice(0, 5)} />
-                  <Field label="Location" value={assessment.location} />
+                  {assessment.delivery_mode === 'online' ? (
+                    <>
+                      <Field label="Online joining link" value={assessment.meeting_url || 'Not shared with parent yet'} />
+                      {assessment.meeting_url && (
+                        <a href={assessment.meeting_url} target="_blank" rel="noopener noreferrer" className="btn btn-ghost btn-sm" style={{ marginBottom: 10, display: 'inline-flex' }}>
+                          Open online meeting
+                        </a>
+                      )}
+                      {assessment.meeting_instructions && <Field label="Joining instructions" value={assessment.meeting_instructions} />}
+                    </>
+                  ) : (
+                    <Field label="Location" value={assessment.location || 'Pebbles College International School'} />
+                  )}
                   <Field label="Attendance" value={assessment.attendance || '—'} />
                   <Field label="Outcome" value={assessment.outcome || 'Awaiting result'} />
                 </div>
               ))}
+              {flow.assessment?.delivery_mode === 'online' && adm.stage === 'assessment_scheduled' && (
+                <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14, marginBottom: 18, background: 'var(--bg)' }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)', marginBottom: 5 }}>
+                    {flow.assessment.meeting_url ? 'Update online joining details' : 'Share online joining details'}
+                  </div>
+                  <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 12 }}>
+                    The parent selected an online assessment. Add a secure meeting link and optional instructions. Saving sends the joining details to the parent by email and displays them in their portal.
+                  </p>
+                  <label className="form-label" htmlFor="online-assessment-url">Secure meeting link (HTTPS)</label>
+                  <input
+                    id="online-assessment-url"
+                    type="url"
+                    className="form-control"
+                    placeholder="https://meet.google.com/…"
+                    value={onlineMeetingUrl || flow.assessment.meeting_url || ''}
+                    onChange={e => setOnlineMeetingUrl(e.target.value)}
+                    style={{ marginBottom: 10 }}
+                  />
+                  <label className="form-label" htmlFor="online-assessment-instructions">Joining instructions (optional)</label>
+                  <textarea
+                    id="online-assessment-instructions"
+                    className="form-control"
+                    rows={3}
+                    maxLength={2000}
+                    placeholder="For example: Join five minutes early. A parent or guardian should be present."
+                    value={onlineMeetingInstructions || flow.assessment.meeting_instructions || ''}
+                    onChange={e => setOnlineMeetingInstructions(e.target.value)}
+                    style={{ marginBottom: 10, resize: 'vertical' }}
+                  />
+                  <button className="btn btn-primary" disabled={onlineMeetingSaving || !(onlineMeetingUrl.trim() || flow.assessment.meeting_url)} onClick={handleSaveOnlineMeetingDetails}>
+                    {onlineMeetingSaving ? 'Sharing details…' : flow.assessment.meeting_url ? 'Update and email joining details' : 'Share joining details with parent'}
+                  </button>
+                </div>
+              )}
               {adm.stage === 'assessment_completed' && flow.assessment && !flow.assessment.outcome && (
                 <div>
                   <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 12 }}>
@@ -746,7 +839,6 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
               )}
             </Section>
           )}
-
           {adm && activeTab === 'documents' && (
             <div>
               {adm.stage === 'documents_required' && (

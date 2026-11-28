@@ -40,7 +40,7 @@ function issueDocumentToken() {
     token,
     tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
     expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
-    url: `${DOCUMENT_PORTAL_URL}?token=${token}`,
+    url: `${DOCUMENT_PORTAL_URL}#token=${token}`,
   };
 }
 

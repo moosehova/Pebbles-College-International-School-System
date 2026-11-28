@@ -103,7 +103,7 @@ export default function Classes() {
   const handleSaveTerm = async (e) => {
     e.preventDefault()
     try {
-      await api.put(\`/classes/terms/\${editingTermId}\`,termForm)
+      await api.put(`/classes/terms/${editingTermId}`,termForm)
       toast.success('Term dates updated. Calendar confirmation has been reset.')
       setEditingTermId(null)
       setTermForm({term_number:'',start_date:'',end_date:'',academic_year_id:''})
@@ -114,7 +114,7 @@ export default function Classes() {
 
   const handleSetCurrentTerm = async (termId) => {
     try {
-      await api.put(\`/classes/terms/\${termId}/set-current\`)
+      await api.put(`/classes/terms/${termId}/set-current`)
       toast.success('Current term updated')
       await load(selectedYear?.id)
     } catch(err) { toast.error(err.response?.data?.error||'Could not set current term') }
@@ -123,7 +123,7 @@ export default function Classes() {
   const handleConfirmCalendar = async () => {
     if(!selectedYear) return
     try {
-      await api.put(\`/classes/academic-years/\${selectedYear.id}/confirm-calendar\`)
+      await api.put(`/classes/academic-years/${selectedYear.id}/confirm-calendar`)
       toast.success('Three-term calendar confirmed')
       await load(selectedYear.id)
     } catch(err) { toast.error(err.response?.data?.error||'Calendar needs attention') }
@@ -133,13 +133,13 @@ export default function Classes() {
     if(!selectedYear) return
     const ok=await confirm({
       title:'Activate academic year?',
-      message:\`This activates \${selectedYear.name} and completes the previous academic year. Continue only when the new school year has officially started.\`,
+      message:`This activates ${selectedYear.name} and completes the previous academic year. Continue only when the new school year has officially started.`,
       confirmLabel:'Activate year',
     })
     if(!ok) return
     try {
-      await api.put(\`/classes/academic-years/\${selectedYear.id}/activate\`)
-      toast.success(\`\${selectedYear.name} is now the active academic year\`)
+      await api.put(`/classes/academic-years/${selectedYear.id}/activate`)
+      toast.success(`${selectedYear.name} is now the active academic year`)
       await load(selectedYear.id)
     } catch(err) { toast.error(err.response?.data?.error||'Could not activate academic year') }
   }
@@ -242,9 +242,9 @@ export default function Classes() {
         <div className="alert alert-info mb-4" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
           <strong style={{ fontSize: 14 }}>Academic calendar setup</strong>
           <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <span style={{ color: currentYear ? 'var(--green)' : 'var(--amber)' }}>{currentYear ? \`Active year: \${currentYear.name}\` : 'No active academic year'}</span>
+            <span style={{ color: currentYear ? 'var(--green)' : 'var(--amber)' }}>{currentYear ? `Active year: ${currentYear.name}` : 'No active academic year'}</span>
             <span style={{ color: currentYear?.calendar_confirmed ? 'var(--green)' : 'var(--amber)' }}>{currentYear?.calendar_confirmed ? 'Calendar confirmed' : 'Active-year calendar needs completion/confirmation'}</span>
-            <span style={{ color: gradeLevels.length ? 'var(--green)' : 'var(--amber)' }}>{gradeLevels.length ? \`\${gradeLevels.length} grade level(s)\` : 'No grade levels'}</span>
+            <span style={{ color: gradeLevels.length ? 'var(--green)' : 'var(--amber)' }}>{gradeLevels.length ? `${gradeLevels.length} grade level(s)` : 'No grade levels'}</span>
           </div>
         </div>
       )}

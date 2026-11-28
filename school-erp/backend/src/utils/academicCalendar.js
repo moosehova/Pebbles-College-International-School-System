@@ -1,22 +1,32 @@
+function normalizeISODate(value) {
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (typeof value === 'string') return value.slice(0, 10);
+  return '';
+}
+
 function isISODate(value) {
-  return typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    !Number.isNaN(Date.parse(value + 'T00:00:00Z')) &&
-    new Date(value + 'T00:00:00Z').toISOString().slice(0,10) === value;
+  const date = normalizeISODate(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !Number.isNaN(Date.parse(date + 'T00:00:00Z')) &&
+    new Date(date + 'T00:00:00Z').toISOString().slice(0,10) === date;
 }
 
 function validateDateRange(startDate, endDate, label='Date range') {
-  if (!isISODate(startDate) || !isISODate(endDate)) return label + ' must use valid YYYY-MM-DD dates.';
-  if (startDate > endDate) return label + ' end date must be on or after its start date.';
+  const start = normalizeISODate(startDate);
+  const end = normalizeISODate(endDate);
+  if (!isISODate(start) || !isISODate(end)) return label + ' must use valid YYYY-MM-DD dates.';
+  if (start > end) return label + ' end date must be on or after its start date.';
   return null;
 }
 
 function validateTermWithinYear(year, term) {
-  const dateError=validateDateRange(term.start_date,term.end_date,term.name||'Term');
-  if(dateError) return dateError;
-  if(term.start_date < year.start_date || term.end_date > year.end_date) {
-    return (term.name||'Term') + ' must fall within the academic year dates.';
-  }
+  const yearStart = normalizeISODate(year.start_date);
+  const yearEnd = normalizeISODate(year.end_date);
+  const start = normalizeISODate(term.start_date);
+  const end = normalizeISODate(term.end_date);
+  const dateError = validateDateRange(start,end,term.name||'Term');
+  if (dateError) return dateError;
+  if (start < yearStart || end > yearEnd) return (term.name||'Term') + ' must fall within the academic year dates.';
   const number=Number(term.term_number);
   if(!Number.isInteger(number)||number<1||number>3) return 'Term number must be 1, 2 or 3.';
   return null;
@@ -31,7 +41,7 @@ function validateThreeTermCalendar(year,terms) {
     if(Number(ordered[i].term_number)!==i+1) return 'The academic year must contain Term 1, Term 2 and Term 3 exactly once.';
     const termError=validateTermWithinYear(year,ordered[i]);
     if(termError) return termError;
-    if(i>0&&ordered[i].start_date<=ordered[i-1].end_date) return 'Academic terms must be ordered and must not overlap.';
+    if(i>0&&normalizeISODate(ordered[i].start_date)<=normalizeISODate(ordered[i-1].end_date)) return 'Academic terms must be ordered and must not overlap.';
   }
   return null;
 }
@@ -39,13 +49,15 @@ function validateThreeTermCalendar(year,terms) {
 function validateTermAgainstSiblings(year,term,siblings=[],excludeId=null) {
   const termError=validateTermWithinYear(year,term);
   if(termError) return termError;
+  const start=normalizeISODate(term.start_date);
+  const end=normalizeISODate(term.end_date);
   if(siblings.some(item=>item.id!==excludeId&&Number(item.term_number)===Number(term.term_number))) {
     return 'That term number already exists for this academic year.';
   }
-  if(siblings.some(item=>item.id!==excludeId&&term.start_date<=item.end_date&&term.end_date>=item.start_date)) {
+  if(siblings.some(item=>item.id!==excludeId&&start<=normalizeISODate(item.end_date)&&end>=normalizeISODate(item.start_date))) {
     return 'Term dates cannot overlap another term in the same academic year.';
   }
   return null;
 }
 
-module.exports={isISODate,validateDateRange,validateTermWithinYear,validateThreeTermCalendar,validateTermAgainstSiblings};
+module.exports={normalizeISODate,isISODate,validateDateRange,validateTermWithinYear,validateThreeTermCalendar,validateTermAgainstSiblings};

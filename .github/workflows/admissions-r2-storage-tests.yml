@@ -1,4 +1,4 @@
-name: Admissions storage and intake-year tests
+name: Admissions storage and academic calendar tests
 
 on:
   push:
@@ -13,6 +13,11 @@ on:
       - "school-erp/backend/src/utils/admissionsAcademicYear.js"
       - "school-erp/backend/tests/storage-r2.test.js"
       - "school-erp/backend/tests/admissions-academic-year.test.js"
+      - "school-erp/frontend/src/pages/Admin/Classes.jsx"
+      - "school-erp/backend/tests/academic-calendar.test.js"
+      - "school-erp/backend/src/utils/academicCalendar.js"
+      - "school-erp/backend/src/utils/runMigrations.js"
+      - "school-erp/backend/migrations/add_academic_calendar_lifecycle.sql"
       - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
   pull_request:
     paths:
@@ -43,4 +48,4 @@ jobs:
         with:
           node-version: 22
       - name: Test private R2 and admission target-year selection
-        run: node --test tests/storage-r2.test.js tests/admissions-academic-year.test.js
+        run: node --test tests/storage-r2.test.js tests/admissions-academic-year.test.js tests/academic-calendar.test.js

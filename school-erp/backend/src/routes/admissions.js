@@ -335,7 +335,7 @@ router.put('/:id/documents/:documentId/review', authorize(...STAFF_ROLES), async
     const requiredTypes = requiredDocumentTypes(admission.grade_applied);
     complete = requiredTypes.every(type =>
       types.rows.some(row => row.document_type === type && row.review_status === 'accepted')
-    );
+    ) && types.rows.every(row => row.review_status === 'accepted');
 
     await client.query(`
       UPDATE admissions
@@ -352,12 +352,20 @@ router.put('/:id/documents/:documentId/review', authorize(...STAFF_ROLES), async
     client.release();
   }
 
+  let emailSent = false;
   if (document.review_status === 'rejected' && admission.parent_email) {
-    await sendParentMail(
+    emailSent = await sendParentMail(
       admission.parent_email,
       'Action required: Pebbles College admission document',
-      `<p>Dear ${escapeHtml(admission.parent_name || 'Parent/Guardian')},</p><p>The ${escapeHtml(DOCUMENT_LABELS[document.document_type] || document.document_type)} submitted for <strong>${escapeHtml(studentName(admission))}</strong> could not be accepted.</p><p>Reason: ${escapeHtml(document.review_notes || 'Please contact the Admissions team for guidance.')}</p><p>Please use your most recent secure document upload link to submit a replacement.</p><p>Pebbles College Admissions</p>`,
+      `<p>Dear ${escapeHtml(admission.parent_name || 'Parent/Guardian')},</p><p>The ${escapeHtml(DOCUMENT_LABELS[document.document_type] || document.document_type)} submitted for <strong>${escapeHtml(studentName(admission))}</strong> could not be accepted.</p><p>Reason: ${escapeHtml(document.review_notes || 'Please contact the Admissions team for guidance.')}</p><p>Please use your most recent secure document upload link to submit a replacement. Contact the school if your link has expired.</p><p>Pebbles College Admissions</p>`,
       `The ${DOCUMENT_LABELS[document.document_type] || document.document_type} for ${studentName(admission)} could not be accepted. ${document.review_notes || 'Please contact the Admissions team.'}`
+    );
+  } else if (complete && !admission.documents_complete && admission.parent_email) {
+    emailSent = await sendParentMail(
+      admission.parent_email,
+      'Pebbles College admission documents accepted',
+      `<p>Dear ${escapeHtml(admission.parent_name || 'Parent/Guardian')},</p><p>The required admission documents for <strong>${escapeHtml(studentName(admission))}</strong> have now been reviewed and accepted.</p><p>Your application is ready for the school's final admission decision. Our Admissions team will contact you about enrolment.</p><p>Pebbles College Admissions</p>`,
+      `The required admission documents for ${studentName(admission)} have been reviewed and accepted. The Admissions team will contact you about enrolment.`
     );
   }
 
@@ -368,7 +376,7 @@ router.put('/:id/documents/:documentId/review', authorize(...STAFF_ROLES), async
     entityLabel: document.file_name,
     after: { review_status, documents_complete: complete },
   });
-  res.json({ ...document, documents_complete: complete });
+  res.json({ ...document, documents_complete: complete, email_sent: emailSent });
 });
 
 // Stream a file only to authenticated admission staff.

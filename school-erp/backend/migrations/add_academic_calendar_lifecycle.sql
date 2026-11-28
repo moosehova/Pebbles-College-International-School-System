@@ -88,18 +88,5 @@ SET is_current=(c.current_rank=1)
 FROM current_term_candidates c
 WHERE c.id=t.id;
 
--- Enforce one current term at most per academic year.
-UPDATE terms t
-SET is_current=FALSE
-WHERE t.is_current=TRUE
-  AND NOT EXISTS (
-    SELECT 1
-    FROM terms newer
-    WHERE newer.academic_year_id=t.academic_year_id
-      AND newer.is_current=TRUE
-      AND (newer.start_date>t.start_date
-        OR (newer.start_date=t.start_date AND newer.term_number>t.term_number))
-  );
-
 CREATE UNIQUE INDEX IF NOT EXISTS uq_terms_one_current_per_year
   ON terms(academic_year_id) WHERE is_current=TRUE;

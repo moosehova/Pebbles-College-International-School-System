@@ -164,13 +164,13 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         napsa_enabled: true,
         nhima_enabled: true,
       };
-      // NAPSA exemptions stay locked in production until written ZRA confirmation.
-      // The flag is deliberately absent from production by default.
-      const napsaExemptionConfirmed =
-        process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED === 'true';
+      // NAPSA deductions may be switched off only through a separate documented
+      // statutory non-liability approval process. The flag is off by default.
+      const napsaExemptionsApproved =
+        process.env.NAPSA_EXEMPTIONS_APPROVED === 'true';
       const calc = computePayrollItem(gross, config, {
         loanDeduction,
-        napsa_enabled: napsaExemptionConfirmed ? employeeOverride.napsa_enabled : true,
+        napsa_enabled: napsaExemptionsApproved ? employeeOverride.napsa_enabled : true,
         nhima_enabled: employeeOverride.nhima_enabled,
       });
 
@@ -1011,12 +1011,12 @@ router.post('/items/:id/revoke', requirePermission('payroll.manage'), async (req
 
 // GET  /api/payroll/staff/:staffId/overrides
 // Returns the current NAPSA/NHIMA settings and audit history for one employee.
-// PAYE is always enabled. NAPSA exemptions are locked until ZRA confirmation.
+// PAYE is always enabled. NAPSA exceptions require separate statutory approval.
 router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async (req, res) => {
   try {
     const { staffId } = req.params;
-    const napsaExemptionConfirmed =
-      process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED === 'true';
+    const napsaExemptionsApproved =
+      process.env.NAPSA_EXEMPTIONS_APPROVED === 'true';
 
     const staffCheck = await pool.query(
       'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
@@ -1046,10 +1046,10 @@ router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async
 
     res.json({
       overrides: {
-        napsa_enabled: napsaExemptionConfirmed ? stored.napsa_enabled : true,
+        napsa_enabled: napsaExemptionsApproved ? stored.napsa_enabled : true,
         nhima_enabled: stored.nhima_enabled,
         paye_enabled: true,
-        napsa_exemption_locked: !napsaExemptionConfirmed,
+        napsa_exemption_locked: !napsaExemptionsApproved,
         updated_at: stored.updated_at,
       },
       audit: auditRes.rows,
@@ -1066,18 +1066,18 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
   const body = req.body || {};
   const { staffId } = req.params;
   const { napsa_enabled, nhima_enabled, reason } = body;
-  const napsaExemptionConfirmed =
-    process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED === 'true';
+  const napsaExemptionsApproved =
+    process.env.NAPSA_EXEMPTIONS_APPROVED === 'true';
 
   if (Object.prototype.hasOwnProperty.call(body, 'paye_enabled')) {
     return res.status(400).json({
       error: 'PAYE cannot be toggled. It is a legal obligation that always applies.',
     });
   }
-  if (napsa_enabled === false && !napsaExemptionConfirmed) {
+  if (napsa_enabled === false && !napsaExemptionsApproved) {
     return res.status(409).json({
-      error: 'NAPSA exemptions are locked pending written ZRA confirmation.',
-      code: 'NAPSA_EXEMPTION_NOT_CONFIRMED',
+      error: 'NAPSA can only be switched off after documented statutory non-liability approval is enabled.',
+      code: 'NAPSA_EXEMPTION_NOT_APPROVED',
     });
   }
   if (napsa_enabled === undefined && nhima_enabled === undefined) {
@@ -1148,10 +1148,10 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
       return res.json({
         message: 'No changes required — values already match.',
         overrides: {
-          napsa_enabled: napsaExemptionConfirmed ? existing.napsa_enabled : true,
+          napsa_enabled: napsaExemptionsApproved ? existing.napsa_enabled : true,
           nhima_enabled: existing.nhima_enabled,
           paye_enabled: true,
-          napsa_exemption_locked: !napsaExemptionConfirmed,
+          napsa_exemption_locked: !napsaExemptionsApproved,
         },
       });
     }
@@ -1219,10 +1219,10 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
     res.json({
       message: 'Statutory deduction overrides updated.',
       overrides: {
-        napsa_enabled: napsaExemptionConfirmed ? updatedRes.rows[0].napsa_enabled : true,
+        napsa_enabled: napsaExemptionsApproved ? updatedRes.rows[0].napsa_enabled : true,
         nhima_enabled: updatedRes.rows[0].nhima_enabled,
         paye_enabled: true,
-        napsa_exemption_locked: !napsaExemptionConfirmed,
+        napsa_exemption_locked: !napsaExemptionsApproved,
         updated_at: updatedRes.rows[0].updated_at,
       },
     });

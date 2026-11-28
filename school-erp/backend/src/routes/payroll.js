@@ -119,6 +119,19 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       [req.user.school_id]
     );
 
+    // Fetch employee-level statutory settings in one query. Missing rows retain
+    // the historic behaviour: both employee deductions remain enabled.
+    const staffIds = staffRes.rows.map((staff) => staff.id);
+    const overrideRows = staffIds.length
+      ? await client.query(
+          'SELECT staff_id, napsa_enabled, nhima_enabled FROM staff_statutory_overrides WHERE staff_id = ANY($1)',
+          [staffIds]
+        )
+      : { rows: [] };
+    const overridesByStaff = new Map(
+      overrideRows.rows.map((row) => [row.staff_id, row])
+    );
+
     const items = [];
     for (const staff of staffRes.rows) {
       const basic   = parseFloat(staff.basic_salary || 0);
@@ -147,7 +160,19 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         );
       }
 
-      const calc = computePayrollItem(gross, config, { loanDeduction });
+      const employeeOverride = overridesByStaff.get(staff.id) || {
+        napsa_enabled: true,
+        nhima_enabled: true,
+      };
+      // NAPSA exemptions stay locked in production until written ZRA confirmation.
+      // The flag is deliberately absent from production by default.
+      const napsaExemptionConfirmed =
+        process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED === 'true';
+      const calc = computePayrollItem(gross, config, {
+        loanDeduction,
+        napsa_enabled: napsaExemptionConfirmed ? employeeOverride.napsa_enabled : true,
+        nhima_enabled: employeeOverride.nhima_enabled,
+      });
 
       const itemRes = await client.query(`
         INSERT INTO payroll_items
@@ -979,6 +1004,232 @@ router.post('/items/:id/revoke', requirePermission('payroll.manage'), async (req
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── Employee statutory deduction overrides ────────────────────────────────────
+
+// GET  /api/payroll/staff/:staffId/overrides
+// Returns the current NAPSA/NHIMA settings and audit history for one employee.
+// PAYE is always enabled. NAPSA exemptions are locked until ZRA confirmation.
+router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async (req, res) => {
+  try {
+    const { staffId } = req.params;
+    const napsaExemptionConfirmed =
+      process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED === 'true';
+
+    const staffCheck = await pool.query(
+      'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
+      [staffId, req.user.school_id]
+    );
+    if (!staffCheck.rows.length) return res.status(404).json({ error: 'Staff not found' });
+
+    const overrideRes = await pool.query(
+      'SELECT napsa_enabled, nhima_enabled, updated_at FROM staff_statutory_overrides WHERE staff_id=$1',
+      [staffId]
+    );
+    const stored = overrideRes.rows[0] || {
+      napsa_enabled: true,
+      nhima_enabled: true,
+      updated_at: null,
+    };
+
+    const auditRes = await pool.query(`
+      SELECT a.deduction_type, a.previous_value, a.new_value, a.reason, a.changed_at,
+             u.email AS changed_by_name
+      FROM staff_statutory_override_audit a
+      LEFT JOIN users u ON u.id = a.changed_by
+      WHERE a.staff_id = $1
+      ORDER BY a.changed_at DESC
+      LIMIT 50
+    `, [staffId]);
+
+    res.json({
+      overrides: {
+        napsa_enabled: napsaExemptionConfirmed ? stored.napsa_enabled : true,
+        nhima_enabled: stored.nhima_enabled,
+        paye_enabled: true,
+        napsa_exemption_locked: !napsaExemptionConfirmed,
+        updated_at: stored.updated_at,
+      },
+      audit: auditRes.rows,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// PUT  /api/payroll/staff/:staffId/overrides
+// Only NAPSA/NHIMA employee deductions are configurable. PAYE cannot be toggled.
+router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), async (req, res) => {
+  const body = req.body || {};
+  const { staffId } = req.params;
+  const { napsa_enabled, nhima_enabled, reason } = body;
+  const napsaExemptionConfirmed =
+    process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED === 'true';
+
+  if (Object.prototype.hasOwnProperty.call(body, 'paye_enabled')) {
+    return res.status(400).json({
+      error: 'PAYE cannot be toggled. It is a legal obligation that always applies.',
+    });
+  }
+  if (napsa_enabled === false && !napsaExemptionConfirmed) {
+    return res.status(409).json({
+      error: 'NAPSA exemptions are locked pending written ZRA confirmation.',
+      code: 'NAPSA_EXEMPTION_NOT_CONFIRMED',
+    });
+  }
+  if (napsa_enabled === undefined && nhima_enabled === undefined) {
+    return res.status(400).json({
+      error: 'Provide at least one of: napsa_enabled, nhima_enabled',
+    });
+  }
+  for (const [key, value] of [
+    ['napsa_enabled', napsa_enabled],
+    ['nhima_enabled', nhima_enabled],
+  ]) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      return res.status(400).json({ error: `${key} must be a boolean` });
+    }
+  }
+
+  let client;
+  let transactionStarted = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    transactionStarted = true;
+
+    const staffCheck = await client.query(
+      'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
+      [staffId, req.user.school_id]
+    );
+    if (!staffCheck.rows.length) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(404).json({ error: 'Staff not found' });
+    }
+
+    const existingRes = await client.query(
+      'SELECT napsa_enabled, nhima_enabled FROM staff_statutory_overrides WHERE staff_id=$1',
+      [staffId]
+    );
+    const existing = existingRes.rows[0] || {
+      napsa_enabled: true,
+      nhima_enabled: true,
+    };
+
+    const changes = [];
+    if (napsa_enabled !== undefined && napsa_enabled !== existing.napsa_enabled) {
+      changes.push({
+        deduction: 'napsa',
+        previous: existing.napsa_enabled,
+        next: napsa_enabled,
+      });
+    }
+    if (nhima_enabled !== undefined && nhima_enabled !== existing.nhima_enabled) {
+      changes.push({
+        deduction: 'nhima',
+        previous: existing.nhima_enabled,
+        next: nhima_enabled,
+      });
+    }
+
+    if (changes.length === 0) {
+      await client.query('COMMIT');
+      transactionStarted = false;
+      return res.json({
+        message: 'No changes required — values already match.',
+        overrides: {
+          napsa_enabled: napsaExemptionConfirmed ? existing.napsa_enabled : true,
+          nhima_enabled: existing.nhima_enabled,
+          paye_enabled: true,
+          napsa_exemption_locked: !napsaExemptionConfirmed,
+        },
+      });
+    }
+
+    const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+    if (!trimmedReason) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(400).json({
+        error: 'reason is required when changing statutory deduction settings',
+      });
+    }
+
+    await client.query(`
+      INSERT INTO staff_statutory_overrides
+        (staff_id, napsa_enabled, nhima_enabled, updated_by, updated_at)
+      VALUES ($1, $2, $3, $4, now())
+      ON CONFLICT (staff_id) DO UPDATE
+        SET napsa_enabled = EXCLUDED.napsa_enabled,
+            nhima_enabled = EXCLUDED.nhima_enabled,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = now()
+    `, [
+      staffId,
+      napsa_enabled ?? existing.napsa_enabled,
+      nhima_enabled ?? existing.nhima_enabled,
+      req.user.id,
+    ]);
+
+    for (const change of changes) {
+      await client.query(`
+        INSERT INTO staff_statutory_override_audit
+          (staff_id, deduction_type, previous_value, new_value, changed_by, reason)
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `, [
+        staffId,
+        change.deduction,
+        change.previous,
+        change.next,
+        req.user.id,
+        trimmedReason,
+      ]);
+    }
+
+    const updatedRes = await client.query(
+      'SELECT napsa_enabled, nhima_enabled, updated_at FROM staff_statutory_overrides WHERE staff_id=$1',
+      [staffId]
+    );
+    await client.query('COMMIT');
+    transactionStarted = false;
+
+    try {
+      await logAudit(req, {
+        action: 'update',
+        entityType: 'staff_statutory_overrides',
+        entityId: staffId,
+        changes: changes.map((change) =>
+          `${change.deduction}: ${change.previous} → ${change.next}`
+        ).join(', '),
+      });
+    } catch (auditErr) {
+      console.error('[payroll] Secondary audit log failed:', auditErr.message);
+    }
+
+    res.json({
+      message: 'Statutory deduction overrides updated.',
+      overrides: {
+        napsa_enabled: napsaExemptionConfirmed ? updatedRes.rows[0].napsa_enabled : true,
+        nhima_enabled: updatedRes.rows[0].nhima_enabled,
+        paye_enabled: true,
+        napsa_exemption_locked: !napsaExemptionConfirmed,
+        updated_at: updatedRes.rows[0].updated_at,
+      },
+    });
+  } catch (err) {
+    if (transactionStarted && client) {
+      try { await client.query('ROLLBACK'); } catch (rollbackErr) {
+        console.error('[payroll] Rollback failed:', rollbackErr.message);
+      }
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  } finally {
+    if (client) client.release();
   }
 });
 

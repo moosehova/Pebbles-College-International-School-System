@@ -677,6 +677,17 @@ CREATE TABLE audit_logs (
 CREATE INDEX idx_audit_logs_school_date ON audit_logs(school_id, created_at DESC);
 CREATE INDEX idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 
+-- Fine-grained financial permission overrides. Missing rows fall back to
+-- the built-in role defaults in middleware/auth.js.
+CREATE TABLE IF NOT EXISTS role_permissions (
+  id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id  UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  role       VARCHAR(30) NOT NULL,
+  config     JSONB NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMP DEFAULT NOW(),
+  CONSTRAINT uq_role_permissions_school_role UNIQUE (school_id, role)
+);
+
 -- ── SEED: Demo school & super admin ──────────────────
 INSERT INTO schools (id, name, address, phone, email, latitude, longitude, geofence_radius_m)
 VALUES ('11111111-1111-1111-1111-111111111111', 'Pebbles College International School', 'Cairo Road, Lusaka, Zambia', '+260977000001', 'admin@pebblescollege.edu.zm', -15.4167, 28.2833, 250);

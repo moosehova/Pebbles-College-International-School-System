@@ -44,10 +44,18 @@ function calculateNHIMA(gross, config) {
 // Runs one staff member's full payroll calculation for a given gross salary.
 // loanDeduction is capped at remaining net after statutory deductions so net
 // pay never goes negative; insufficient_pay is set true when the cap kicked in.
-function computePayrollItem(gross, config, { loanDeduction = 0 } = {}) {
-  const napsa_employee = calculateNAPSA(gross, config);
+// NAPSA/NHIMA switches apply only to employee deductions. Employer
+// contributions remain independent statutory obligations; PAYE is never toggleable.
+// A NAPSA exemption changes the PAYE base, so production API use is separately
+// locked until written ZRA confirmation is recorded in deployment configuration.
+function computePayrollItem(gross, config, {
+  loanDeduction = 0,
+  napsa_enabled = true,
+  nhima_enabled = true,
+} = {}) {
+  const napsa_employee = napsa_enabled ? calculateNAPSA(gross, config) : 0;
   const napsa_employer = calculateNAPSA(gross, config);
-  const nhima_employee = calculateNHIMA(gross, config);
+  const nhima_employee = nhima_enabled ? calculateNHIMA(gross, config) : 0;
   const nhima_employer = calculateNHIMA(gross, config);
   const paye_tax = calculatePAYE(gross - napsa_employee, config.paye_bands);
   const availableAfterStatutory = gross - napsa_employee - nhima_employee - paye_tax;

@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X, ShieldCheck, Link as LinkIcon } from 'lucide-react'
+import { ArrowLeft, User, FileText, AlertTriangle, Star, ClipboardList, UserX, UserCheck, Trash2, Pencil, Upload, X, ShieldCheck, Link as LinkIcon, ToggleLeft, ToggleRight, Lock } from 'lucide-react'
 import api, { resolveMediaUrl } from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
+import { usePermissions } from '../../context/PermissionsContext'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
 
 const TYPE_META = {
@@ -17,6 +18,7 @@ export default function StaffProfile() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { user: currentUser } = useAuth()
+  const { canFinance } = usePermissions()
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [actioning, setActioning] = useState(false)
@@ -28,7 +30,14 @@ export default function StaffProfile() {
   const [accessForm, setAccessForm] = useState({ email: '', portal_role: '' })
   const [grantingAccess, setGrantingAccess] = useState(false)
   const [copyingLink, setCopyingLink] = useState(false)
+  const [overrides, setOverrides] = useState(null)
+  const [overridesLoading, setOverridesLoading] = useState(true)
+  const [savingOverride, setSavingOverride] = useState(false)
+  const [overrideReason, setOverrideReason] = useState('')
+  const [showOverrideAudit, setShowOverrideAudit] = useState(false)
   const fileRef = useRef()
+  const canViewPayroll = canFinance('payroll.view')
+  const canManagePayroll = canFinance('payroll.manage')
 
   useEffect(() => {
     api.get(`/staff/${id}/profile`).then(r => {
@@ -37,6 +46,51 @@ export default function StaffProfile() {
     }).catch(() => setProfile(null)).finally(() => setLoading(false))
     api.get('/roles').then(r => setPortalRoles(r.data.filter(role => !['parent','student'].includes(role.base_portal)))).catch(() => {})
   }, [id])
+
+  useEffect(() => {
+    if (!canViewPayroll) {
+      setOverrides(null)
+      setOverridesLoading(false)
+      return
+    }
+    setOverridesLoading(true)
+    api.get(`/payroll/staff/${id}/overrides`)
+      .then(r => setOverrides(r.data))
+      .catch(() => setOverrides({
+        overrides: {
+          napsa_enabled: true,
+          nhima_enabled: true,
+          paye_enabled: true,
+          napsa_exemption_locked: true,
+        },
+        audit: [],
+      }))
+      .finally(() => setOverridesLoading(false))
+  }, [id, canViewPayroll])
+
+  const handleToggleOverride = async (field, currentValue) => {
+    if (!canManagePayroll) return
+    if (!overrideReason.trim()) {
+      toast.error('Enter a reason before changing a statutory deduction.')
+      return
+    }
+    setSavingOverride(field)
+    try {
+      const res = await api.put(`/payroll/staff/${id}/overrides`, {
+        [field]: !currentValue,
+        reason: overrideReason.trim(),
+      })
+      setOverrides(prev => ({ ...prev, overrides: res.data.overrides }))
+      const fresh = await api.get(`/payroll/staff/${id}/overrides`)
+      setOverrides(fresh.data)
+      setOverrideReason('')
+      toast.success(`${field === 'napsa_enabled' ? 'NAPSA' : 'NHIMA'} ${!currentValue ? 'enabled' : 'disabled'}`)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to update')
+    } finally {
+      setSavingOverride(false)
+    }
+  }
 
   const handleDeactivate = async () => {
     if (!window.confirm('Deactivate this staff member? They will no longer appear in active lists or payroll runs. You can reactivate them at any time.')) return
@@ -441,6 +495,127 @@ export default function StaffProfile() {
           </div>
         </div>
       </div>
+      {canViewPayroll && (
+        <div className="card mb-4">
+          <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="card-title">Statutory Deductions</span>
+            <button
+              className="btn btn-ghost btn-sm"
+              style={{ fontSize: 11 }}
+              onClick={() => setShowOverrideAudit(v => !v)}
+            >
+              {showOverrideAudit ? 'Hide' : 'Show'} change history
+            </button>
+          </div>
+          <div className="card-body">
+            {overridesLoading ? (
+              <p style={{ fontSize: 13, color: 'var(--muted)' }}>Loading…</p>
+            ) : (
+              <>
+                <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
+                  Employee contribution settings. PAYE remains compulsory and is never configurable here.
+                </p>
+                {overrides?.overrides?.napsa_exemption_locked && (
+                  <p style={{ fontSize: 12, color: 'var(--amber, #9A6700)', marginBottom: 12 }}>
+                    NAPSA exemptions are locked pending written ZRA confirmation. NAPSA remains ON in payroll calculations.
+                  </p>
+                )}
+                {[
+                  { key: 'napsa_enabled', label: 'NAPSA', desc: 'National Pension Scheme Authority contribution' },
+                  { key: 'nhima_enabled', label: 'NHIMA', desc: 'National Health Insurance Management Authority contribution' },
+                ].map(({ key, label, desc }) => {
+                  const enabled = overrides?.overrides?.[key] ?? true
+                  const isSaving = savingOverride === key
+                  const isLocked = key === 'napsa_enabled' && overrides?.overrides?.napsa_exemption_locked
+                  return (
+                    <div key={key} className="flex items-center justify-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{label}</div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{desc}</div>
+                      </div>
+                      {canManagePayroll ? (
+                        <button
+                          className="btn btn-ghost btn-sm btn-icon"
+                          style={{ color: enabled ? 'var(--green)' : 'var(--muted)', padding: 0 }}
+                          onClick={() => handleToggleOverride(key, enabled)}
+                          disabled={!!savingOverride || !!isLocked || !overrideReason.trim()}
+                          title={isLocked ? 'Locked pending written ZRA confirmation' : enabled ? `Disable ${label}` : `Enable ${label}`}
+                        >
+                          {isSaving ? (
+                            <span style={{ fontSize: 11, color: 'var(--muted)' }}>Saving…</span>
+                          ) : enabled ? (
+                            <ToggleRight size={28} strokeWidth={1.5} />
+                          ) : (
+                            <ToggleLeft size={28} strokeWidth={1.5} />
+                          )}
+                        </button>
+                      ) : (
+                        <span className={`badge ${enabled ? 'badge-green' : 'badge-gray'}`}>
+                          {isLocked ? 'Locked ON' : enabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+                <div className="flex items-center justify-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+                      PAYE <Lock size={11} strokeWidth={2} style={{ color: 'var(--muted)' }} />
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>Pay As You Earn — always applies</div>
+                  </div>
+                  <span className="badge badge-green">Always on</span>
+                </div>
+                {canManagePayroll && (
+                  <div style={{ marginTop: 14 }}>
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
+                      Reason for change (required and recorded in audit history)
+                    </label>
+                    <input
+                      className="form-control"
+                      style={{ maxWidth: 400 }}
+                      placeholder="Enter the reason for changing an employee deduction"
+                      value={overrideReason}
+                      onChange={e => setOverrideReason(e.target.value)}
+                    />
+                  </div>
+                )}
+                {showOverrideAudit && (
+                  <div style={{ marginTop: 16 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: 8 }}>Change History</div>
+                    {(overrides?.audit || []).length === 0 ? (
+                      <p style={{ fontSize: 12, color: 'var(--muted)' }}>No changes recorded yet</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr><th>Deduction</th><th>Change</th><th>Reason</th><th>Changed by</th><th>Date</th></tr>
+                          </thead>
+                          <tbody>
+                            {(overrides?.audit || []).map((entry) => (
+                              <tr key={`${entry.deduction_type}-${entry.changed_at}`}>
+                                <td style={{ fontWeight: 600, textTransform: 'uppercase', fontSize: 12 }}>{entry.deduction_type}</td>
+                                <td style={{ fontSize: 12 }}>
+                                  <span className={`badge ${entry.previous_value ? 'badge-green' : 'badge-gray'}`}>{entry.previous_value ? 'On' : 'Off'}</span>
+                                  {' → '}
+                                  <span className={`badge ${entry.new_value ? 'badge-green' : 'badge-gray'}`}>{entry.new_value ? 'On' : 'Off'}</span>
+                                </td>
+                                <td style={{ fontSize: 12, color: 'var(--muted)' }}>{entry.reason || '—'}</td>
+                                <td style={{ fontSize: 12 }}>{entry.changed_by_name || '—'}</td>
+                                <td style={{ fontSize: 11, color: 'var(--muted)' }}>{new Date(entry.changed_at).toLocaleString()}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

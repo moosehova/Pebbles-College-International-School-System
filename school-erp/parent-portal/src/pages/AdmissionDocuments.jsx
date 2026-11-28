@@ -61,6 +61,7 @@ export default function AdmissionDocuments() {
 
   const handleUpload = async (event) => {
     event.preventDefault()
+    const formElement = event.currentTarget
     if (!file || uploading) return
     setUploading(true)
     setNotice('')
@@ -72,7 +73,7 @@ export default function AdmissionDocuments() {
       const response = await api.post(`/public/admission-documents/${token}`, body)
       setNotice(response.data.message || 'Document uploaded securely.')
       setFile(null)
-      event.currentTarget.reset()
+      formElement.reset()
       await load()
     } catch (err) {
       setError(err.response?.data?.error || 'The document could not be uploaded. Please try again.')

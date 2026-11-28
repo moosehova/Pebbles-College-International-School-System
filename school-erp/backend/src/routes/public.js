@@ -36,7 +36,7 @@ function requiredDocumentsFor(gradeApplied) {
     ? ['birth_certificate', 'immunisation_record', 'parent_guardian_id', 'passport_photo']
     : ['birth_certificate', 'latest_school_report', 'transfer_certificate', 'parent_guardian_id', 'passport_photo'];
   const result = types.map(type => ({ type, label: DOCUMENT_LABELS[type], required: true }));
-  const gradeNumber = Number((grade.match(/grade\\s*(\\d+)/) || [])[1] || 0);
+  const gradeNumber = Number((grade.match(/grade\s*(\d+)/) || [])[1] || 0);
   if (gradeNumber === 9 || gradeNumber === 12) {
     result.push({ type: 'exam_results', label: DOCUMENT_LABELS.exam_results, required: false });
   }

@@ -227,6 +227,7 @@ router.get('/admission-documents/:token', async (req, res) => {
       WHERE a.document_token_hash=$1
         AND a.document_token_expires_at > NOW()
         AND a.assessment_status='passed'
+        AND a.status='pending'
       LIMIT 1
     `, [hashDocumentToken(token)]);
     const admission = admissionResult.rows[0];
@@ -280,6 +281,7 @@ router.post('/admission-documents/:token', (req, res) => {
         WHERE document_token_hash=$1
           AND document_token_expires_at > NOW()
           AND assessment_status='passed'
+          AND status='pending'
         LIMIT 1
       `, [hashDocumentToken(token)]);
       const admission = result.rows[0];

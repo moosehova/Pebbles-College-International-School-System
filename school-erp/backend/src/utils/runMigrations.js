@@ -21,6 +21,7 @@ const MIGRATION_FILES = [
   'add_kiosk.sql',
   'add_oshc.sql',
   'fix_payroll_types_and_loans.sql',
+  'add_assessment_first_admissions.sql',
 ];
 
 async function runMigrations() {

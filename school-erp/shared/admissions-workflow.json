@@ -69,17 +69,18 @@
       "staffNextAction": "The offer is approved. The K1,000 registration fee must be verified before final enrolment."
     },
     "registration_pending": {
-      "label": "Registration Pending",
-      "variant": "warning",
-      "actionNeeded": true,
-      "parentAction": "Submit the K1,000 registration fee and wait for the school to verify it."
-    },
-    "enrolment_pending": {
-      "label": "Registration Pending",
+      "label": "Registration Payment Pending",
       "variant": "warning",
       "actionNeeded": true,
       "parentAction": "Submit the K1,000 registration fee and wait for the school to verify it.",
-      "staffNextAction": "The K1,000 registration fee is awaiting verification. Verify it before assigning the student to a class."
+      "staffNextAction": "Verify the K1,000 registration fee before assigning the student to a class."
+    },
+    "enrolment_pending": {
+      "label": "Registration Payment Pending",
+      "variant": "warning",
+      "actionNeeded": true,
+      "parentAction": "Submit the K1,000 registration fee and wait for the school to verify it.",
+      "staffNextAction": "The K1,000 registration fee is awaiting verification. Verify it before class placement."
     },
     "enrolled": {
       "label": "Enrolled",
@@ -98,6 +99,13 @@
       "variant": "warning",
       "actionNeeded": false,
       "parentAction": "The application has been placed on the waiting list. The school will contact you if a place becomes available."
+    },
+    "class_placement_pending": {
+      "label": "Awaiting Class Placement",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "Your K1,000 registration payment has been verified. The school is assigning your child to a class and completing enrolment. No action is needed from you right now.",
+      "staffNextAction": "The K1,000 registration fee is verified. Assign the student to the correct intake-year class and complete enrolment."
     }
   },
   "progressSteps": [
@@ -142,7 +150,8 @@
       "stages": [
         "approved",
         "registration_pending",
-        "enrolment_pending"
+        "enrolment_pending",
+        "class_placement_pending"
       ]
     },
     {
@@ -206,10 +215,17 @@
     },
     {
       "key": "registration",
-      "label": "Registration Pending",
+      "label": "Registration Payment",
       "stages": [
         "registration_pending",
         "enrolment_pending"
+      ]
+    },
+    {
+      "key": "class_placement",
+      "label": "Class Placement",
+      "stages": [
+        "class_placement_pending"
       ]
     },
     {

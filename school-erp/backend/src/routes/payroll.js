@@ -1111,8 +1111,14 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
       return res.status(404).json({ error: 'Staff not found' });
     }
 
+    // Ensure a default row exists, then lock it before comparing/updating so
+    // concurrent edits cannot write misleading or out-of-order audit entries.
+    await client.query(
+      'INSERT INTO staff_statutory_overrides (staff_id) VALUES ($1) ON CONFLICT (staff_id) DO NOTHING',
+      [staffId]
+    );
     const existingRes = await client.query(
-      'SELECT napsa_enabled, nhima_enabled FROM staff_statutory_overrides WHERE staff_id=$1',
+      'SELECT napsa_enabled, nhima_enabled FROM staff_statutory_overrides WHERE staff_id=$1 FOR UPDATE',
       [staffId]
     );
     const existing = existingRes.rows[0] || {

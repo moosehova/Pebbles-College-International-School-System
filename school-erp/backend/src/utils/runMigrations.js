@@ -54,6 +54,7 @@ const MIGRATION_FILES = [
   'add_admissions_document_review.sql',
   'add_assessment_delivery_mode.sql',
   'add_academic_calendar_lifecycle.sql',
+  'add_class_placement_pending_stage.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

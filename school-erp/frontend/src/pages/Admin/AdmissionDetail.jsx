@@ -584,7 +584,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
   const isTerminal = adm?.stage === 'enrolled' || adm?.stage === 'rejected'
   const isApproved = adm?.status === 'approved'
-  const isEnrolmentPending = adm?.stage === 'enrolment_pending'
+  const isEnrolmentPending = ['enrolment_pending', 'class_placement_pending'].includes(adm?.stage)
   const isPending = adm?.status === 'pending'
   const targetIntakeYear = String(adm?.academic_year_target || '').match(/(?:19|20|21)\d{2}/)?.[0] || ''
   const enrolmentClasses = targetIntakeYear
@@ -1098,7 +1098,9 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
                 <div style={{ marginBottom: 28, padding: 16, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8 }}>
                   <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: 'var(--ink)' }}>Assign Class & Enrol</div>
                   <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-                    This student has passed the assessment decision. The K1,000 registration payment must be verified before final enrolment and class placement.
+                    {registrationPaymentVerified
+                      ? 'The K1,000 registration payment is verified. Select the correct class for the intake year and complete enrolment.'
+                      : 'This student has passed the assessment decision. The K1,000 registration payment must be verified before final enrolment and class placement.'}
                   </div>
                   <div className={registrationPaymentVerified ? 'badge badge-green' : 'badge badge-amber'} style={{ display: 'inline-block', marginBottom: 12 }}>
                     Registration payment {registrationPaymentVerified ? 'verified' : 'awaiting verification'}

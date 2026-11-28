@@ -192,6 +192,10 @@ router.put('/:id/assessment', authorize(...STAFF_ROLES), async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Application not found' });
     }
+    if (admission.status !== 'pending') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This application is already closed and cannot be reassessed.' });
+    }
     if (assessment_status === 'passed' && !admission.parent_email) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'Add the parent email address before issuing the document upload link.' });
@@ -274,8 +278,8 @@ router.post('/:id/documents/request', authorize(...STAFF_ROLES), async (req, res
   try {
     const admission = await admissionById(req.params.id, req.user.school_id);
     if (!admission) return res.status(404).json({ error: 'Application not found' });
-    if (admission.assessment_status !== 'passed') {
-      return res.status(409).json({ error: 'The parent upload link is only available after the assessment is passed.' });
+    if (admission.status !== 'pending' || admission.assessment_status !== 'passed') {
+      return res.status(409).json({ error: 'The parent upload link is only available for an active application after the assessment is passed.' });
     }
     if (!admission.parent_email) {
       return res.status(400).json({ error: 'This application has no parent email address.' });
@@ -451,7 +455,7 @@ router.put('/:id/status', authorize(...STAFF_ROLES), async (req, res) => {
   try {
     await client.query('BEGIN');
     const { status, notes, class_id } = req.body;
-    if (!['approved', 'rejected', 'waitlisted', 'pending'].includes(status)) {
+    if (!['approved', 'rejected', 'waitlisted'].includes(status)) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Invalid application status.' });
     }
@@ -464,6 +468,11 @@ router.put('/:id/status', authorize(...STAFF_ROLES), async (req, res) => {
     if (!admission) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Application not found' });
+    }
+
+    if (admission.status !== 'pending') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This application has already received a final decision.' });
     }
 
     if (status === 'approved') {
@@ -537,7 +546,8 @@ router.put('/:id/status', authorize(...STAFF_ROLES), async (req, res) => {
     const updated = await client.query(`
       UPDATE admissions
       SET status=$1, notes=$2, reviewed_by=$3, reviewed_at=NOW(),
-          student_id=COALESCE(student_id,$4)
+          student_id=COALESCE(student_id,$4),
+          document_token_hash=NULL, document_token_expires_at=NULL
       WHERE id=$5 AND school_id=$6
       RETURNING *
     `, [status, notes || null, req.user.id, student?.id || null, req.params.id, req.user.school_id]);

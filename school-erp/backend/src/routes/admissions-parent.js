@@ -190,7 +190,7 @@ router.post('/', [
          WHERE parent_user_id=$1 AND school_id=$2
            AND LOWER(first_name)=LOWER($3) AND LOWER(last_name)=LOWER($4)
            AND academic_year_target=$5 AND stage IN ('draft','submitted','under_review',
-             'documents_required','assessment_invited','assessment_scheduled','assessment_completed','decision_pending','enquiry')`,
+             'documents_required','assessment_invited','assessment_scheduled','assessment_completed','decision_pending','enquiry','class_placement_pending')`,
         [req.user.id, req.user.school_id, first_name, last_name, academic_year_target]
       );
       if (dup.rows.length) {
@@ -737,7 +737,7 @@ router.post('/:id/payments', [
     const feeType = req.body.fee_type;
     const allowed = feeType === 'assessment'
       ? ['assessment_invited','assessment_scheduled']
-      : ['approved','registration_pending','enrolment_pending'];
+      : ['approved','registration_pending','enrolment_pending','class_placement_pending'];
     if (!allowed.includes(admission.stage)) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: feeType === 'assessment'

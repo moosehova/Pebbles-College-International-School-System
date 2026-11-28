@@ -108,6 +108,7 @@ async function sendApplicationAcknowledgement(admission, id) {
       subject: 'Pebbles College has received your application',
       html: `<p>Dear ${escapeHtml(admission.parent_name || 'Parent/Guardian')},</p><p>Thank you for applying to Pebbles College for <strong>${name}</strong>.</p><p>Your application has been received (reference <strong>${applicationRef}</strong>). Our Admissions team will review it and contact you to arrange an assessment. Documents are not required until the assessment has been passed.</p><p>Pebbles College Admissions</p>`,
       text: `Pebbles College has received your admission application for ${[admission.first_name, admission.last_name].join(' ')} (reference ${applicationRef}). The Admissions team will contact you to arrange an assessment. Documents are only requested after the assessment has been passed.`,
+      sensitive: true,
     });
     return result?.id !== 'dev-mode';
   } catch (err) {

@@ -43,7 +43,6 @@ function requiredDocumentsFor(gradeApplied) {
   result.push({ type: 'other', label: DOCUMENT_LABELS.other, required: false });
   return result;
 }
-const DOCUMENT_TOKEN_TTL_DAYS = 14;
 
 const documentUpload = multer({
   storage: multer.memoryStorage(),
@@ -79,6 +78,13 @@ function isValidFileSignature(file) {
     return file.buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   }
   return false;
+}
+
+function isValidEmail(value) {
+  const email = String(value || '').trim();
+  const parts = email.split('@');
+  return parts.length === 2 && parts[0].length > 0 && parts[1].includes('.')
+    && !parts[1].startsWith('.') && !parts[1].endsWith('.') && !email.includes(' ');
 }
 
 function escapeHtml(value = '') {
@@ -161,7 +167,7 @@ router.post('/apply', async (req, res) => {
     if (!first_name?.trim() || !last_name?.trim() || !parent_name?.trim() || !parent_phone?.trim() || !parent_email?.trim()) {
       return res.status(400).json({ error: 'Student name, parent name, parent phone and parent email are required.' });
     }
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parent_email.trim())) {
+    if (!isValidEmail(parent_email)) {
       return res.status(400).json({ error: 'Enter a valid parent email address.' });
     }
 

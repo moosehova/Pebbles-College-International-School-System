@@ -8,20 +8,21 @@
  * - PUT /api/payroll/staff/:id/overrides  (update, audit, RBAC, mandatory reason)
  * - No-op behaviour: timestamps must not change
  * - POST /api/payroll/generate respecting per-employee overrides
+ * - PAYE remains based on full gross regardless of NAPSA/NHIMA toggles
  * - Employer contributions independent of employee toggle in generated payroll
  * - Historical processed payroll immutability
  */
 
-// This isolated test suite opts into the NAPSA-exemption calculation path.
-// Production remains locked unless its deployment explicitly records ZRA confirmation.
-const originalNapsaConfirmation = process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED;
-process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED = 'true';
+// This isolated test suite opts into testing documented NAPSA exception approvals.
+// Production remains locked unless its compliance process explicitly enables them.
+const originalNapsaConfirmation = process.env.NAPSA_EXEMPTIONS_APPROVED;
+process.env.NAPSA_EXEMPTIONS_APPROVED = 'true';
 
 const bcrypt      = require('bcryptjs');
 const { app, loginAsAdmin, extractCookie, waitForMigrations } = require('./helpers');
 const request     = require('supertest');
 const pool        = require('../src/config/database');
-const { computePayrollItem, FALLBACK_CONFIG } = require('../src/utils/payrollEngine');
+const { computePayrollItem, calculatePAYE, FALLBACK_CONFIG } = require('../src/utils/payrollEngine');
 
 let agent, csrfToken, adminUserId;
 let teacherAgent, teacherCsrfToken, teacherUserId;
@@ -88,8 +89,8 @@ afterAll(async () => {
   if (staffId1)      await pool.query('DELETE FROM staff WHERE id=$1',  [staffId1]);
   if (staffId2)      await pool.query('DELETE FROM staff WHERE id=$1',  [staffId2]);
   if (teacherUserId) await pool.query('DELETE FROM users WHERE id=$1',  [teacherUserId]);
-  if (originalNapsaConfirmation === undefined) delete process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED;
-  else process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED = originalNapsaConfirmation;
+  if (originalNapsaConfirmation === undefined) delete process.env.NAPSA_EXEMPTIONS_APPROVED;
+  else process.env.NAPSA_EXEMPTIONS_APPROVED = originalNapsaConfirmation;
 });
 
 // ─── payrollEngine unit tests ──────────────────────────────────────────────────
@@ -108,16 +109,22 @@ describe('payrollEngine.computePayrollItem — statutory override options', () =
     expect(r.net_salary).toBeLessThan(gross);
   });
 
-  test('napsa_enabled=false: employee NAPSA is 0, employer NAPSA still full, PAYE increases', () => {
+  test('NAPSA employee deduction does not reduce PAYE on full chargeable gross', () => {
     const withNapsa    = computePayrollItem(gross, config, { napsa_enabled: true,  nhima_enabled: true });
     const withoutNapsa = computePayrollItem(gross, config, { napsa_enabled: false, nhima_enabled: true });
 
+    expect(withNapsa.napsa_employee).toBeGreaterThan(0);
     expect(withoutNapsa.napsa_employee).toBe(0);
-    // Employer contribution is an independent statutory obligation — must NOT be zeroed
+    // Employer contribution is an independent statutory obligation — must NOT be zeroed.
     expect(withoutNapsa.napsa_employer).toBeGreaterThan(0);
     expect(withoutNapsa.napsa_employer).toBeCloseTo(withNapsa.napsa_employer, 2);
-    // No NAPSA relief means full gross is taxable → higher PAYE
-    expect(withoutNapsa.paye_tax).toBeGreaterThan(withNapsa.paye_tax);
+    // PAYE must be the same regardless of NAPSA and must equal tax on full gross.
+    const expectedPaye = calculatePAYE(gross, config.paye_bands);
+    expect(withNapsa.paye_tax).toBeCloseTo(expectedPaye, 2);
+    expect(withoutNapsa.paye_tax).toBeCloseTo(expectedPaye, 2);
+    // Only the employee's NAPSA net-pay deduction changes.
+    expect(withoutNapsa.net_salary - withNapsa.net_salary)
+      .toBeCloseTo(withNapsa.napsa_employee, 2);
   });
 
   test('nhima_enabled=false: employee NHIMA is 0, employer NHIMA still full, PAYE unchanged', () => {
@@ -141,9 +148,10 @@ describe('payrollEngine.computePayrollItem — statutory override options', () =
     // Employer obligations remain
     expect(allOff.napsa_employer).toBeGreaterThan(0);
     expect(allOff.nhima_employer).toBeGreaterThan(0);
-    // Higher PAYE because no NAPSA relief
+    // PAYE stays based on full gross even when both employee deductions are off.
     const allOn = computePayrollItem(gross, config, { napsa_enabled: true, nhima_enabled: true });
-    expect(allOff.paye_tax).toBeGreaterThan(allOn.paye_tax);
+    expect(allOff.paye_tax).toBeCloseTo(allOn.paye_tax, 2);
+    expect(allOff.paye_tax).toBeCloseTo(calculatePAYE(gross, config.paye_bands), 2);
   });
 
   test('default options (no override args): behaves identically to all-enabled', () => {
@@ -196,22 +204,22 @@ describe('GET /api/payroll/staff/:id/overrides', () => {
 //   13. no-op timestamp check  → no state change (napsa=T, no-op)
 
 describe('PUT /api/payroll/staff/:id/overrides', () => {
-  test('blocks NAPSA exemption until written ZRA confirmation is configured', async () => {
-    delete process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED;
+  test('blocks NAPSA OFF until the separate statutory-exception approval control is enabled', async () => {
+    delete process.env.NAPSA_EXEMPTIONS_APPROVED;
     try {
       const res = await agent
         .put(`/api/payroll/staff/${staffId1}/overrides`)
         .set('x-csrf-token', csrfToken)
-        .send({ napsa_enabled: false, reason: 'Attempted before ZRA confirmation' });
+        .send({ napsa_enabled: false, reason: 'Attempted without documented NAPSA non-liability' });
       expect(res.status).toBe(409);
-      expect(res.body.code).toBe('NAPSA_EXEMPTION_NOT_CONFIRMED');
+      expect(res.body.code).toBe('NAPSA_EXEMPTION_NOT_APPROVED');
 
       const current = await agent.get(`/api/payroll/staff/${staffId1}/overrides`);
       expect(current.status).toBe(200);
       expect(current.body.overrides.napsa_enabled).toBe(true);
       expect(current.body.overrides.napsa_exemption_locked).toBe(true);
     } finally {
-      process.env.ZRA_NAPSA_EXEMPTION_CONFIRMED = 'true';
+      process.env.NAPSA_EXEMPTIONS_APPROVED = 'true';
     }
   });
 

@@ -63,4 +63,54 @@ async function saveUploadedFile(file, folder) {
   return `/uploads/${filename}`;
 }
 
-module.exports = { saveUploadedFile, FIREBASE_CONFIGURED };
+
+const privateUploadDir = path.join(__dirname, '..', '..', 'private-uploads');
+
+async function savePrivateUploadedFile(file, folder) {
+  const filename = randomFilename(file.originalname);
+  const safeFolder = String(folder || 'misc').replace(/[^a-z0-9_-]/gi, '');
+  if (!safeFolder) throw new Error('Invalid private upload folder');
+
+  if (bucket) {
+    const objectPath = `private/${safeFolder}/${filename}`;
+    await bucket.file(objectPath).save(file.buffer, {
+      resumable: false,
+      metadata: {
+        contentType: file.mimetype,
+        cacheControl: 'private, no-store, max-age=0',
+      },
+    });
+    return `firebase-private://${objectPath}`;
+  }
+
+  const dir = path.join(privateUploadDir, safeFolder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, filename), file.buffer, { flag: 'wx' });
+  return `local-private://${safeFolder}/${filename}`;
+}
+
+async function readPrivateUploadedFile(storageKey) {
+  if (typeof storageKey !== 'string') throw new Error('Invalid private storage key');
+
+  if (storageKey.startsWith('firebase-private://')) {
+    if (!bucket) throw new Error('Private Firebase Storage is not configured');
+    const objectPath = storageKey.slice('firebase-private://'.length);
+    if (!objectPath.startsWith('private/') || objectPath.includes('..')) {
+      throw new Error('Invalid private storage path');
+    }
+    const [buffer] = await bucket.file(objectPath).download();
+    return buffer;
+  }
+
+  if (storageKey.startsWith('local-private://')) {
+    const relativePath = storageKey.slice('local-private://'.length);
+    const resolved = path.resolve(privateUploadDir, relativePath);
+    const root = path.resolve(privateUploadDir) + path.sep;
+    if (!resolved.startsWith(root)) throw new Error('Invalid private storage path');
+    return fs.promises.readFile(resolved);
+  }
+
+  throw new Error('Unsupported private storage key');
+}
+
+module.exports = { saveUploadedFile, savePrivateUploadedFile, readPrivateUploadedFile, FIREBASE_CONFIGURED };

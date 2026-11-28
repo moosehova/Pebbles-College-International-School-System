@@ -19,7 +19,7 @@ function smtpTransport() {
   });
 }
 
-async function sendMail({ to, subject, html, text }) {
+async function sendMail({ to, subject, html, text, sensitive = false }) {
   // 1. Try Resend
   if (resend) {
     console.log(`[mailer:resend] sending "${subject}" to ${to} from ${FROM}`);
@@ -41,8 +41,8 @@ async function sendMail({ to, subject, html, text }) {
     return { id: 'smtp' };
   }
 
-  // 3. Dev fallback — log the full text so the reset URL is visible in Vercel logs
-  console.log(`[mailer:dev] would send "${subject}" to ${to}\n${text || html}`);
+  // 3. Dev fallback — redact bodies for sensitive messages such as admission upload links
+  console.log(`[mailer:dev] would send "${subject}" to ${to}\n${sensitive ? '[message body redacted]' : (text || html)}`);
   return { id: 'dev-mode' };
 }
 

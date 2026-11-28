@@ -93,7 +93,24 @@ app.use(limiter);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'));
+if (process.env.NODE_ENV !== 'test') {
+  // Admission upload tokens are bearer credentials. Never write them to request logs.
+  morgan.token('safe-url', req => {
+    const url = req.originalUrl || req.url || '';
+    const prefix = '/admission-documents/';
+    const start = url.indexOf(prefix);
+    if (start < 0) return url;
+    const tokenStart = start + prefix.length;
+    const slash = url.indexOf('/', tokenStart);
+    const query = url.indexOf('?', tokenStart);
+    const stops = [slash, query].filter(i => i >= 0);
+    const tokenEnd = stops.length ? Math.min(...stops) : url.length;
+    const token = url.slice(tokenStart, tokenEnd);
+    const isHexToken = token.length === 64 && Array.from(token).every(ch => '0123456789abcdefABCDEF'.includes(ch));
+    return isHexToken ? `${url.slice(0, tokenStart)}[redacted]${url.slice(tokenEnd)}` : url;
+  });
+  app.use(morgan(':method :safe-url :status :res[content-length] - :response-time ms'));
+}
 
 // Lets the frontend ask for PDFs as base64 JSON, so PDF-handling browser
 // extensions can't swallow the response body. See the middleware for details.

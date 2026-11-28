@@ -2,11 +2,37 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "routes": [
-    { "src": "/about",       "dest": "/about.html" },
-    { "src": "/academics",   "dest": "/academics.html" },
-    { "src": "/school-life", "dest": "/school-life.html" },
-    { "src": "/admissions",  "dest": "/admissions.html" },
-    { "src": "/contact",     "dest": "/contact.html" },
-    { "src": "/",            "dest": "/index.html" }
+    {
+      "src": "/about/?$",
+      "dest": "/about.html"
+    },
+    {
+      "src": "/academics/?$",
+      "dest": "/academics.html"
+    },
+    {
+      "src": "/admissions/?$",
+      "dest": "/admissions.html"
+    },
+    {
+      "src": "/school-life/?$",
+      "dest": "/school-life.html"
+    },
+    {
+      "src": "/oshc/?$",
+      "dest": "/oshc.html"
+    },
+    {
+      "src": "/news-events/?$",
+      "dest": "/news-events.html"
+    },
+    {
+      "src": "/contact/?$",
+      "dest": "/contact.html"
+    },
+    {
+      "src": "/?$",
+      "dest": "/index.html"
+    }
   ]
 }

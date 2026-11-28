@@ -104,6 +104,18 @@ export default function Admissions() {
   const awaitingDocuments = admissions.filter(a => a.assessment_status === 'passed' && !a.documents_complete).length
   const pendingReview = admissions.reduce((sum, a) => sum + Number(a.pending_documents || 0), 0)
 
+  const updateParentEmail = async (admission) => {
+    const value = window.prompt('Parent / guardian email address:', admission.parent_email || '')
+    if (value === null) return
+    try {
+      await api.put(`/admissions/${admission.id}/parent-email`, { parent_email: value })
+      toast.success('Parent email updated')
+      await load()
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to update parent email')
+    }
+  }
+
   const startAssessment = (admission) => {
     const date = admission.assessment_at ? new Date(admission.assessment_at) : null
     const localValue = date && !Number.isNaN(date.getTime())
@@ -327,7 +339,7 @@ export default function Admissions() {
                 <div className="form-group"><label className="form-label">Parent / Guardian Name *</label><input className="form-control" required value={form.parent_name} onChange={e => setForm({ ...form, parent_name: e.target.value })} /></div>
                 <div className="form-group"><label className="form-label">Parent Phone *</label><input className="form-control" required placeholder="+260 9XX XXX XXX" value={form.parent_phone} onChange={e => setForm({ ...form, parent_phone: e.target.value })} /></div>
               </div>
-              <div className="form-group"><label className="form-label">Parent Email</label><input className="form-control" type="email" value={form.parent_email} onChange={e => setForm({ ...form, parent_email: e.target.value })} /></div>
+              <div className="form-group"><label className="form-label">Parent Email</label><input className="form-control" type="email" required value={form.parent_email} onChange={e => setForm({ ...form, parent_email: e.target.value })} /></div>
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Create application'}</button>
                 <button type="button" className="btn btn-ghost" onClick={() => setShowForm(false)}>Cancel</button>
@@ -363,6 +375,9 @@ export default function Admissions() {
                   <td>
                     <div>{a.parent_name || '—'}</div>
                     <div style={{ fontSize: 11, color: 'var(--muted)' }}>{a.parent_email || a.parent_phone || 'No contact details'}</div>
+                    <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 4, padding: '2px 7px', fontSize: 10 }} onClick={() => updateParentEmail(a)}>
+                      {a.parent_email ? 'Edit email' : 'Add email'}
+                    </button>
                   </td>
                   <td style={{ fontSize: 12 }}>{formatDate(a.applied_at)}</td>
                   <td>

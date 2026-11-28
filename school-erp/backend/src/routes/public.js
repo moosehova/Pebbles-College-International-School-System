@@ -11,18 +11,38 @@ const { savePrivateUploadedFile } = require('../utils/storage');
 
 const DOCUMENT_TYPES = new Set([
   'birth_certificate',
+  'immunisation_record',
+  'parent_guardian_id',
   'latest_school_report',
+  'transfer_certificate',
   'passport_photo',
-  'transfer_letter',
+  'exam_results',
   'other',
 ]);
 const DOCUMENT_LABELS = {
   birth_certificate: 'Birth certificate',
-  latest_school_report: 'Latest school report',
+  immunisation_record: 'Immunisation records',
+  parent_guardian_id: 'Parent/guardian ID',
+  latest_school_report: 'Previous school report(s)',
+  transfer_certificate: 'Transfer/leaving certificate',
   passport_photo: 'Passport-size photograph',
-  transfer_letter: 'Transfer letter',
+  exam_results: 'Grade 9/12 examination results',
   other: 'Other supporting document',
 };
+
+function requiredDocumentsFor(gradeApplied) {
+  const grade = String(gradeApplied || '').toLowerCase();
+  const types = grade.includes('ecd') || grade.includes('nursery') || grade.includes('reception')
+    ? ['birth_certificate', 'immunisation_record', 'parent_guardian_id', 'passport_photo']
+    : ['birth_certificate', 'latest_school_report', 'transfer_certificate', 'parent_guardian_id', 'passport_photo'];
+  const result = types.map(type => ({ type, label: DOCUMENT_LABELS[type], required: true }));
+  const gradeNumber = Number((grade.match(/grade\\s*(\\d+)/) || [])[1] || 0);
+  if (gradeNumber === 9 || gradeNumber === 12) {
+    result.push({ type: 'exam_results', label: DOCUMENT_LABELS.exam_results, required: false });
+  }
+  result.push({ type: 'other', label: DOCUMENT_LABELS.other, required: false });
+  return result;
+}
 const DOCUMENT_TOKEN_TTL_DAYS = 14;
 
 const documentUpload = multer({
@@ -214,12 +234,7 @@ router.get('/admission-documents/:token', async (req, res) => {
       grade_applied: admission.grade_applied,
       documents_complete: admission.documents_complete,
       expires_at: admission.document_token_expires_at,
-      required_documents: [
-        { type: 'birth_certificate', label: 'Birth certificate', required: true },
-        { type: 'latest_school_report', label: 'Latest school report', required: true },
-        { type: 'passport_photo', label: 'Passport-size photograph', required: true },
-        { type: 'transfer_letter', label: 'Transfer letter (if applicable)', required: false },
-      ],
+      required_documents: requiredDocumentsFor(admission.grade_applied),
       documents: docs.rows.map(row => ({
         ...row,
         label: DOCUMENT_LABELS[row.document_type] || row.document_type,

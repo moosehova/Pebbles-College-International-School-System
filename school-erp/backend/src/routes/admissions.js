@@ -47,7 +47,7 @@ function issueDocumentToken() {
 async function sendParentMail(to, subject, html, text) {
   if (!to) return false;
   try {
-    const result = await sendMail({ to, subject, html, text });
+    const result = await sendMail({ to, subject, html, text, sensitive: true });
     return result?.id !== 'dev-mode';
   } catch (err) {
     console.error('[admissions email]', subject, err.message);

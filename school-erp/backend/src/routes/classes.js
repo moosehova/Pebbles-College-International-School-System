@@ -639,8 +639,9 @@ router.delete('/terms/:id', authorize('admin', 'super_admin'), async (req, res) 
     \`, [req.params.id, req.user.school_id]);
     if (!termResult.rows[0]) return res.status(404).json({ error: 'Term not found.' });
     if (termResult.rows[0].status !== 'planned') return res.status(409).json({ error: 'Only planned academic-year terms can be removed.' });
-    const result = await pool.query('DELETE FROM terms WHERE id=$1 RETURNING id', [req.params.id]);
+    const result = await pool.query('DELETE FROM terms WHERE id=$1 RETURNING id, academic_year_id', [req.params.id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Term not found.' });
+    await pool.query('UPDATE academic_years SET calendar_confirmed=false WHERE id=$1', [result.rows[0].academic_year_id]);
     res.json({ message: 'Term removed' });
   } catch (err) {
     if (err.code === '23503') return res.status(409).json({ error: 'Cannot delete — assessments or fee records reference this term' });

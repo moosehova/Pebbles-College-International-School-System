@@ -28,13 +28,14 @@ const ADMISSION_BADGE = {
 }
 const DOCUMENT_LABELS = {
   birth_certificate: 'Birth certificate',
-  latest_school_report: 'Latest school report',
+  immunisation_record: 'Immunisation records',
+  parent_guardian_id: 'Parent/guardian ID',
+  latest_school_report: 'Previous school report(s)',
+  transfer_certificate: 'Transfer/leaving certificate',
   passport_photo: 'Passport-size photograph',
-  transfer_letter: 'Transfer letter',
+  exam_results: 'Grade 9/12 examination results',
   other: 'Other supporting document',
 }
-const REQUIRED_DOCUMENTS = ['birth_certificate', 'latest_school_report', 'passport_photo']
-
 const emptyForm = () => ({
   first_name: '', last_name: '', date_of_birth: '', gender: '',
   grade_applied: '', parent_name: '', parent_phone: '', parent_email: '',
@@ -71,6 +72,7 @@ export default function Admissions() {
   const [assessmentSaving, setAssessmentSaving] = useState(false)
   const [documentsAdmission, setDocumentsAdmission] = useState(null)
   const [documents, setDocuments] = useState([])
+  const [requiredDocumentTypes, setRequiredDocumentTypes] = useState([])
   const [documentsLoading, setDocumentsLoading] = useState(false)
   const [documentBusy, setDocumentBusy] = useState(null)
   const [approvingId, setApprovingId] = useState(null)
@@ -98,7 +100,7 @@ export default function Admissions() {
     () => filter === 'all' ? admissions : admissions.filter(a => a.status === filter),
     [admissions, filter]
   )
-  const pendingAssessment = admissions.filter(a => a.assessment_status === 'not_scheduled').length
+  const pendingAssessment = admissions.filter(a => a.status === 'pending' && a.assessment_status === 'not_scheduled').length
   const awaitingDocuments = admissions.filter(a => a.assessment_status === 'passed' && !a.documents_complete).length
   const pendingReview = admissions.reduce((sum, a) => sum + Number(a.pending_documents || 0), 0)
 
@@ -147,10 +149,12 @@ export default function Admissions() {
   const openDocuments = async (admission) => {
     setDocumentsAdmission(admission)
     setDocuments([])
+    setRequiredDocumentTypes([])
     setDocumentsLoading(true)
     try {
       const response = await api.get(`/admissions/${admission.id}/documents`)
       setDocuments(response.data.documents || [])
+      setRequiredDocumentTypes(response.data.required_document_types || [])
     } catch (err) {
       toast.error(err.response?.data?.error || 'Unable to load documents')
     } finally {
@@ -177,6 +181,7 @@ export default function Admissions() {
       toast.success(review_status === 'accepted' ? 'Document accepted' : 'Replacement requested and parent notified')
       const response = await api.get(`/admissions/${documentsAdmission.id}/documents`)
       setDocuments(response.data.documents || [])
+      setRequiredDocumentTypes(response.data.required_document_types || [])
       await load()
     } catch (err) {
       toast.error(err.response?.data?.error || 'Unable to update document')
@@ -265,9 +270,9 @@ export default function Admissions() {
     }
   }
 
-  const requiredAccepted = REQUIRED_DOCUMENTS.every(type =>
-    documents.some(doc => doc.document_type === type && doc.review_status === 'accepted')
-  )
+  const requiredAccepted = requiredDocumentTypes.length > 0
+    && requiredDocumentTypes.every(type => documents.some(doc => doc.document_type === type && doc.review_status === 'accepted'))
+    && documents.every(doc => doc.review_status === 'accepted')
 
   return (
     <div>
@@ -303,7 +308,7 @@ export default function Admissions() {
                 <div className="form-group"><label className="form-label">Grade Applied</label>
                   <select className="form-control" value={form.grade_applied} onChange={e => setForm({ ...form, grade_applied: e.target.value })}>
                     <option value="">Select grade</option>
-                    {['ELC', 'Year 1', 'Year 2', 'Year 3', 'Year 4', 'Year 5', 'Year 6', 'Year 7'].map(g => <option key={g}>{g}</option>)}
+                    {['ECD - Nursery', 'ECD - Reception', ...Array.from({ length: 12 }, (_, i) => `Grade ${i + 1}`)].map(g => <option key={g}>{g}</option>)}
                   </select>
                 </div>
                 <div className="form-group"><label className="form-label">Date of Birth</label><input className="form-control" type="date" value={form.date_of_birth} onChange={e => setForm({ ...form, date_of_birth: e.target.value })} /></div>
@@ -470,7 +475,7 @@ export default function Admissions() {
                         <tr key={doc.id}>
                           <td>
                             <div style={{ fontWeight: 700 }}>{DOCUMENT_LABELS[doc.document_type] || doc.document_label || doc.document_type}</div>
-                            {REQUIRED_DOCUMENTS.includes(doc.document_type) && <span style={{ color: 'var(--amber)', fontSize: 10, fontWeight: 800 }}>REQUIRED</span>}
+                            {requiredDocumentTypes.includes(doc.document_type) && <span style={{ color: 'var(--amber)', fontSize: 10, fontWeight: 800 }}>REQUIRED</span>}
                           </td>
                           <td>
                             <div style={{ fontSize: 12 }}>{doc.file_name}</div>
@@ -492,7 +497,7 @@ export default function Admissions() {
               )}
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {requiredAccepted ? 'All required documents are accepted.' : 'Required: birth certificate, latest school report and passport-size photograph.'}
+                  {requiredAccepted ? 'All required documents are accepted.' : 'Required checklist: {requiredDocumentTypes.map(type => DOCUMENT_LABELS[type] || type).join(', ')}.'}
                 </div>
                 <span className={`badge ${requiredAccepted ? 'badge-green' : 'badge-amber'}`}>{requiredAccepted ? 'Ready for enrolment approval' : 'Review outstanding'}</span>
               </div>

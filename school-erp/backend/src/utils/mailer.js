@@ -41,7 +41,7 @@ async function sendMail({ to, subject, html, text, sensitive = false }) {
     return { id: 'smtp' };
   }
 
-  // 3. Dev fallback — log the full text so the reset URL is visible in Vercel logs
+  // 3. Dev fallback — redact bodies for sensitive messages such as admission upload links
   console.log(`[mailer:dev] would send "${subject}" to ${to}\n${sensitive ? '[message body redacted]' : (text || html)}`);
   return { id: 'dev-mode' };
 }

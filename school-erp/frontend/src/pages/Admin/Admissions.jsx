@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  Plus, Check, X, FileText, CalendarDays, RefreshCw, Download,
-  Mail, ClipboardCheck, AlertCircle,
+  Plus, Check, X, FileText, CalendarDays, Download,
+  Mail, ClipboardCheck,
 } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
@@ -174,11 +174,17 @@ export default function Admissions() {
         setDocumentBusy(null)
         return
       }
-      await api.put(`/admissions/${documentsAdmission.id}/documents/${document.id}/review`, {
+      const reviewResponse = await api.put(`/admissions/${documentsAdmission.id}/documents/${document.id}/review`, {
         review_status,
         review_notes,
       })
-      toast.success(review_status === 'accepted' ? 'Document accepted' : 'Replacement requested and parent notified')
+      if (reviewResponse.data.email_sent) {
+        toast.success(review_status === 'accepted' ? 'Document accepted and parent emailed' : 'Replacement requested and parent notified')
+      } else if (reviewResponse.data.documents_complete || review_status === 'rejected') {
+        toast.error('Document review saved, but the parent email was not delivered. Check the email service configuration.')
+      } else {
+        toast.success(review_status === 'accepted' ? 'Document accepted' : 'Replacement requested')
+      }
       const response = await api.get(`/admissions/${documentsAdmission.id}/documents`)
       setDocuments(response.data.documents || [])
       setRequiredDocumentTypes(response.data.required_document_types || [])

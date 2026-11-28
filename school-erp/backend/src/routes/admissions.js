@@ -9,12 +9,21 @@ const { readPrivateUploadedFile } = require('../utils/storage');
 router.use(authenticate);
 
 const STAFF_ROLES = ['admin', 'super_admin', 'admin_officer'];
-const REQUIRED_DOCUMENT_TYPES = ['birth_certificate', 'latest_school_report', 'passport_photo'];
+function requiredDocumentTypes(gradeApplied) {
+  const grade = String(gradeApplied || '').toLowerCase();
+  if (grade.includes('ecd') || grade.includes('nursery') || grade.includes('reception')) {
+    return ['birth_certificate', 'immunisation_record', 'parent_guardian_id', 'passport_photo'];
+  }
+  return ['birth_certificate', 'latest_school_report', 'transfer_certificate', 'parent_guardian_id', 'passport_photo'];
+}
 const DOCUMENT_LABELS = {
   birth_certificate: 'Birth certificate',
-  latest_school_report: 'Latest school report',
+  immunisation_record: 'Immunisation records',
+  parent_guardian_id: 'Parent/guardian ID',
+  latest_school_report: 'Previous school report(s)',
+  transfer_certificate: 'Transfer/leaving certificate',
   passport_photo: 'Passport-size photograph',
-  transfer_letter: 'Transfer letter',
+  exam_results: 'Grade 9/12 examination results',
   other: 'Other supporting document',
 };
 const DOCUMENT_PORTAL_URL = (process.env.PUBLIC_ADMISSIONS_URL || 'https://portal.pebbleseducation.com.au/admissions/documents').replace(/\/$/, '');
@@ -272,7 +281,7 @@ router.get('/:id/documents', authorize(...STAFF_ROLES), async (req, res) => {
       ORDER BY uploaded_at ASC
     `, [req.params.id, req.user.school_id]);
     res.json({
-      required_document_types: REQUIRED_DOCUMENT_TYPES,
+      required_document_types: requiredDocumentTypes(admission.grade_applied),
       documents: result.rows.map(row => ({ ...row, document_label: DOCUMENT_LABELS[row.document_type] || row.document_type })),
     });
   } catch (err) {
@@ -323,7 +332,8 @@ router.put('/:id/documents/:documentId/review', authorize(...STAFF_ROLES), async
       FROM admission_documents
       WHERE admission_id=$1 AND school_id=$2
     `, [req.params.id, req.user.school_id]);
-    complete = REQUIRED_DOCUMENT_TYPES.every(type =>
+    const requiredTypes = requiredDocumentTypes(admission.grade_applied);
+    complete = requiredTypes.every(type =>
       types.rows.some(row => row.document_type === type && row.review_status === 'accepted')
     );
 

@@ -517,7 +517,7 @@ export default function StaffProfile() {
                 </p>
                 {overrides?.overrides?.napsa_exemption_locked && (
                   <p style={{ fontSize: 12, color: 'var(--amber, #9A6700)', marginBottom: 12 }}>
-                    NAPSA exemptions are locked pending written ZRA confirmation. NAPSA remains ON in payroll calculations.
+                    NAPSA remains ON until HR/Finance verifies and documents that this employee is not legally liable to contribute. Do not switch it off for an eligible employee.
                   </p>
                 )}
                 {[
@@ -539,7 +539,7 @@ export default function StaffProfile() {
                           style={{ color: enabled ? 'var(--green)' : 'var(--muted)', padding: 0 }}
                           onClick={() => handleToggleOverride(key, enabled)}
                           disabled={!!savingOverride || !!isLocked || !overrideReason.trim()}
-                          title={isLocked ? 'Locked pending written ZRA confirmation' : enabled ? `Disable ${label}` : `Enable ${label}`}
+                          title={isLocked ? 'Locked pending documented NAPSA compliance approval' : enabled ? `Disable ${label}` : `Enable ${label}`}
                         >
                           {isSaving ? (
                             <span style={{ fontSize: 11, color: 'var(--muted)' }}>Saving…</span>
@@ -574,7 +574,7 @@ export default function StaffProfile() {
                     <input
                       className="form-control"
                       style={{ maxWidth: 400 }}
-                      placeholder="Enter the reason for changing an employee deduction"
+                      placeholder="Enter the NAPSA non-liability evidence/reference or reason for this change"
                       value={overrideReason}
                       onChange={e => setOverrideReason(e.target.value)}
                     />

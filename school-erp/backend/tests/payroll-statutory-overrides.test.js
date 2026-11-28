@@ -437,11 +437,25 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     const item1 = itemsRes.rows.find(r => r.staff_id === staffId1);
     const item2 = itemsRes.rows.find(r => r.staff_id === staffId2);
 
-    // Both employees must be present — conditional guards are not acceptable here
+    // Both employees must be present — conditional guards are not acceptable here.
     expect(item1).toBeDefined();
     expect(item2).toBeDefined();
     expect(parseFloat(item1.napsa_employee)).toBe(0);
     expect(parseFloat(item2.napsa_employee)).toBeGreaterThan(0);
+
+    // Generated PAYE must equal the progressive tax on each employee's full
+    // gross salary, without subtracting NAPSA or NHIMA employee contributions.
+    const configRes = await pool.query(
+      'SELECT paye_bands FROM payroll_statutory_config WHERE school_id=$1 AND year <= $2 ORDER BY year DESC LIMIT 1',
+      [schoolId, TEST_YEAR]
+    );
+    const payeBands = configRes.rows[0]?.paye_bands || FALLBACK_CONFIG.paye_bands;
+    for (const item of [item1, item2]) {
+      expect(parseFloat(item.paye_tax)).toBeCloseTo(
+        calculatePAYE(parseFloat(item.gross_salary), payeBands),
+        2
+      );
+    }
   });
 
   test('employer NAPSA contribution is non-zero even when employee NAPSA is disabled', async () => {

@@ -1,0 +1,48 @@
+name: Admissions document request batch tests
+
+on:
+  push:
+    branches:
+      - admissions-release-integration
+    paths:
+      - ".github/workflows/document-request-batch-tests.yml"
+      - "school-erp/backend/src/routes/admissions.js"
+      - "school-erp/backend/src/utils/admissionsNotifications.js"
+      - "school-erp/backend/src/utils/documentRequestNotification.js"
+      - "school-erp/backend/tests/document-request-notification.test.js"
+      - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
+  pull_request:
+    paths:
+      - ".github/workflows/document-request-batch-tests.yml"
+      - "school-erp/backend/src/routes/admissions.js"
+      - "school-erp/backend/src/utils/admissionsNotifications.js"
+      - "school-erp/backend/src/utils/documentRequestNotification.js"
+      - "school-erp/backend/tests/document-request-notification.test.js"
+      - "school-erp/frontend/src/pages/Admin/AdmissionDetail.jsx"
+
+permissions:
+  contents: read
+
+jobs:
+  document-request-batch:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school-erp/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate backend syntax
+        run: |
+          node --check src/routes/admissions.js
+          node --check src/utils/admissionsNotifications.js
+          node --check src/utils/documentRequestNotification.js
+
+      - name: Run grouped document email tests
+        run: node --test tests/document-request-notification.test.js

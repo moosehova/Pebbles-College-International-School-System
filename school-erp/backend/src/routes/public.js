@@ -28,6 +28,39 @@ async function getDefaultSchool() {
   return r.rows[0] || null;
 }
 
+
+/**
+ * Read-only Admissions class catalogue.
+ * Server-to-server only: callers must present the shared catalogue key.
+ * Returns class metadata only; no student, staff, or enrolment information.
+ */
+router.get('/admissions-classes', async (req, res) => {
+  const expected = process.env.ADMISSIONS_CATALOG_API_KEY;
+  const supplied = req.get('x-admissions-catalog-key') || '';
+  if (!expected || supplied.length !== expected.length ||
+      !require('crypto').timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+    return res.status(401).json({ error: 'Unauthorised catalogue request' });
+  }
+  try {
+    const school = await getDefaultSchool();
+    if (!school) return res.status(503).json({ error: 'School catalogue unavailable' });
+    const result = await pool.query(`
+      SELECT c.id, c.name, gl.name AS grade_name, ay.name AS academic_year
+      FROM classes c
+      JOIN grade_levels gl ON gl.id = c.grade_level_id AND gl.school_id = c.school_id
+      LEFT JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = c.school_id
+      WHERE c.school_id = $1
+        AND (ay.is_current = true OR c.academic_year_id IS NULL)
+      ORDER BY gl.sort_order, gl.name, c.name
+    `, [school.id]);
+    res.set('Cache-Control', 'private, max-age=300');
+    res.json(result.rows);
+  } catch (err) {
+    console.error('[public admissions class catalogue]', err.message);
+    res.status(500).json({ error: 'Could not load school class catalogue' });
+  }
+});
+
 // GET /api/public/events?count=6
 router.get('/events', async (req, res) => {
   try {

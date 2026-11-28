@@ -6,6 +6,7 @@ const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const { buildCorsPolicy } = require('./config/cors');
 
 const authRoutes = require('./routes/auth');
 const studentRoutes = require('./routes/students');
@@ -17,6 +18,8 @@ const feesRoutes = require('./routes/fees');
 const payrollRoutes = require('./routes/payroll');
 const loansRoutes = require('./routes/loans');
 const admissionsRoutes = require('./routes/admissions');
+const admissionsParentRoutes = require('./routes/admissions-parent');
+const admissionsReconciliationRoutes = require('./routes/admissions-reconciliation');
 const noticesRoutes = require('./routes/notices');
 const dashboardRoutes = require('./routes/dashboard');
 const timetableRoutes = require('./routes/timetable');
@@ -44,8 +47,8 @@ const healthRoutes = require('./routes/health');
 const portalRoutes = require('./routes/portal');
 const chatRoutes = require('./routes/chat');
 
-const seedHolidays   = require('./utils/seedHolidays');
-const runMigrations  = require('./utils/runMigrations');
+const seedHolidays      = require('./utils/seedHolidays');
+const startMigrations   = require('./utils/runMigrations');
 
 const app = express();
 
@@ -55,25 +58,14 @@ app.set('trust proxy', 1);
 
 // Security
 app.use(helmet());
-// Support multiple allowed origins via comma-separated FRONTEND_URL
-// e.g. "https://crm.pebbleseducation.com.au,https://pebbles-college.vercel.app"
-const _allowedOrigins = [
-  ...(process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
-  'https://portal.pebbleseducation.com.au',
-  'https://crm.pebbleseducation.com.au',
-];
-
-// Allow all Vercel preview URLs for this project (e.g. pebbles-college-international-schoo-phi.vercel.app,
-// pebbles-college-international-schoo-git-main-user.vercel.app, etc.)
-const _vercelPreviewPattern = /^https:\/\/pebbles-college-international-schoo[a-z0-9-]*\.vercel\.app$/;
-
+// CORS origin policy lives in config/cors.js. Default behaviour is unchanged;
+// CORS_ALLOW_SCHOOL_DEFAULTS=false restricts the backend to explicitly
+// configured exact origins (FRONTEND_URL, ADMISSIONS_URL, ADMISSIONS_PREVIEW_ORIGINS).
+const corsPolicy = buildCorsPolicy();
 app.use(cors({
   origin: (origin, cb) => {
-    // Allow server-to-server requests (no origin), any explicitly listed origin,
-    // or any Vercel preview deployment URL for this project.
-    if (!origin || _allowedOrigins.includes(origin) || _vercelPreviewPattern.test(origin)) {
-      return cb(null, true);
-    }
+    // Allow server-to-server requests (no origin) and approved origins only.
+    if (corsPolicy.isAllowed(origin)) return cb(null, true);
     cb(new Error(`CORS: origin ${origin} not allowed`));
   },
   credentials: true,
@@ -87,6 +79,11 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', authLimiter);
+app.use('/api/auth/register-parent', authLimiter);
+app.use('/api/auth/verify-email', authLimiter);
+app.use('/api/auth/complete-registration', authLimiter);
+app.use('/api/auth/check-verification-token', authLimiter);
+app.use('/api/auth/resend-verification', authLimiter);
 app.use(limiter);
 
 // Parsing & logging
@@ -118,6 +115,8 @@ app.use('/api/grades', gradesRoutes);
 app.use('/api/fees', feesRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/loans', loansRoutes);
+app.use('/api/admissions/my', admissionsParentRoutes); // parent-facing — must be before the staff route
+app.use('/api/admissions/reconciliation', admissionsReconciliationRoutes); // must be before /:id staff route
 app.use('/api/admissions', admissionsRoutes);
 app.use('/api/notices', noticesRoutes);
 app.use('/api/dashboard', dashboardRoutes);
@@ -160,7 +159,7 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 if (require.main === module) {
-  runMigrations()
+  startMigrations()
     .then(() => {
       app.listen(PORT, () => {
         console.log(`School ERP API running on port ${PORT}`);
@@ -172,8 +171,9 @@ if (require.main === module) {
       process.exit(1);
     });
 } else {
-  // Serverless cold start: run migrations then seed (non-blocking for Vercel)
-  runMigrations().catch(err => console.error('[migrations]', err.message));
+  // Serverless / test: start migrations non-blocking; test helpers can await
+  // the singleton promise via startMigrations() to ensure completion.
+  startMigrations().catch(err => console.error('[migrations]', err.message));
   seedHolidays();
 }
 

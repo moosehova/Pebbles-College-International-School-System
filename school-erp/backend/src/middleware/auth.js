@@ -101,7 +101,7 @@ const authenticate = async (req, res, next) => {
     // COALESCE falls back to the raw role slug if the roles table doesn't have a row yet
     // (e.g. during a migration window or for legacy tokens).
     const result = await pool.query(`
-      SELECT u.id, u.school_id, u.email, u.role, u.is_active,
+      SELECT u.id, u.school_id, u.email, u.role, u.is_active, u.tokens_valid_after,
         COALESCE(r.base_portal, u.role) AS base_portal
       FROM users u
       LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
@@ -110,6 +110,19 @@ const authenticate = async (req, res, next) => {
 
     if (!result.rows[0]) return res.status(401).json({ error: 'User not found' });
     if (!result.rows[0].is_active) return res.status(401).json({ error: 'Account is inactive' });
+
+    // If a password reset has occurred after this token was issued, reject it.
+    // decoded.iat is in epoch seconds; tokens_valid_after is a Date object.
+    const tva = result.rows[0].tokens_valid_after;
+    if (tva) {
+      // tokens_valid_after is a VARCHAR in the deployed schema, so node-postgres
+      // returns it as a string rather than a Date. Parse both Date and string
+      // representations before comparing with JWT iat (epoch seconds).
+      const tvaMs = tva instanceof Date ? tva.getTime() : Date.parse(String(tva));
+      if (!Number.isFinite(tvaMs) || decoded.iat < Math.floor(tvaMs / 1000)) {
+        return res.status(401).json({ error: 'Session invalidated — please log in again.' });
+      }
+    }
 
     if (!isBearer && !SAFE_METHODS.includes(req.method)) {
       const csrfCookie = req.cookies?.csrfToken;

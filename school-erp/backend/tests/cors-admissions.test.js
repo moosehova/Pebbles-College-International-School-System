@@ -4,7 +4,7 @@
  * Env must be set before the app module is loaded.
  */
 process.env.ADMISSIONS_URL = 'https://admissions-stable.example.org/some/path/';
-process.env.ADMISSIONS_PREVIEW_ORIGINS = 'https://pebbles-admissions-preview-abc123.vercel.app, http://not-https.example.org ,not a url';
+process.env.ADMISSIONS_PREVIEW_ORIGINS = 'https://pebbles-admissions-preview-abc123.vercel.app, https://pebbles-admissions-portal-preview.vercel.app, http://not-https.example.org ,not a url';
 
 const request = require('supertest');
 const { app, waitForMigrations } = require('./helpers');
@@ -33,6 +33,9 @@ describe('approved Admissions origins', () => {
   });
   test('the existing hard-coded admissions origin still works', async () => {
     expect(await allowed('https://admissions.pebbleseducation.com.au')).toBe(true);
+  });
+  test('the current parent Admissions Portal preview hostname is approved', async () => {
+    expect(await allowed('https://pebbles-admissions-portal-preview.vercel.app')).toBe(true);
   });
 });
 

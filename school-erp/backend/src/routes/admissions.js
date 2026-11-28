@@ -55,6 +55,13 @@ async function sendParentMail(to, subject, html, text) {
   }
 }
 
+function isValidEmail(value) {
+  const email = String(value || '').trim();
+  const parts = email.split('@');
+  return parts.length === 2 && parts[0].length > 0 && parts[1].includes('.')
+    && !parts[1].startsWith('.') && !parts[1].endsWith('.') && !email.includes(' ');
+}
+
 function studentName(admission) {
   return [admission.first_name, admission.last_name].filter(Boolean).join(' ');
 }
@@ -113,7 +120,7 @@ router.post('/', authorize(...STAFF_ROLES), async (req, res) => {
     if (!first_name?.trim() || !last_name?.trim() || !parent_name?.trim() || !parent_phone?.trim() || !parent_email?.trim()) {
       return res.status(400).json({ error: 'Student name, parent name, parent phone and parent email are required.' });
     }
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parent_email.trim())) {
+    if (!isValidEmail(parent_email)) {
       return res.status(400).json({ error: 'Enter a valid parent email address.' });
     }
 

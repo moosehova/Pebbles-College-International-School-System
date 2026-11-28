@@ -5,6 +5,7 @@ import Login from './pages/Login'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import Layout from './components/Layout'
+import AdmissionDocuments from './pages/AdmissionDocuments'
 
 // Parent pages
 import ParentDashboard from './pages/parent/Dashboard'
@@ -43,6 +44,7 @@ export default function App() {
     <>
     <UpdateBanner />
     <Routes>
+      <Route path="/admissions/documents" element={<AdmissionDocuments />} />
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />

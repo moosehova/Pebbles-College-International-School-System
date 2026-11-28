@@ -34,7 +34,7 @@ const STATUS_TO_STAGE = {
 const VALID_STAGES = [
   'enquiry', 'submitted', 'under_review', 'documents_required', 'assessment_invited', 'assessment_scheduled',
   'assessment_completed', 'decision_pending', 'approved', 'registration_pending', 'rejected',
-  'waitlisted', 'enrolment_pending',
+  'waitlisted', 'enrolment_pending', 'class_placement_pending',
   // 'enrolled' is intentionally excluded: only a successful enrolment transaction
   // may set this stage. PATCH /stage cannot set it directly.
 ];
@@ -251,7 +251,7 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
     // 'approved' and 'enrolment_pending' are only valid when the admission has
     // already been approved via PUT /status and a student record exists.
     // This prevents stage manipulation that bypasses the approval workflow.
-    if (['approved', 'enrolment_pending'].includes(stage)) {
+    if (['approved', 'enrolment_pending', 'class_placement_pending'].includes(stage)) {
       if (admission.status !== 'approved' || !admission.student_id) {
         await client.query('ROLLBACK');
         return res.status(409).json({
@@ -264,10 +264,10 @@ router.patch('/:id/stage', authorize('admin', 'super_admin', 'admin_officer'), [
     // Moving it back to pre-decision stages contradicts the student record and
     // guardian link created at approval time.
     if (admission.status === 'approved') {
-      if (!['approved', 'enrolment_pending'].includes(stage)) {
+      if (!['approved', 'enrolment_pending', 'class_placement_pending'].includes(stage)) {
         await client.query('ROLLBACK');
         return res.status(409).json({
-          error: 'An approved admission can only be moved between "approved" and "enrolment_pending" stages.',
+          error: 'An approved admission can only be moved through registration and class placement stages.',
         });
       }
     }
@@ -1151,11 +1151,12 @@ router.post('/:id/enrol', authorize('admin', 'super_admin', 'admin_officer'), [
       return res.status(404).json({ error: 'Application not found' });
     }
 
-    // Only approved or enrolment_pending stage admissions may be enrolled
-    if (!['approved', 'enrolment_pending'].includes(admission.stage)) {
+    // Only approved admissions that have reached registration/class placement may be enrolled.
+    // enrolment_pending remains accepted for backwards compatibility with older preview records.
+    if (!['approved', 'enrolment_pending', 'class_placement_pending'].includes(admission.stage)) {
       await client.query('ROLLBACK');
       return res.status(409).json({
-        error: `Enrolment requires stage "approved" or "enrolment_pending" (current: "${admission.stage}").`,
+        error: `Enrolment requires an approved admission awaiting registration or class placement (current: "${admission.stage}").`,
       });
     }
 
@@ -1399,6 +1400,41 @@ router.patch('/:id/payments/:paymentId/verify', authorize('admin','super_admin',
       [req.body.verification_status,req.user.id,
        req.body.verification_status==='rejected'?req.body.rejection_reason:null,payment.id]
     );
+
+    // Registration payment verification is the hand-off from fee collection
+    // to class placement. Persist the distinct stage in the same transaction
+    // so both staff and parent portals see the same current step.
+    let resultingStage = payment.stage;
+    if (payment.fee_type === 'registration' && req.body.verification_status === 'verified') {
+      if (payment.admission_status !== 'approved') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'The admission must be approved before registration payment can unlock class placement.' });
+      }
+      const stageResult = await client.query(
+        `UPDATE admissions
+         SET stage='class_placement_pending'
+         WHERE id=$1 AND school_id=$2 AND status='approved'
+           AND stage IN ('approved','registration_pending','enrolment_pending')
+         RETURNING stage`,
+        [payment.admission_id, req.user.school_id]
+      );
+      if (stageResult.rowCount) {
+        resultingStage = stageResult.rows[0].stage;
+        await client.query(
+          `INSERT INTO admission_activity(school_id,admission_id,action,actor_id,actor_role,note,metadata)
+           VALUES($1,$2,'stage_changed_to_class_placement_pending',$3,$4,$5,$6)`,
+          [req.user.school_id,payment.admission_id,req.user.id,req.user.role,
+           'Registration fee verified. Awaiting class placement.',
+           JSON.stringify({ payment_id: payment.id, fee_type: 'registration' })]
+        );
+      } else if (payment.stage !== 'class_placement_pending') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'The admission is not at a stage where class placement can begin.' });
+      } else {
+        resultingStage = 'class_placement_pending';
+      }
+    }
+
     await client.query(
       `INSERT INTO admission_activity(school_id,admission_id,action,actor_id,actor_role,note,metadata)
        VALUES($1,$2,$3,$4,$5,$6,$7)`,
@@ -1410,7 +1446,7 @@ router.patch('/:id/payments/:paymentId/verify', authorize('admin','super_admin',
     const parent_notification = await notifyParentOfPaymentReview(
       payment, updated.rows[0], req.body.verification_status
     );
-    res.json({ ...updated.rows[0], parent_notification });
+    res.json({ ...updated.rows[0], stage: resultingStage, parent_notification });
   } catch(err) {
     await client.query('ROLLBACK');
     console.error('[admissions PATCH payment verify]',err);

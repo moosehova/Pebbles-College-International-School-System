@@ -222,7 +222,7 @@ router.get('/admission-documents/:token', async (req, res) => {
   }
   try {
     const admissionResult = await pool.query(`
-      SELECT a.id, a.first_name, a.last_name, a.grade_applied, a.documents_complete,
+      SELECT a.id, a.school_id, a.first_name, a.last_name, a.grade_applied, a.documents_complete,
              a.document_token_expires_at
       FROM admissions a
       WHERE a.document_token_hash=$1
@@ -237,9 +237,9 @@ router.get('/admission-documents/:token', async (req, res) => {
     const docs = await pool.query(`
       SELECT id, document_type, file_name, review_status, review_notes, uploaded_at
       FROM admission_documents
-      WHERE admission_id=$1
+      WHERE admission_id=$1 AND school_id=$2
       ORDER BY uploaded_at ASC
-    `, [admission.id]);
+    `, [admission.id, admission.school_id]);
     res.json({
       student_name: [admission.first_name, admission.last_name].filter(Boolean).join(' '),
       grade_applied: admission.grade_applied,
@@ -321,8 +321,8 @@ router.post('/admission-documents/:token', (req, res) => {
       await pool.query(`
         UPDATE admissions
         SET documents_complete=false, documents_submitted_at=NOW(), documents_reviewed_at=NULL
-        WHERE id=$1
-      `, [admission.id]);
+        WHERE id=$1 AND school_id=$2
+      `, [admission.id, admission.school_id]);
 
       res.status(201).json({
         success: true,

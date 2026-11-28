@@ -143,10 +143,10 @@ router.post('/', authorize('admin', 'super_admin'), async (req, res) => {
     }
     if (!yearId) return res.status(409).json({ error: 'Select an academic year before creating a class section.' });
 
-    const result = await pool.query(\`
+    const result = await pool.query(`
       INSERT INTO classes (school_id, grade_level_id, name, academic_year_id, capacity)
       VALUES ($1,$2,$3,$4,$5) RETURNING *
-    \`, [req.user.school_id, grade_level_id, name.trim(), yearId, parseInt(capacity) || 40]);
+    `, [req.user.school_id, grade_level_id, name.trim(), yearId, parseInt(capacity) || 40]);
     res.status(201).json(result.rows[0]);
   } catch (err) {
     console.error('[classes POST]', err.message);
@@ -223,13 +223,13 @@ router.get('/:id/students', async (req, res) => {
 // ── ACADEMIC YEARS ───────────────────────────────────
 router.get('/academic-years', async (req, res) => {
   try {
-    const result = await pool.query(\`
+    const result = await pool.query(`
       SELECT ay.*,
         (SELECT COUNT(*)::int FROM terms t WHERE t.academic_year_id=ay.id) AS term_count
       FROM academic_years ay
       WHERE ay.school_id=$1
       ORDER BY ay.start_date DESC
-    \`, [req.user.school_id]);
+    `, [req.user.school_id]);
     res.json(result.rows);
   } catch (err) {
     console.error('[academic-years GET]', err.message);
@@ -266,12 +266,12 @@ router.post('/academic-years', authorize('admin', 'super_admin'), async (req, re
       return res.status(409).json({ error: 'Academic year dates overlap ' + overlap.rows[0].name + '.' });
     }
 
-    const yearResult = await client.query(\`
+    const yearResult = await client.query(`
       INSERT INTO academic_years
         (school_id, name, start_date, end_date, is_current, status, calendar_confirmed)
       VALUES ($1,$2,$3,$4,false,'planned',false)
       RETURNING *
-    \`, [req.user.school_id, String(name).trim(), start_date, end_date]);
+    `, [req.user.school_id, String(name).trim(), start_date, end_date]);
     const year = yearResult.rows[0];
 
     for (const term of [...terms].sort((a, b) => Number(a.term_number) - Number(b.term_number))) {
@@ -495,15 +495,15 @@ router.get('/terms', async (req, res) => {
   try {
     const { academic_year_id } = req.query;
     const params = [req.user.school_id];
-    const filter = academic_year_id ? \` AND t.academic_year_id=$\${params.push(academic_year_id)}\` : '';
-    const result = await pool.query(\`
+    const filter = academic_year_id ? ` AND t.academic_year_id=$${params.push(academic_year_id)}` : '';
+    const result = await pool.query(`
       SELECT t.*, ay.name AS year_name, ay.id AS academic_year_id,
              ay.status AS year_status, ay.calendar_confirmed
       FROM terms t
       JOIN academic_years ay ON ay.id=t.academic_year_id
-      WHERE ay.school_id=$1\${filter}
+      WHERE ay.school_id=$1${filter}
       ORDER BY ay.start_date DESC, t.term_number, t.start_date
-    \`, params);
+    `, params);
     res.json(result.rows);
   } catch (err) {
     console.error('[terms GET]', err.message);
@@ -546,12 +546,12 @@ router.post('/terms', authorize('admin', 'super_admin'), async (req, res) => {
 router.put('/terms/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const { term_number, start_date, end_date } = req.body;
-    const termResult = await pool.query(\`
+    const termResult = await pool.query(`
       SELECT t.*, ay.start_date AS year_start_date, ay.end_date AS year_end_date, ay.status AS year_status
       FROM terms t
       JOIN academic_years ay ON ay.id=t.academic_year_id
       WHERE t.id=$1 AND ay.school_id=$2
-    \`, [req.params.id, req.user.school_id]);
+    `, [req.params.id, req.user.school_id]);
     const current = termResult.rows[0];
     if (!current) return res.status(404).json({ error: 'Term not found.' });
     if (current.year_status === 'completed') return res.status(409).json({ error: 'Completed academic years are read-only.' });
@@ -587,11 +587,11 @@ router.put('/terms/:id/set-current', authorize('admin', 'super_admin'), async (r
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const termRes = await client.query(\`
+    const termRes = await client.query(`
       SELECT t.*, ay.school_id, ay.status AS year_status, ay.calendar_confirmed
       FROM terms t JOIN academic_years ay ON ay.id=t.academic_year_id
       WHERE t.id=$1 AND ay.school_id=$2 FOR UPDATE
-    \`, [req.params.id, req.user.school_id]);
+    `, [req.params.id, req.user.school_id]);
     const term = termRes.rows[0];
     if (!term) {
       await client.query('ROLLBACK');
@@ -613,11 +613,11 @@ router.put('/terms/:id/set-current', authorize('admin', 'super_admin'), async (r
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'Only the term whose dates include today can be marked current.' });
     }
-    await client.query(\`
+    await client.query(`
       UPDATE terms t SET is_current=false
       FROM academic_years ay
       WHERE t.academic_year_id=ay.id AND ay.school_id=$1
-    \`, [req.user.school_id]);
+    `, [req.user.school_id]);
     const result = await client.query('UPDATE terms SET is_current=true WHERE id=$1 RETURNING *', [term.id]);
     await client.query('COMMIT');
     res.json(result.rows[0]);
@@ -632,11 +632,11 @@ router.put('/terms/:id/set-current', authorize('admin', 'super_admin'), async (r
 
 router.delete('/terms/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const termResult = await pool.query(\`
+    const termResult = await pool.query(`
       SELECT t.id, ay.status FROM terms t
       JOIN academic_years ay ON ay.id=t.academic_year_id
       WHERE t.id=$1 AND ay.school_id=$2
-    \`, [req.params.id, req.user.school_id]);
+    `, [req.params.id, req.user.school_id]);
     if (!termResult.rows[0]) return res.status(404).json({ error: 'Term not found.' });
     if (termResult.rows[0].status !== 'planned') return res.status(409).json({ error: 'Only planned academic-year terms can be removed.' });
     const result = await pool.query('DELETE FROM terms WHERE id=$1 RETURNING id, academic_year_id', [req.params.id]);

@@ -110,7 +110,8 @@ export default function Admissions() {
     [countStages(['assessment_invited', 'assessment_scheduled', 'assessment_completed']), 'in assessment'],
     [countStages(['documents_required']), 'at document review'],
     [countStages(['decision_pending']), 'awaiting decision'],
-    [countStages(['registration_pending', 'enrolment_pending']), 'awaiting registration'],
+    [countStages(['registration_pending', 'enrolment_pending']), 'awaiting registration payment'],
+    [countStages(['class_placement_pending']), 'awaiting class placement'],
   ].filter(([count]) => count > 0)
   const summaryText = summaryItems.length
     ? summaryItems.map(([count, label]) => `${count} ${label}`).join(' · ')

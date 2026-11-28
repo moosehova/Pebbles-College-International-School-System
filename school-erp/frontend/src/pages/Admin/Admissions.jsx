@@ -248,9 +248,15 @@ export default function Admissions() {
         status: 'approved',
         class_id: approveClassId || undefined,
       })
-      toast.success(response.data.student
-        ? `Enrolled as ${response.data.student.student_number}`
-        : response.data.email_sent ? 'Application approved and parent emailed' : 'Application approved')
+      if (response.data.email_sent) {
+        toast.success(response.data.student
+          ? `Enrolled as ${response.data.student.student_number}; parent notified`
+          : 'Application approved and parent emailed')
+      } else {
+        toast.error(response.data.student
+          ? `Student enrolled as ${response.data.student.student_number}, but parent email was not delivered. Check email settings.`
+          : 'Application approved, but parent email was not delivered. Check email settings.')
+      }
       setApprovingId(null)
       setApproveClassId('')
       await load()
@@ -265,7 +271,8 @@ export default function Admissions() {
     if (!window.confirm(`Reject the application for ${admission.first_name} ${admission.last_name}?`)) return
     try {
       const response = await api.put(`/admissions/${admission.id}/status`, { status: 'rejected' })
-      toast.success(response.data.email_sent ? 'Application rejected and parent emailed' : 'Application rejected')
+      if (response.data.email_sent) toast.success('Application rejected and parent emailed')
+      else toast.error('Application rejected, but parent email was not delivered. Check email settings.')
       await load()
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to reject application')

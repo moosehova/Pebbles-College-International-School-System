@@ -259,6 +259,8 @@ router.get('/admission-documents/:token', async (req, res) => {
 
 // POST /api/public/admission-documents/:token — private parent document upload.
 router.post('/admission-documents/:token', (req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  if (!allowDocumentRequest(ip)) return res.status(429).json({ error: 'Too many upload requests. Please try again shortly.' });
   documentUpload.single('file')(req, res, async uploadErr => {
     if (uploadErr) return res.status(400).json({ error: uploadErr.message || 'Unable to upload file.' });
     res.set('Cache-Control', 'private, no-store');

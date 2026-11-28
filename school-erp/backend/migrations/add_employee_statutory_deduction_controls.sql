@@ -16,8 +16,6 @@
 -- All existing staff default to ON (backward-compatible).
 -- Run: node migrations/run.js add_employee_statutory_deduction_controls.sql
 
-BEGIN;
-
 -- Table: one row per employee, tracks whether each statutory deduction applies
 CREATE TABLE IF NOT EXISTS staff_statutory_overrides (
   id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -48,5 +46,3 @@ INSERT INTO staff_statutory_overrides (staff_id, napsa_enabled, nhima_enabled)
 SELECT id, true, true
 FROM staff
 ON CONFLICT (staff_id) DO NOTHING;
-
-COMMIT;

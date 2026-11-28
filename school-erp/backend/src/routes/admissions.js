@@ -390,7 +390,7 @@ router.get('/:id/documents/:documentId/download', authorize(...STAFF_ROLES), asy
     const row = result.rows[0];
     if (!row) return res.status(404).json({ error: 'Document not found' });
     const buffer = await readPrivateUploadedFile(row.storage_key);
-    const safeName = row.file_name.replace(/[\\r\\n"]/g, '_');
+    const safeName = row.file_name.replace(/[\r\n"]/g, '_');
     res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -480,7 +480,7 @@ router.put('/:id/status', authorize(...STAFF_ROLES), async (req, res) => {
           if (existing.rows[0]) parentId = existing.rows[0].id;
         }
         if (!parentId) {
-          const nameParts = (admission.parent_name || 'Parent Guardian').trim().split(/\\s+/);
+          const nameParts = (admission.parent_name || 'Parent Guardian').trim().split(/\s+/);
           const parentRes = await client.query(
             'INSERT INTO parents (school_id, first_name, last_name, phone, email) VALUES ($1,$2,$3,$4,$5) RETURNING id',
             [req.user.school_id, nameParts[0], nameParts.slice(1).join(' ') || '—', admission.parent_phone || null, admission.parent_email || null]

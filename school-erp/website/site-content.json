@@ -1,0 +1,571 @@
+{
+  "home": {
+    "label": "Home",
+    "eyebrow": "Pebbles College International School",
+    "title": "Curious minds.<br><em>Confident futures.</em>",
+    "intro": "A welcoming learning community where children are encouraged to explore, build confidence and discover what they can become.",
+    "hero": "school-community.webp",
+    "heroAlt": "Pebbles College pupil in a learning environment",
+    "sections": [
+      {
+        "type": "split",
+        "eyebrow": "Welcome to Pebbles",
+        "title": "Every child deserves room to flourish.",
+        "copy": "At Pebbles College, learning reaches beyond the classroom. Our school brings together purposeful teaching, practical experiences and opportunities for pupils to develop academically, socially and creatively. We want children to feel welcomed, supported and inspired to take an active part in their education.",
+        "image": "classroom-primary.webp",
+        "alt": "Pupils learning together in a classroom",
+        "link": "about",
+        "linkText": "Get to know our school"
+      },
+      {
+        "type": "cards",
+        "eyebrow": "A journey of growth",
+        "title": "Different stages. One community.",
+        "copy": "Explore the learning environments and experiences across the school.",
+        "cards": [
+          [
+            "Early Years",
+            "Curiosity begins through play, exploration, communication and strong foundations.",
+            "early-years.webp",
+            "academics"
+          ],
+          [
+            "Primary Learning",
+            "Building knowledge, confidence and the skills to keep asking questions.",
+            "classroom-secondary.webp",
+            "academics"
+          ],
+          [
+            "A wider perspective",
+            "An international outlook and learning pathways that prepare pupils for what comes next.",
+            "computer-learning.webp",
+            "academics"
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Learning at Pebbles",
+        "title": "Learning that makes room for discovery.",
+        "copy": "From early learning experiences to more advanced study, pupils are supported to ask questions, practise new skills and take an active part in their education. Learning is strengthened by meaningful relationships, practical experiences and opportunities to apply understanding.",
+        "image": "science-learning.webp",
+        "alt": "Pupils engaged in practical science learning",
+        "link": "academics",
+        "linkText": "Explore learning"
+      },
+      {
+        "type": "splitDark",
+        "eyebrow": "International learning",
+        "title": "Building a wider view of the world.",
+        "copy": "Discover the school's Cambridge learning pathway and how international curriculum perspectives can support pupils' academic development. Montessori-informed practice and active learning experiences also contribute to the wider educational journey.",
+        "image": "school-community.webp",
+        "alt": "Pebbles College school community",
+        "link": "academics",
+        "linkText": "Explore academic pathways"
+      },
+      {
+        "type": "cards",
+        "eyebrow": "Beyond the classroom",
+        "title": "Space to try. Space to shine.",
+        "copy": "Sports, music, technology and shared experiences give pupils different ways to participate, practise and find their interests.",
+        "cards": [
+          [
+            "Sport & movement",
+            "Teamwork, physical confidence and the value of participation.",
+            "sports-indoor.webp",
+            "school-life"
+          ],
+          [
+            "Music & creativity",
+            "Opportunities to express ideas and develop creative skills.",
+            "music-learning.webp",
+            "school-life"
+          ],
+          [
+            "Technology & discovery",
+            "Learning experiences that encourage curiosity and practical skills.",
+            "computer-class.webp",
+            "school-life"
+          ]
+        ]
+      },
+      {
+        "type": "gallery",
+        "eyebrow": "Life at Pebbles",
+        "title": "A school experience beyond the classroom.",
+        "copy": "Explore moments of learning, creativity, teamwork and discovery across our school community.",
+        "images": [
+          "science-learning.webp",
+          "sports-outdoor.webp",
+          "music-group.webp",
+          "classroom-wide.webp",
+          "school-event.webp",
+          "early-years.webp"
+        ],
+        "link": "school-life",
+        "linkText": "Explore school life"
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Take the next step",
+        "title": "Ready to discover Pebbles?",
+        "copy": "Talk with our team, arrange a school visit or begin an application for your child.",
+        "button": "Apply for admission",
+        "url": "https://admissions.pebbleseducation.com.au"
+      }
+    ]
+  },
+  "about": {
+    "label": "About",
+    "eyebrow": "Our school",
+    "title": "A school community where every learner can grow.",
+    "intro": "Get to know the people, spaces and approach that shape life at Pebbles College International School in Chilanga, Lusaka.",
+    "hero": "about-community-generated.webp",
+    "heroAlt": "Pebbles pupils sharing a moment together as a school community",
+    "sections": [
+      {
+        "type": "split",
+        "eyebrow": "Who we are",
+        "title": "A place to learn, grow and belong.",
+        "copy": "Pebbles College International School is a learning community in Chilanga, Lusaka. Our aim is to provide an environment where pupils are supported to develop knowledge, confidence and a sense of responsibility. We value purposeful learning, positive relationships and opportunities for children to discover their strengths. Our school brings together pupils, families and educators around the shared work of helping each learner take their next step.",
+        "image": "campus-building.webp",
+        "alt": "Pebbles College campus building"
+      },
+      {
+        "type": "missionVision",
+        "eyebrow": "Our direction",
+        "title": "A clear purpose. A hopeful future.",
+        "mission": "To provide a supportive and engaging learning environment where every child can build knowledge, develop confidence, discover their strengths and grow into a responsible member of the wider community.",
+        "vision": "To be a welcoming international learning community recognised for nurturing curious, capable and confident learners who are prepared to contribute positively to a changing world."
+      },
+      {
+        "type": "values",
+        "eyebrow": "What guides us",
+        "title": "Our values in everyday school life.",
+        "copy": "Values are most meaningful when they can be seen in everyday actions: how we learn, how we treat one another and how we contribute to our community.",
+        "values": [
+          [
+            "Curiosity",
+            "We encourage questions, exploration and a willingness to keep learning."
+          ],
+          [
+            "Respect",
+            "We listen, value others and recognise that every person deserves dignity."
+          ],
+          [
+            "Responsibility",
+            "We take ownership of our choices, our learning and our shared spaces."
+          ],
+          [
+            "Kindness",
+            "We build a caring community through empathy, patience and support."
+          ],
+          [
+            "Integrity",
+            "We aim to be honest, fair and dependable in what we say and do."
+          ],
+          [
+            "Confidence",
+            "We encourage learners to participate, persevere and recognise their potential."
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Our community",
+        "title": "Growing through shared experiences.",
+        "copy": "Families, pupils and educators each play an important part in school life. We want every child to feel welcomed, supported and encouraged to participate. Strong relationships and open communication help create a school community in which learners can grow and families can feel connected.",
+        "image": "about-community-generated.webp",
+        "alt": "Pebbles pupils connecting and growing together"
+      },
+      {
+        "type": "gallery",
+        "eyebrow": "Our environment",
+        "title": "Spaces for practical learning.",
+        "copy": "The school environment provides spaces for classroom learning, creativity, movement, technology and shared experiences. These are real glimpses of the Pebbles campus and learning community.",
+        "images": [
+          "classroom-wide.webp",
+          "sports-indoor.webp",
+          "early-years.webp",
+          "computer-class.webp",
+          "music-group.webp",
+          "school-entrance.webp"
+        ]
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Come and meet us",
+        "title": "Come and discover Pebbles.",
+        "copy": "We would love to help your family learn more about the school and the opportunities available.",
+        "button": "Contact the school",
+        "url": "mailto:Office.pebblescollege@gmail.com"
+      }
+    ]
+  },
+  "academics": {
+    "label": "Academics",
+    "eyebrow": "Learning at Pebbles",
+    "title": "Strong foundations. A wider world of possibility.",
+    "intro": "A thoughtful learning journey from early childhood through primary and secondary school, supporting pupils as they develop knowledge, skills and confidence.",
+    "hero": "classroom-wide.webp",
+    "heroAlt": "Pebbles College classroom",
+    "sections": [
+      {
+        "type": "split",
+        "eyebrow": "Our approach",
+        "title": "Learning that gives children room to think.",
+        "copy": "We want pupils to understand what they learn, make connections and develop the confidence to apply their knowledge. Learning should be purposeful, engaging and responsive to the needs of each stage. Our aim is to support academic progress while also nurturing curiosity, independence and a positive attitude towards learning.",
+        "image": "classroom-primary.webp",
+        "alt": "Primary classroom learning"
+      },
+      {
+        "type": "cards",
+        "eyebrow": "Learning stages",
+        "title": "Every stage has its own possibilities.",
+        "copy": "Each stage builds on the foundations that came before it and helps learners prepare for their next steps.",
+        "cards": [
+          [
+            "Early Years",
+            "Developing communication, confidence, early understanding and social skills through exploration and play.",
+            "early-years.webp"
+          ],
+          [
+            "Primary",
+            "Strengthening literacy, numeracy, inquiry, problem-solving and wider learning skills.",
+            "classroom-secondary.webp"
+          ],
+          [
+            "Secondary",
+            "Building deeper subject understanding, independence and readiness for future pathways.",
+            "computer-learning.webp"
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Montessori-informed learning",
+        "title": "Learning through discovery and doing.",
+        "copy": "Practical activity, exploration and opportunities for independence can help children become active participants in their learning. Montessori-informed approaches can support purposeful engagement, concentration and confidence. This sits within the school's wider academic journey.",
+        "image": "early-years-portrait.webp",
+        "alt": "Early years pupil engaged in learning"
+      },
+      {
+        "type": "cambridge",
+        "eyebrow": "International perspective",
+        "title": "An international outlook on learning.",
+        "copy": "The Cambridge pathway brings an international curriculum perspective to the academic journey. Curriculum details, subject pathways and stage-specific information should be presented clearly so families can understand what pupils study and how learning progresses.",
+        "image": "classroom-secondary.webp",
+        "alt": "Secondary classroom"
+      },
+      {
+        "type": "resources",
+        "eyebrow": "Curriculum resources",
+        "title": "Explore curriculum information.",
+        "copy": "Approved scope-and-sequence documents, curriculum guides and subject information can be made available here for families. The actual approved downloadable files still need to be supplied by the school.",
+        "note": "No downloadable curriculum documents have been fabricated for this preview."
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Discover the learning journey",
+        "title": "Find the right next step for your child.",
+        "copy": "Speak with our team about learning stages, curriculum pathways and admissions.",
+        "button": "Make an admissions enquiry",
+        "url": "https://admissions.pebbleseducation.com.au"
+      }
+    ]
+  },
+  "admissions": {
+    "label": "Admissions",
+    "eyebrow": "Join Pebbles",
+    "title": "Your child's next chapter starts here.",
+    "intro": "We are here to help you explore Pebbles College, understand the learning stages and take the next step in your admissions journey.",
+    "hero": "pupil-portrait.webp",
+    "heroAlt": "Pupil at Pebbles College",
+    "sections": [
+      {
+        "type": "split",
+        "eyebrow": "Start a conversation",
+        "title": "We are here to help you explore Pebbles.",
+        "copy": "Choosing a school is an important decision. Our team can help you understand the school environment, discuss the appropriate learning stage and explain the next steps. We encourage families to ask questions and arrange a conversation before beginning an application.",
+        "image": "school-entrance.webp",
+        "alt": "Pebbles College school entrance"
+      },
+      {
+        "type": "steps",
+        "eyebrow": "The process",
+        "title": "Four simple steps to get started.",
+        "steps": [
+          [
+            "01",
+            "Make an enquiry",
+            "Share your details and the learner's intended entry stage."
+          ],
+          [
+            "02",
+            "Connect with our team",
+            "Speak with the admissions team and ask your questions."
+          ],
+          [
+            "03",
+            "Discover the school",
+            "Arrange an opportunity to learn more about the school environment."
+          ],
+          [
+            "04",
+            "Complete your application",
+            "Continue through the dedicated online admissions portal."
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Visit the school",
+        "title": "Come and experience the school.",
+        "copy": "A visit can help families understand the learning environment, meet the team and ask questions about the school day and academic programmes. Contact the school to discuss arranging a visit.",
+        "image": "campus-building.webp",
+        "alt": "Pebbles College campus"
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Online admissions",
+        "title": "Ready to take the next step?",
+        "copy": "The admissions portal is a separate service where families can continue the application process.",
+        "button": "Open admissions portal",
+        "url": "https://admissions.pebbleseducation.com.au"
+      }
+    ]
+  },
+  "school-life": {
+    "label": "School Life",
+    "eyebrow": "Beyond the classroom",
+    "title": "A school day is full of possibilities.",
+    "intro": "Friendships, teamwork, creativity, movement and shared experiences all help shape a meaningful school journey.",
+    "hero": "school-event.webp",
+    "heroAlt": "Pebbles College school event",
+    "sections": [
+      {
+        "type": "split",
+        "eyebrow": "Experiences",
+        "title": "Room to discover what you love.",
+        "copy": "School life offers opportunities for pupils to explore interests, work with others, build confidence and develop a sense of belonging. The experiences children share beyond formal lessons help them discover strengths and learn to contribute to a community.",
+        "image": "sports-outdoor.webp",
+        "alt": "Outdoor sports at Pebbles College"
+      },
+      {
+        "type": "cards",
+        "eyebrow": "Growing together",
+        "title": "Experiences that help learners flourish.",
+        "copy": "A rich school experience makes room for participation, creativity and discovery.",
+        "cards": [
+          [
+            "Sport & teamwork",
+            "Movement, collaboration and the value of participation.",
+            "sports-indoor.webp"
+          ],
+          [
+            "Creative activities",
+            "Exploring ideas, imagination and expression.",
+            "music-learning.webp"
+          ],
+          [
+            "Technology & discovery",
+            "Developing digital confidence and practical skills.",
+            "computer-class.webp"
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Music & creativity",
+        "title": "Finding a voice through creative expression.",
+        "copy": "Music, creative projects and shared performances give pupils opportunities to practise, collaborate and express themselves. These experiences can build confidence and help learners discover interests beyond the classroom.",
+        "image": "music-generated.webp",
+        "alt": "Pebbles pupil practising violin as part of music and creative activities"
+      },
+      {
+        "type": "split",
+        "eyebrow": "Care programme",
+        "title": "Outside School Hours Care.",
+        "copy": "The OSHC programme offers families a care option beyond the regular school day, with activities that may include creative arts, sports and outdoor play, learning and discovery, music, movement and practical life skills.",
+        "image": "oshc-generated.webp",
+        "alt": "Pebbles pupil enjoying a supervised creative building activity",
+        "link": "oshc",
+        "linkText": "Explore Outside School Hours Care"
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Part of the community",
+        "title": "There is room for every learner to participate.",
+        "copy": "Find out more about the experiences and programmes that make up school life at Pebbles.",
+        "button": "Contact the school",
+        "url": "mailto:Office.pebblescollege@gmail.com"
+      }
+    ]
+  },
+  "oshc": {
+    "label": "Outside School Hours Care",
+    "eyebrow": "Care programme",
+    "title": "More time to play. More room to grow.",
+    "intro": "A welcoming care programme with opportunities for children to play, create, move and discover in a supportive environment.",
+    "hero": "oshc-generated.webp",
+    "heroAlt": "Pupil taking part in a creative after-school activity",
+    "sections": [
+      {
+        "type": "split",
+        "eyebrow": "Every afternoon",
+        "title": "Every afternoon has something to discover.",
+        "copy": "The programme provides time for children to take part in activities in a supportive environment. Activities may include creative arts, sports and outdoor play, learning and discovery, music, movement and practical life skills.",
+        "image": "oshc-generated.webp",
+        "alt": "Pupils taking part in a supervised creative activity"
+      },
+      {
+        "type": "cards",
+        "eyebrow": "What children can enjoy",
+        "title": "A varied programme of activities.",
+        "cards": [
+          [
+            "Creative arts",
+            "Hands-on projects and opportunities to explore ideas.",
+            "music-learning.webp"
+          ],
+          [
+            "Sports & outdoor play",
+            "Movement, games, teamwork and time outdoors.",
+            "sports-outdoor.webp"
+          ],
+          [
+            "Learning & discovery",
+            "Activities that encourage curiosity and practical skills.",
+            "classroom-wide.webp"
+          ],
+          [
+            "Music & movement",
+            "Creative expression, rhythm and active participation.",
+            "music-group.webp"
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Who can attend",
+        "title": "Welcoming Pebbles families and beyond.",
+        "copy": "The programme information previously provided describes eligibility for Pebbles-enrolled primary pupils aged 4–12, with non-enrolled children included for vacation care and pupil-free days.",
+        "image": "pupil-portrait.webp",
+        "alt": "Pebbles College pupil"
+      },
+      {
+        "type": "fees",
+        "eyebrow": "Daily rates",
+        "title": "Simple daily rates.",
+        "copy": "Previously advertised rates were K160 per day for enrolled pupils and K200 per day for non-enrolled pupils.",
+        "note": "These are previously advertised figures, not confirmed current prices. The school must verify the fees, eligibility and operating arrangements before this information is published."
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Ask us about OSHC",
+        "title": "Make room for a little more discovery.",
+        "copy": "Contact the school to confirm availability, current rates and programme arrangements.",
+        "button": "Enquire about OSHC",
+        "url": "mailto:Office.pebblescollege@gmail.com"
+      }
+    ]
+  },
+  "news-events": {
+    "label": "News & Events",
+    "eyebrow": "The Pebbles community",
+    "title": "News, moments & what's coming up.",
+    "intro": "Keep up with school announcements, celebrations, activities and upcoming events. This is where the Pebbles community can stay connected with what is happening across the school.",
+    "hero": "news-graduation-generated.webp",
+    "heroAlt": "Pupils celebrating a school graduation milestone",
+    "sections": [
+      {
+        "type": "cards",
+        "eyebrow": "Latest from school",
+        "title": "School news & announcements.",
+        "copy": "Approved school stories, announcements and updates can be published here.",
+        "cards": [
+          [
+            "News and updates",
+            "School announcements and important updates.",
+            "news-graduation-generated.webp"
+          ],
+          [
+            "Learning in action",
+            "Highlights from classroom learning, projects and activities.",
+            "news-science-generated.webp"
+          ],
+          [
+            "Community moments",
+            "Celebrations, achievements and moments from the wider school community.",
+            "news-sports-generated.webp"
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Coming up",
+        "title": "School calendar & events.",
+        "copy": "Upcoming events, term dates, parent meetings and school activities can be listed here once the official calendar is provided by the school.",
+        "image": "news-calendar-generated.webp",
+        "alt": "School calendar showing upcoming dates and activities"
+      },
+      {
+        "type": "calendar"
+      },
+      {
+        "type": "notice",
+        "title": "School-approved updates",
+        "copy": "This section is ready for approved news stories, dates and event announcements. No events, achievements or dates have been invented for this review."
+      }
+    ]
+  },
+  "contact": {
+    "label": "Contact",
+    "eyebrow": "Get in touch",
+    "title": "We would love to hear from you.",
+    "intro": "Whether you are exploring the school, making an admissions enquiry or need to speak with our team, we are happy to help.",
+    "hero": "school-entrance.webp",
+    "heroAlt": "Pebbles College entrance",
+    "sections": [
+      {
+        "type": "contact",
+        "eyebrow": "Contact details",
+        "title": "Start with a conversation.",
+        "copy": "Speak with the school team about visits, learning programmes or general enquiries.",
+        "details": [
+          [
+            "Call the school",
+            "+260 770 272 008",
+            "tel:+260770272008"
+          ],
+          [
+            "Email",
+            "Office.pebblescollege@gmail.com",
+            "mailto:Office.pebblescollege@gmail.com"
+          ],
+          [
+            "Find us",
+            "Chilanga, Lusaka, Zambia",
+            ""
+          ]
+        ]
+      },
+      {
+        "type": "split",
+        "eyebrow": "Plan a visit",
+        "title": "See the school for yourself.",
+        "copy": "We encourage families to get in touch to discuss a visit and learn more about the school environment and learning programmes.",
+        "image": "campus-building.webp",
+        "alt": "Pebbles College campus"
+      },
+      {
+        "type": "cta",
+        "eyebrow": "Take the next step",
+        "title": "Come and discover Pebbles.",
+        "copy": "Speak with our team, learn more about the school and find out whether Pebbles is the right fit for your child.",
+        "button": "Begin your enquiry",
+        "url": "https://admissions.pebbleseducation.com.au"
+      }
+    ]
+  }
+}

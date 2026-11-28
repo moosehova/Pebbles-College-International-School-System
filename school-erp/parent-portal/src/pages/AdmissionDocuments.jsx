@@ -16,11 +16,14 @@ const STATUS_CLASS = {
 }
 
 const DOCUMENT_OPTIONS = [
-  { value: 'birth_certificate', label: 'Birth certificate', required: true },
-  { value: 'latest_school_report', label: 'Latest school report', required: true },
-  { value: 'passport_photo', label: 'Passport-size photograph', required: true },
-  { value: 'transfer_letter', label: 'Transfer letter (if applicable)', required: false },
-  { value: 'other', label: 'Other supporting document', required: false },
+  { value: 'birth_certificate', label: 'Birth certificate' },
+  { value: 'immunisation_record', label: 'Immunisation records' },
+  { value: 'parent_guardian_id', label: 'Parent/guardian ID' },
+  { value: 'latest_school_report', label: 'Previous school report(s)' },
+  { value: 'transfer_certificate', label: 'Transfer/leaving certificate' },
+  { value: 'passport_photo', label: 'Passport-size photograph' },
+  { value: 'exam_results', label: 'Grade 9/12 examination results' },
+  { value: 'other', label: 'Other supporting document' },
 ]
 
 export default function AdmissionDocuments() {
@@ -38,6 +41,15 @@ export default function AdmissionDocuments() {
     const map = new Map()
     for (const doc of application?.documents || []) map.set(doc.document_type, doc)
     return map
+  }, [application])
+
+  const checklistOptions = useMemo(() => {
+    const schoolChecklist = application?.required_documents || []
+    const visibleTypes = new Set(schoolChecklist.map(item => item.type))
+    const optional = DOCUMENT_OPTIONS
+      .filter(item => !visibleTypes.has(item.value) && item.value === 'other')
+      .map(item => ({ type: item.value, label: item.label, required: false }))
+    return [...schoolChecklist, ...optional]
   }, [application])
 
   const load = async () => {
@@ -82,9 +94,9 @@ export default function AdmissionDocuments() {
     }
   }
 
-  const requiredReady = DOCUMENT_OPTIONS
+  const requiredReady = (application?.required_documents || [])
     .filter(item => item.required)
-    .every(item => documentsByType.get(item.value)?.review_status === 'accepted')
+    .every(item => documentsByType.get(item.type)?.review_status === 'accepted')
 
   if (loading) {
     return <main className="admission-doc-page"><div className="admission-doc-card"><div className="loading">Opening your secure document link…</div></div></main>
@@ -140,10 +152,10 @@ export default function AdmissionDocuments() {
               <h2 style={{ fontSize: 16, margin: '0 0 5px' }}>Required documents</h2>
               <p style={{ color: '#64748b', fontSize: 13, margin: '0 0 15px' }}>Upload clear, readable scans or photographs. PDF, JPG and PNG files up to 5 MB are accepted.</p>
 
-              {DOCUMENT_OPTIONS.map(option => {
-                const doc = documentsByType.get(option.value)
+              {checklistOptions.map(option => {
+                const doc = documentsByType.get(option.type)
                 return (
-                  <div className="admission-doc-file" key={option.value}>
+                  <div className="admission-doc-file" key={option.type}>
                     <div style={{ display: 'flex', gap: 11, minWidth: 0 }}>
                       <FileText size={20} color="#64748b" style={{ flexShrink: 0, marginTop: 2 }} />
                       <div style={{ minWidth: 0 }}>
@@ -175,7 +187,7 @@ export default function AdmissionDocuments() {
                   <div className="form-group">
                     <label className="form-label" htmlFor="document-type">Document type</label>
                     <select id="document-type" className="form-control" value={documentType} onChange={e => setDocumentType(e.target.value)}>
-                      {DOCUMENT_OPTIONS.map(option => <option value={option.value} key={option.value}>{option.label}{option.required ? ' (required)' : ''}</option>)}
+                      {DOCUMENT_OPTIONS.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}
                     </select>
                   </div>
                   <div className="form-group">

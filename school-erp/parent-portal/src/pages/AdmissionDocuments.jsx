@@ -28,7 +28,8 @@ const DOCUMENT_OPTIONS = [
 
 export default function AdmissionDocuments() {
   const [searchParams] = useSearchParams()
-  const token = searchParams.get('token') || ''
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const token = searchParams.get('token') || hashParams.get('token') || ''
   const [application, setApplication] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')

@@ -1,0 +1,273 @@
+{
+  "version": 1,
+  "refreshIntervalMs": 15000,
+  "stages": {
+    "draft": {
+      "label": "Draft",
+      "variant": "neutral",
+      "actionNeeded": true,
+      "parentAction": "Complete and submit the application."
+    },
+    "enquiry": {
+      "label": "Application Submitted",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "Your application has been submitted successfully. The admissions team will review it and send the next instructions."
+    },
+    "submitted": {
+      "label": "Application Submitted",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "The school will review the application."
+    },
+    "under_review": {
+      "label": "Under Review",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "Your application is being reviewed by the admissions team. No action is needed right now."
+    },
+    "assessment_invited": {
+      "label": "Assessment Invitation",
+      "variant": "warning",
+      "actionNeeded": true,
+      "parentAction": "Submit the K300 assessment fee. Assessment booking opens after the school verifies the payment.",
+      "staffNextAction": "Waiting for the parent to submit the K300 assessment fee. Verify the payment when it is received; the parent can then book an assessment."
+    },
+    "assessment_scheduled": {
+      "label": "Assessment Scheduled",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "Your assessment is booked. Attend on the scheduled date and time.",
+      "staffNextAction": "The parent has booked the assessment. Record it as completed after the scheduled date, then enter the outcome."
+    },
+    "assessment_completed": {
+      "label": "Assessment Result Pending",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "The assessment has taken place. The school will record and communicate the outcome.",
+      "staffNextAction": "Record the assessment outcome in the Assessment tab. A pass opens the supporting-document stage."
+    },
+    "documents_required": {
+      "label": "Documents Requested",
+      "variant": "warning",
+      "actionNeeded": true,
+      "parentAction": "Upload each supporting document requested by the school.",
+      "staffNextAction": "Request the required documents and review each upload. The next decision stage unlocks after every active request is fulfilled and approved."
+    },
+    "decision_pending": {
+      "label": "Decision Pending",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "The school has received and approved the requested documents and is reviewing the admission decision.",
+      "staffNextAction": "Review the completed file, then approve, reject or waitlist the application."
+    },
+    "approved": {
+      "label": "Offer Approved",
+      "variant": "success",
+      "actionNeeded": true,
+      "parentAction": "Your application has been approved. Follow the registration instructions from the school.",
+      "staffNextAction": "The offer is approved. The K1,000 registration fee must be verified before final enrolment."
+    },
+    "registration_pending": {
+      "label": "Registration Payment Pending",
+      "variant": "warning",
+      "actionNeeded": true,
+      "parentAction": "Submit the K1,000 registration fee and wait for the school to verify it.",
+      "staffNextAction": "Verify the K1,000 registration fee before assigning the student to a class."
+    },
+    "enrolment_pending": {
+      "label": "Registration Payment Pending",
+      "variant": "warning",
+      "actionNeeded": true,
+      "parentAction": "Submit the K1,000 registration fee and wait for the school to verify it.",
+      "staffNextAction": "The K1,000 registration fee is awaiting verification. Verify it before class placement."
+    },
+    "enrolled": {
+      "label": "Enrolled",
+      "variant": "success",
+      "actionNeeded": false,
+      "parentAction": "Enrolment is complete. Welcome to Pebbles College."
+    },
+    "rejected": {
+      "label": "Unsuccessful",
+      "variant": "error",
+      "actionNeeded": false,
+      "parentAction": "The school has recorded an unsuccessful outcome. Contact admissions if you need clarification."
+    },
+    "waitlisted": {
+      "label": "Waitlisted",
+      "variant": "warning",
+      "actionNeeded": false,
+      "parentAction": "The application has been placed on the waiting list. The school will contact you if a place becomes available."
+    },
+    "class_placement_pending": {
+      "label": "Awaiting Class Placement",
+      "variant": "info",
+      "actionNeeded": false,
+      "parentAction": "Your K1,000 registration payment has been verified. The school is assigning your child to a class and completing enrolment. No action is needed from you right now.",
+      "staffNextAction": "The K1,000 registration fee is verified. Assign the student to the correct intake-year class and complete enrolment."
+    }
+  },
+  "progressSteps": [
+    {
+      "key": "application",
+      "label": "Application",
+      "stages": [
+        "draft",
+        "enquiry",
+        "submitted",
+        "under_review"
+      ]
+    },
+    {
+      "key": "assessment",
+      "label": "Assessment",
+      "stages": [
+        "assessment_invited",
+        "assessment_scheduled",
+        "assessment_completed"
+      ]
+    },
+    {
+      "key": "documents",
+      "label": "Documents",
+      "stages": [
+        "documents_required"
+      ]
+    },
+    {
+      "key": "decision",
+      "label": "Decision",
+      "stages": [
+        "decision_pending",
+        "rejected",
+        "waitlisted"
+      ]
+    },
+    {
+      "key": "registration",
+      "label": "Registration",
+      "stages": [
+        "approved",
+        "registration_pending",
+        "enrolment_pending",
+        "class_placement_pending"
+      ]
+    },
+    {
+      "key": "enrolled",
+      "label": "Enrolled",
+      "stages": [
+        "enrolled"
+      ]
+    }
+  ],
+  "pipelineGroups": [
+    {
+      "key": "all",
+      "label": "All",
+      "stages": null
+    },
+    {
+      "key": "inbox",
+      "label": "Enquiries & Inbox",
+      "stages": [
+        "enquiry",
+        "submitted"
+      ]
+    },
+    {
+      "key": "in_review",
+      "label": "In Review",
+      "stages": [
+        "under_review"
+      ]
+    },
+    {
+      "key": "assessment",
+      "label": "Assessment",
+      "stages": [
+        "assessment_invited",
+        "assessment_scheduled",
+        "assessment_completed"
+      ]
+    },
+    {
+      "key": "documents",
+      "label": "Documents",
+      "stages": [
+        "documents_required"
+      ]
+    },
+    {
+      "key": "decision",
+      "label": "Decision",
+      "stages": [
+        "decision_pending"
+      ]
+    },
+    {
+      "key": "approved",
+      "label": "Approved",
+      "stages": [
+        "approved"
+      ]
+    },
+    {
+      "key": "registration",
+      "label": "Registration Payment",
+      "stages": [
+        "registration_pending",
+        "enrolment_pending"
+      ]
+    },
+    {
+      "key": "class_placement",
+      "label": "Class Placement",
+      "stages": [
+        "class_placement_pending"
+      ]
+    },
+    {
+      "key": "enrolled",
+      "label": "Enrolled",
+      "stages": [
+        "enrolled"
+      ]
+    },
+    {
+      "key": "closed",
+      "label": "Closed",
+      "stages": [
+        "rejected",
+        "waitlisted"
+      ]
+    }
+  ],
+  "processSteps": [
+    {
+      "title": "Application review",
+      "description": "Submit the enquiry. The admissions team reviews it and sends an assessment invitation when ready."
+    },
+    {
+      "title": "Assessment fee and booking",
+      "description": "After an invitation, submit the K300 non-refundable assessment fee. Once the school verifies it, book your assessment online."
+    },
+    {
+      "title": "Assessment",
+      "description": "Attend the booked assessment. The school records the outcome."
+    },
+    {
+      "title": "Supporting documents",
+      "description": "Only after the assessment is passed, upload the documents requested by the school. The school reviews each file."
+    },
+    {
+      "title": "Admission decision",
+      "description": "The school makes the admission decision after all requested documents are approved."
+    },
+    {
+      "title": "Registration and enrolment",
+      "description": "After approval, submit the K1,000 registration fee. The school verifies payment and completes class placement."
+    }
+  ]
+}

@@ -1,4 +1,9 @@
 const { Pool } = require('pg');
+const { assertExpectedDatabaseHost } = require('./dbGuard');
+
+// Fail closed BEFORE any pool/connection exists if EXPECTED_DATABASE_HOST is
+// configured and DATABASE_URL points anywhere else.
+assertExpectedDatabaseHost();
 
 // Neon serverless requires SSL in all environments; allow self-signed certs.
 // connectionTimeoutMillis is set generously because Neon computes can take

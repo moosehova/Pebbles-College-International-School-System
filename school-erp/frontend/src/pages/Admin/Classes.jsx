@@ -14,9 +14,14 @@ export default function Classes() {
   const [staff, setStaff] = useState([])
   const [loading, setLoading] = useState(true)
 
-  const [yearForm, setYearForm] = useState({ name: '', start_date: '', end_date: '' })
+  const [selectedAcademicYearId, setSelectedAcademicYearId] = useState('')
+  const [yearForm, setYearForm] = useState({
+    name: '', start_date: '', end_date: '',
+    terms: [1,2,3].map(term_number => ({ term_number, start_date: '', end_date: '' })),
+  })
   const [showYearForm, setShowYearForm] = useState(false)
-  const [termForm, setTermForm] = useState({ name: '', start_date: '', end_date: '', academic_year_id: '' })
+  const [termForm, setTermForm] = useState({ term_number: '', start_date: '', end_date: '', academic_year_id: '' })
+  const [editingTermId, setEditingTermId] = useState(null)
   const [showTermForm, setShowTermForm] = useState(false)
   const [gradeForm, setGradeForm] = useState({ name: '', sort_order: '' })
   const [subjectForm, setSubjectForm] = useState({ name: '', code: '', department: '' })
@@ -24,16 +29,38 @@ export default function Classes() {
   const [editingClass, setEditingClass] = useState(null)
   const [editForm, setEditForm] = useState({ name: '', grade_level_id: '', capacity: 40 })
 
-  const currentYear = academicYears.find(y => y.is_current)
-  const currentTerm = terms.find(t => t.is_current)
+  const currentYear = academicYears.find(y => y.status === 'active' || y.is_current)
+  const selectedYear = academicYears.find(y => y.id === selectedAcademicYearId) || currentYear || null
+  const selectedYearTerms = terms.filter(t => t.academic_year_id === selectedYear?.id)
+    .sort((a,b) => Number(a.term_number)-Number(b.term_number))
+  const missingTermNumbers = [1,2,3].filter(n => !selectedYearTerms.some(t => Number(t.term_number)===n))
+  const selectedYearCalendarComplete = selectedYearTerms.length===3 && missingTermNumbers.length===0
 
-  const load = () => {
-    api.get('/classes/academic-years').then(r => setAcademicYears(r.data)).catch(() => setAcademicYears([]))
-    api.get('/classes/terms').then(r => setTerms(r.data)).catch(() => setTerms([]))
-    api.get('/classes/grade-levels').then(r => setGradeLevels(r.data)).catch(() => setGradeLevels([]))
-    api.get('/classes/subjects').then(r => setSubjects(r.data)).catch(() => setSubjects([]))
-    api.get('/classes').then(r => setClasses(r.data)).catch(() => setClasses([])).finally(() => setLoading(false))
-    api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([]))
+  const load = async (preferredYearId='') => {
+    setLoading(true)
+    try {
+      const [yearRes,termRes,gradeRes,subjectRes,staffRes] = await Promise.all([
+        api.get('/classes/academic-years'),
+        api.get('/classes/terms'),
+        api.get('/classes/grade-levels'),
+        api.get('/classes/subjects'),
+        api.get('/staff'),
+      ])
+      const years=yearRes.data||[]
+      setAcademicYears(years)
+      setTerms(termRes.data||[])
+      setGradeLevels(gradeRes.data||[])
+      setSubjects(subjectRes.data||[])
+      setStaff(staffRes.data||[])
+      const yearId=preferredYearId||selectedAcademicYearId||years.find(y=>y.status==='active'||y.is_current)?.id||years[0]?.id||''
+      if(yearId) setSelectedAcademicYearId(yearId)
+      const classRes=await api.get('/classes',{params:yearId?{academic_year_id:yearId}:{}})
+      setClasses(classRes.data||[])
+    } catch(err) {
+      toast.error(err.response?.data?.error||'Could not load school calendar')
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => { load() }, [])
@@ -41,32 +68,80 @@ export default function Classes() {
   const handleCreateYear = async (e) => {
     e.preventDefault()
     try {
-      await api.post('/classes/academic-years', yearForm)
-      toast.success('Academic year created — Term 1 added automatically')
-      setYearForm({ name: '', start_date: '', end_date: '' })
+      const payload={name:yearForm.name,start_date:yearForm.start_date,end_date:yearForm.end_date,terms:yearForm.terms}
+      const response=await api.post('/classes/academic-years',payload)
+      toast.success('Academic year saved as Planned. The current year remains active.')
+      setYearForm({name:'',start_date:'',end_date:'',terms:[1,2,3].map(term_number=>({term_number,start_date:'',end_date:''}))})
       setShowYearForm(false)
-      load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to create academic year') }
+      await load(response.data.id)
+    } catch(err) { toast.error(err.response?.data?.error||'Failed to create planned academic year') }
   }
 
   const handleCreateTerm = async (e) => {
     e.preventDefault()
-    if (!termForm.academic_year_id) return toast.error('Select an academic year first')
+    if(!selectedYear) return toast.error('Select an academic year first')
     try {
-      await api.post('/classes/terms', termForm)
-      toast.success('Term added')
-      setTermForm({ name: '', start_date: '', end_date: '', academic_year_id: '' })
+      await api.post('/classes/terms',{...termForm,academic_year_id:selectedYear.id})
+      toast.success('Term added. Confirm the calendar after all three terms are configured.')
+      setTermForm({term_number:'',start_date:'',end_date:'',academic_year_id:''})
       setShowTermForm(false)
-      load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add term') }
+      await load(selectedYear.id)
+    } catch(err) { toast.error(err.response?.data?.error||'Failed to add term') }
+  }
+
+  const handleEditTerm = (term) => {
+    setEditingTermId(term.id)
+    setTermForm({
+      term_number:String(term.term_number),
+      start_date:String(term.start_date).slice(0,10),
+      end_date:String(term.end_date).slice(0,10),
+      academic_year_id:term.academic_year_id,
+    })
+    setShowTermForm(true)
+  }
+
+  const handleSaveTerm = async (e) => {
+    e.preventDefault()
+    try {
+      await api.put(`/classes/terms/${editingTermId}`,termForm)
+      toast.success('Term dates updated. Calendar confirmation has been reset.')
+      setEditingTermId(null)
+      setTermForm({term_number:'',start_date:'',end_date:'',academic_year_id:''})
+      setShowTermForm(false)
+      await load(selectedYear?.id)
+    } catch(err) { toast.error(err.response?.data?.error||'Failed to update term') }
   }
 
   const handleSetCurrentTerm = async (termId) => {
     try {
       await api.put(`/classes/terms/${termId}/set-current`)
       toast.success('Current term updated')
-      load()
-    } catch { toast.error('Failed to update current term') }
+      await load(selectedYear?.id)
+    } catch(err) { toast.error(err.response?.data?.error||'Could not set current term') }
+  }
+
+  const handleConfirmCalendar = async () => {
+    if(!selectedYear) return
+    try {
+      await api.put(`/classes/academic-years/${selectedYear.id}/confirm-calendar`)
+      toast.success('Three-term calendar confirmed')
+      await load(selectedYear.id)
+    } catch(err) { toast.error(err.response?.data?.error||'Calendar needs attention') }
+  }
+
+  const handleActivateYear = async () => {
+    if(!selectedYear) return
+    const ok=await confirm({
+      title:'Activate academic year?',
+      message:`This activates ${selectedYear.name} and completes the previous academic year. Continue only when the new school year has officially started.`,
+      confirmLabel:'Activate year',
+    })
+    if(!ok) return
+    try {
+      await api.put(`/classes/academic-years/${selectedYear.id}/activate`)
+      toast.success(`${selectedYear.name} is now the active academic year`)
+      await load(selectedYear.id)
+    } catch(err) { toast.error(err.response?.data?.error||'Could not activate academic year') }
   }
 
   const handleAssignFormTeacher = async (classId, formTeacherId) => {
@@ -107,12 +182,12 @@ export default function Classes() {
 
   const handleAddClass = async (e) => {
     e.preventDefault()
-    if (!currentYear) return toast.error('Create an academic year first before adding classes')
+    if (!selectedYear || selectedYear.status === 'completed') return toast.error('Select a planned or active academic year before adding classes')
     try {
-      await api.post('/classes', classForm)
+      await api.post('/classes', { ...classForm, academic_year_id: selectedYear.id })
       toast.success('Class created')
       setClassForm({ name: '', grade_level_id: '', capacity: 40 })
-      load()
+      await load(selectedYear.id)
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to create class') }
   }
 
@@ -163,22 +238,13 @@ export default function Classes() {
       </div>
 
       {/* Setup status banner */}
-      {(!currentYear || !currentTerm) && (
+      {(!currentYear || !currentYear.calendar_confirmed || !gradeLevels.length) && (
         <div className="alert alert-info mb-4" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
-          <strong style={{ fontSize: 14 }}>⚠️ Complete setup before adding students or fees</strong>
+          <strong style={{ fontSize: 14 }}>Academic calendar setup</strong>
           <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <span style={{ color: currentYear ? 'var(--green)' : 'var(--amber)' }}>
-              {currentYear ? `✓ Academic Year: ${currentYear.name}` : '✗ No academic year set'}
-            </span>
-            <span style={{ color: currentTerm ? 'var(--green)' : 'var(--amber)' }}>
-              {currentTerm ? `✓ Current Term: ${currentTerm.name}` : '✗ No current term set'}
-            </span>
-            <span style={{ color: gradeLevels.length ? 'var(--green)' : 'var(--amber)' }}>
-              {gradeLevels.length ? `✓ ${gradeLevels.length} grade level(s)` : '✗ No grade levels'}
-            </span>
-            <span style={{ color: classes.length ? 'var(--green)' : 'var(--amber)' }}>
-              {classes.length ? `✓ ${classes.length} class(es)` : '✗ No classes'}
-            </span>
+            <span style={{ color: currentYear ? 'var(--green)' : 'var(--amber)' }}>{currentYear ? `Active year: ${currentYear.name}` : 'No active academic year'}</span>
+            <span style={{ color: currentYear?.calendar_confirmed ? 'var(--green)' : 'var(--amber)' }}>{currentYear?.calendar_confirmed ? 'Calendar confirmed' : 'Active-year calendar needs completion/confirmation'}</span>
+            <span style={{ color: gradeLevels.length ? 'var(--green)' : 'var(--amber)' }}>{gradeLevels.length ? `${gradeLevels.length} grade level(s)` : 'No grade levels'}</span>
           </div>
         </div>
       )}
@@ -193,93 +259,55 @@ export default function Classes() {
         </div>
         <div className="card-body">
           {showYearForm && (
-            <form onSubmit={handleCreateYear} style={{ background: 'var(--bg)', borderRadius: 8, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
+            <form onSubmit={handleCreateYear} style={{ background:'var(--bg)',borderRadius:8,padding:16,marginBottom:16,border:'1px solid var(--border)' }}>
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Year Name *</label>
-                  <input className="form-control" placeholder="e.g. 2026" required value={yearForm.name} onChange={e => setYearForm({ ...yearForm, name: e.target.value })} />
+                  <input className="form-control" placeholder="e.g. 2028" required value={yearForm.name} onChange={e=>setYearForm({...yearForm,name:e.target.value})}/>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Start Date *</label>
-                  <input className="form-control" type="date" required value={yearForm.start_date} onChange={e => setYearForm({ ...yearForm, start_date: e.target.value })} />
+                  <label className="form-label">Academic Year Opens *</label>
+                  <input className="form-control" type="date" required value={yearForm.start_date} onChange={e=>setYearForm({...yearForm,start_date:e.target.value})}/>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">End Date *</label>
-                  <input className="form-control" type="date" required value={yearForm.end_date} onChange={e => setYearForm({ ...yearForm, end_date: e.target.value })} />
+                  <label className="form-label">Academic Year Closes *</label>
+                  <input className="form-control" type="date" required value={yearForm.end_date} onChange={e=>setYearForm({...yearForm,end_date:e.target.value})}/>
                 </div>
               </div>
-              <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>Term 1 is created automatically. Add Term 2 and 3 below after creating the year.</p>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="submit" className="btn btn-primary btn-sm">Create Academic Year</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowYearForm(false)}>Cancel</button>
-              </div>
-            </form>
-          )}
-          {academicYears.length === 0 ? (
-            <p className="text-muted text-sm">No academic years yet. Create one above to get started.</p>
-          ) : (
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              {academicYears.map(y => (
-                <div key={y.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 20, background: y.is_current ? 'var(--blue)' : 'var(--bg)', border: '1px solid var(--border)', fontSize: 13, fontWeight: 600, color: y.is_current ? '#fff' : 'var(--ink)' }}>
-                  {y.is_current ? <CheckCircle size={14} strokeWidth={2.5} /> : <Circle size={14} strokeWidth={1.5} />}
-                  {y.name}
-                  {y.is_current && <span style={{ fontSize: 10, opacity: .8, fontWeight: 400 }}>current</span>}
+              <div style={{fontWeight:600,fontSize:13,margin:'12px 0 8px'}}>Three-term calendar</div>
+              {yearForm.terms.map(term=>(
+                <div key={term.term_number} className="form-row" style={{alignItems:'end'}}>
+                  <div className="form-group" style={{maxWidth:100}}>
+                    <label className="form-label">Term</label>
+                    <input className="form-control" readOnly value={term.term_number}/>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Opening date *</label>
+                    <input className="form-control" type="date" required value={term.start_date} onChange={e=>setYearForm({...yearForm,terms:yearForm.terms.map(t=>t.term_number===term.term_number?{...t,start_date:e.target.value}:t)})}/>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Closing date *</label>
+                    <input className="form-control" type="date" required value={term.end_date} onChange={e=>setYearForm({...yearForm,terms:yearForm.terms.map(t=>t.term_number===term.term_number?{...t,end_date:e.target.value}:t)})}/>
+                  </div>
                 </div>
               ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Terms */}
-      <div className="card mb-4">
-        <div className="card-header">
-          <span className="card-title">Terms</span>
-          {academicYears.length > 0 && (
-            <button className="btn btn-primary btn-sm" onClick={() => setShowTermForm(v => !v)}>
-              <Plus size={14} strokeWidth={2.5} /> Add Term
-            </button>
-          )}
-        </div>
-        <div className="card-body">
-          {showTermForm && (
-            <form onSubmit={handleCreateTerm} style={{ background: 'var(--bg)', borderRadius: 8, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label className="form-label">Academic Year *</label>
-                  <select className="form-control" required value={termForm.academic_year_id} onChange={e => setTermForm({ ...termForm, academic_year_id: e.target.value })}>
-                    <option value="">Select year</option>
-                    {academicYears.map(y => <option key={y.id} value={y.id}>{y.name}</option>)}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Term Name *</label>
-                  <input className="form-control" placeholder="e.g. Term 2" required value={termForm.name} onChange={e => setTermForm({ ...termForm, name: e.target.value })} />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Start Date</label>
-                  <input className="form-control" type="date" value={termForm.start_date} onChange={e => setTermForm({ ...termForm, start_date: e.target.value })} />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">End Date</label>
-                  <input className="form-control" type="date" value={termForm.end_date} onChange={e => setTermForm({ ...termForm, end_date: e.target.value })} />
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="submit" className="btn btn-primary btn-sm">Add Term</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowTermForm(false)}>Cancel</button>
+              <p style={{fontSize:12,color:'var(--muted)',marginBottom:12}}>A new academic year is saved as Planned. Confirm dates only after school management approves them. Creating a year never deactivates the current year.</p>
+              <div style={{display:'flex',gap:8}}>
+                <button type="submit" className="btn btn-primary btn-sm">Create Planned Academic Year</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setShowYearForm(false)}>Cancel</button>
               </div>
             </form>
           )}
-          {terms.length === 0 ? (
-            <p className="text-muted text-sm">No terms yet. Create an academic year first — Term 1 is added automatically.</p>
-          ) : (
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              {terms.map(t => (
-                <button key={t.id} onClick={() => !t.is_current && handleSetCurrentTerm(t.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 20, background: t.is_current ? 'var(--green)' : 'var(--bg)', border: '1px solid var(--border)', fontSize: 13, fontWeight: 600, color: t.is_current ? '#fff' : 'var(--ink)', cursor: t.is_current ? 'default' : 'pointer' }}>
-                  {t.is_current ? <CheckCircle size={14} strokeWidth={2.5} /> : <Circle size={14} strokeWidth={1.5} />}
-                  {t.name}
-                  {t.is_current ? <span style={{ fontSize: 10, opacity: .8, fontWeight: 400 }}>current</span> : <span style={{ fontSize: 10, color: 'var(--muted)', fontWeight: 400 }}>click to set</span>}
+          {academicYears.length===0 ? <p className="text-muted text-sm">No academic years yet.</p> : (
+            <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+              {academicYears.map(y=>(
+                <button key={y.id} type="button" onClick={()=>{
+                  setSelectedAcademicYearId(y.id)
+                  api.get('/classes',{params:{academic_year_id:y.id}}).then(r=>setClasses(r.data)).catch(()=>setClasses([]))
+                }} style={{display:'inline-flex',alignItems:'center',gap:6,padding:'7px 12px',borderRadius:20,background:y.id===selectedYear?.id?'var(--blue)':'var(--bg)',border:'1px solid var(--border)',fontSize:13,fontWeight:600,color:y.id===selectedYear?.id?'#fff':'var(--ink)',cursor:'pointer'}}>
+                  {y.status==='active'?<CheckCircle size={14}/>:<Circle size={14}/>}
+                  {y.name}
+                  <span style={{fontSize:10,opacity:.8,fontWeight:400}}>{y.status|| (y.is_current?'active':'planned')}</span>
                 </button>
               ))}
             </div>
@@ -287,7 +315,85 @@ export default function Classes() {
         </div>
       </div>
 
-      <div className="grid-2">
+            {/* Terms */}
+      <div className="card mb-4">
+        <div className="card-header">
+          <span className="card-title">Term Management</span>
+          {selectedYear && selectedYear.status!=='completed' && (
+            <button className="btn btn-primary btn-sm" onClick={()=>{
+              setEditingTermId(null)
+              setTermForm({term_number:String(missingTermNumbers[0]||''),start_date:'',end_date:'',academic_year_id:selectedYear.id})
+              setShowTermForm(v=>!v)
+            }}>
+              <Plus size={14} strokeWidth={2.5}/> Add Missing Term
+            </button>
+          )}
+        </div>
+        <div className="card-body">
+          <div className="flex gap-2" style={{alignItems:'center',flexWrap:'wrap',marginBottom:14}}>
+            <label className="form-label" style={{margin:0}}>Academic year</label>
+            <select className="form-control" style={{maxWidth:220}} value={selectedYear?.id||''} onChange={e=>{
+              setSelectedAcademicYearId(e.target.value)
+              api.get('/classes',{params:{academic_year_id:e.target.value}}).then(r=>setClasses(r.data)).catch(()=>setClasses([]))
+            }}>
+              {academicYears.map(y=><option key={y.id} value={y.id}>{y.name} · {y.status|| (y.is_current?'Active':'Planned')}</option>)}
+            </select>
+            <span className={selectedYear?.calendar_confirmed?'badge badge-green':'badge badge-amber'}>{selectedYear?.calendar_confirmed?'Dates confirmed':'Draft / needs confirmation'}</span>
+            <span className="text-muted text-sm">{selectedYearTerms.length}/3 terms configured</span>
+          </div>
+
+          {showTermForm && (
+            <form onSubmit={editingTermId?handleSaveTerm:handleCreateTerm} style={{background:'var(--bg)',borderRadius:8,padding:16,marginBottom:16,border:'1px solid var(--border)'}}>
+              <div className="form-row">
+                <div className="form-group" style={{maxWidth:140}}>
+                  <label className="form-label">Term Number *</label>
+                  <select className="form-control" required value={termForm.term_number} onChange={e=>setTermForm({...termForm,term_number:e.target.value})}>
+                    <option value="">Select term</option>
+                    {[1,2,3].filter(n=>editingTermId||missingTermNumbers.includes(n)).map(n=><option key={n} value={n}>Term {n}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Opening Date *</label>
+                  <input className="form-control" type="date" required value={termForm.start_date} onChange={e=>setTermForm({...termForm,start_date:e.target.value})}/>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Closing Date *</label>
+                  <input className="form-control" type="date" required value={termForm.end_date} onChange={e=>setTermForm({...termForm,end_date:e.target.value})}/>
+                </div>
+              </div>
+              <div style={{display:'flex',gap:8}}>
+                <button type="submit" className="btn btn-primary btn-sm">{editingTermId?'Save Term Dates':'Add Term'}</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={()=>{setShowTermForm(false);setEditingTermId(null)}}>Cancel</button>
+              </div>
+            </form>
+          )}
+
+          {!selectedYear ? <p className="text-muted text-sm">Create an academic year to configure its terms.</p> : [1,2,3].map(number=>{
+            const term=selectedYearTerms.find(t=>Number(t.term_number)===number)
+            return <div key={number} style={{display:'flex',gap:12,alignItems:'center',justifyContent:'space-between',padding:'12px 0',borderBottom:number<3?'1px solid var(--border)':'none',flexWrap:'wrap'}}>
+              <div>
+                <div style={{fontWeight:600,fontSize:13}}>Term {number}</div>
+                {term?<div style={{fontSize:12,color:'var(--muted)',marginTop:4}}>
+                  {String(term.start_date).slice(0,10)} to {String(term.end_date).slice(0,10)}
+                  {term.is_current&&<span className="badge badge-green" style={{marginLeft:8}}>Current</span>}
+                </div>:<div style={{fontSize:12,color:'var(--amber)',marginTop:4}}>Not configured</div>}
+              </div>
+              {term&&selectedYear.status!=='completed'&&<button className="btn btn-ghost btn-sm" onClick={()=>handleEditTerm(term)}><Pencil size={12}/> Edit dates</button>}
+              {term&&selectedYear.status==='active'&&!term.is_current&&<button className="btn btn-ghost btn-sm" onClick={()=>handleSetCurrentTerm(term.id)}>Set current</button>}
+            </div>
+          })}
+
+          {selectedYear&&<div style={{marginTop:16,paddingTop:14,borderTop:'1px solid var(--border)',display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+            {!selectedYear.calendar_confirmed&&<button className="btn btn-primary btn-sm" disabled={!selectedYearCalendarComplete} onClick={handleConfirmCalendar}>Confirm all three dates</button>}
+            {selectedYear.calendar_confirmed&&selectedYear.status==='planned'&&<span className="text-muted text-sm">Dates confirmed. Year remains Planned until its opening date.</span>}
+            {selectedYear.status==='planned'&&<button className="btn btn-primary btn-sm" disabled={!selectedYear.calendar_confirmed} onClick={handleActivateYear}>Activate academic year</button>}
+            {selectedYear.status==='active'&&<span className="badge badge-green">Active academic year</span>}
+            {selectedYear.status==='completed'&&<span className="badge badge-gray">Completed · read-only</span>}
+          </div>}
+        </div>
+      </div>
+
+            <div className="grid-2">
         <div className="card mb-4">
           <div className="card-header"><span className="card-title">Grade Levels</span></div>
           <div className="card-body">
@@ -331,9 +437,9 @@ export default function Classes() {
       </div>
 
       <div className="card mb-4">
-        <div className="card-header"><span className="card-title">New Class Section</span></div>
+        <div className="card-header"><span className="card-title">New Class Section</span><span className="badge badge-blue">{selectedYear?.name || "No year selected"}</span></div>
         <div className="card-body">
-          {!currentYear && (
+          {!selectedYear && (
             <p className="text-muted text-sm mb-4" style={{ color: 'var(--amber)' }}>⚠️ Create an academic year above before adding classes.</p>
           )}
           <form onSubmit={handleAddClass}>
@@ -351,14 +457,14 @@ export default function Classes() {
                 <input className="form-control" type="number" min={1} value={classForm.capacity} onChange={e => setClassForm({ ...classForm, capacity: e.target.value })} />
               </div>
             </div>
-            <button type="submit" className="btn btn-primary" disabled={!currentYear}>Create class</button>
+            <button type="submit" className="btn btn-primary" disabled={!selectedYear || selectedYear.status === 'completed'}>Create class</button>
           </form>
         </div>
       </div>
 
       <div className="card">
         <div className="card-header"><span className="card-title">Classes</span>
-          {currentYear && <span className="badge badge-blue" style={{ fontSize: 11 }}>{currentYear.name}</span>}
+          {selectedYear && <span className="badge badge-blue" style={{ fontSize: 11 }}>{selectedYear.name}</span>}
         </div>
         <div className="table-wrap">
           <table style={{ minWidth: 500 }}>
@@ -367,7 +473,7 @@ export default function Classes() {
               {loading ? (
                 <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</td></tr>
               ) : classes.length === 0 ? (
-                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No classes created yet</td></tr>
+                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No class sections created for this academic year yet</td></tr>
               ) : classes.map(c => {
                 const isEditing = editingClass === c.id
                 return (

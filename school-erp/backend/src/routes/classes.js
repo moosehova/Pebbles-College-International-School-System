@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { validateThreeTermCalendar, validateTermWithinYear, validateTermAgainstSiblings } = require('../utils/academicCalendar');
 router.use(authenticate);
 
 // ── GRADE LEVELS ────────────────────────────────────
@@ -64,12 +65,13 @@ router.get('/', async (req, res) => {
     let filter = '';
     if (academic_year_id) { params.push(academic_year_id); filter = ` AND c.academic_year_id=$${params.length}`; }
     const result = await pool.query(`
-      SELECT c.*, gl.name as grade_name, COUNT(DISTINCT e.id) as enrolled,
+      SELECT c.*, gl.name as grade_name, ay.name AS academic_year_name, ay.status AS academic_year_status, COUNT(DISTINCT e.id) as enrolled,
              ft.first_name as form_teacher_first_name, ft.last_name as form_teacher_last_name
       FROM classes c JOIN grade_levels gl ON gl.id=c.grade_level_id
+      LEFT JOIN academic_years ay ON ay.id=c.academic_year_id AND ay.school_id=c.school_id
       LEFT JOIN enrollments e ON e.class_id=c.id AND e.status='active'
       LEFT JOIN staff ft ON ft.id = c.form_teacher_id
-      WHERE c.school_id=$1${filter} GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name ORDER BY gl.sort_order, c.name
+      WHERE c.school_id=$1${filter} GROUP BY c.id, gl.name, gl.sort_order, ft.first_name, ft.last_name, ay.name, ay.status ORDER BY gl.sort_order, c.name
     `, params);
     res.json(result.rows);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
@@ -115,16 +117,41 @@ router.get('/my-students', authorize('teacher', 'admin', 'super_admin'), async (
 
 router.post('/', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const { name, grade_level_id, capacity } = req.body;
+    const { name, grade_level_id, capacity, academic_year_id } = req.body;
     if (!name || !grade_level_id) return res.status(400).json({ error: 'Name and grade level are required' });
 
-    const yearRes = await pool.query('SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]);
+    const gradeRes = await pool.query(
+      'SELECT id FROM grade_levels WHERE id=$1 AND school_id=$2',
+      [grade_level_id, req.user.school_id]
+    );
+    if (!gradeRes.rows[0]) return res.status(400).json({ error: 'Grade level does not belong to this school.' });
+
+    let yearId = academic_year_id || null;
+    if (yearId) {
+      const yearRes = await pool.query(
+        'SELECT id, status FROM academic_years WHERE id=$1 AND school_id=$2',
+        [yearId, req.user.school_id]
+      );
+      if (!yearRes.rows[0]) return res.status(400).json({ error: 'Academic year does not belong to this school.' });
+      if (yearRes.rows[0].status === 'completed') return res.status(409).json({ error: 'Classes cannot be added to a completed academic year.' });
+    } else {
+      const yearRes = await pool.query(
+        "SELECT id FROM academic_years WHERE school_id=$1 AND status='active'",
+        [req.user.school_id]
+      );
+      yearId = yearRes.rows[0]?.id || null;
+    }
+    if (!yearId) return res.status(409).json({ error: 'Select an academic year before creating a class section.' });
+
     const result = await pool.query(`
       INSERT INTO classes (school_id, grade_level_id, name, academic_year_id, capacity)
       VALUES ($1,$2,$3,$4,$5) RETURNING *
-    `, [req.user.school_id, grade_level_id, name, yearRes.rows[0]?.id, parseInt(capacity) || 40]);
+    `, [req.user.school_id, grade_level_id, name.trim(), yearId, parseInt(capacity) || 40]);
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[classes POST]', err.message);
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
 router.put('/:id', authorize('admin', 'super_admin'), async (req, res) => {
@@ -196,60 +223,185 @@ router.get('/:id/students', async (req, res) => {
 // ── ACADEMIC YEARS ───────────────────────────────────
 router.get('/academic-years', async (req, res) => {
   try {
-    const result = await pool.query(
-      'SELECT * FROM academic_years WHERE school_id=$1 ORDER BY start_date DESC',
-      [req.user.school_id]
-    );
+    const result = await pool.query(`
+      SELECT ay.*,
+        (SELECT COUNT(*)::int FROM terms t WHERE t.academic_year_id=ay.id) AS term_count
+      FROM academic_years ay
+      WHERE ay.school_id=$1
+      ORDER BY ay.start_date DESC
+    `, [req.user.school_id]);
     res.json(result.rows);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[academic-years GET]', err.message);
+    res.status(500).json({ error: 'Could not load academic years' });
+  }
 });
 
-// POST /api/classes/academic-years — starts a new academic year: copies every
-// class section from the outgoing current year into the new one (same grade
-// level, name, capacity, form teacher) so there's somewhere to promote
-// students into, then makes the new year current.
+// A new year is always planned. It does not deactivate the current year,
+// copy class sections, or create a single full-year Term 1.
 router.post('/academic-years', authorize('admin', 'super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
+    const { name, start_date, end_date, terms } = req.body;
+    if (!String(name || '').trim()) return res.status(400).json({ error: 'Academic year name is required.' });
+    const validationError = validateThreeTermCalendar({ start_date, end_date }, terms);
+    if (validationError) return res.status(400).json({ error: validationError });
+
     await client.query('BEGIN');
-    const { name, start_date, end_date } = req.body;
-    if (!name || !start_date || !end_date) {
+    const duplicate = await client.query(
+      'SELECT id FROM academic_years WHERE school_id=$1 AND LOWER(name)=LOWER($2)',
+      [req.user.school_id, String(name).trim()]
+    );
+    if (duplicate.rows[0]) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'name, start_date and end_date are required' });
+      return res.status(409).json({ error: 'An academic year with that name already exists.' });
     }
 
-    const oldYearRes = await client.query(
-      'SELECT id FROM academic_years WHERE school_id=$1 AND is_current=true', [req.user.school_id]
+    const overlap = await client.query(
+      'SELECT id, name FROM academic_years WHERE school_id=$1 AND start_date <= $3 AND end_date >= $2 LIMIT 1',
+      [req.user.school_id, start_date, end_date]
     );
-    const oldYearId = oldYearRes.rows[0]?.id || null;
+    if (overlap.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Academic year dates overlap ' + overlap.rows[0].name + '.' });
+    }
 
-    await client.query('UPDATE academic_years SET is_current=false WHERE school_id=$1', [req.user.school_id]);
+    const yearResult = await client.query(`
+      INSERT INTO academic_years
+        (school_id, name, start_date, end_date, is_current, status, calendar_confirmed)
+      VALUES ($1,$2,$3,$4,false,'planned',false)
+      RETURNING *
+    `, [req.user.school_id, String(name).trim(), start_date, end_date]);
+    const year = yearResult.rows[0];
 
-    const yearRes = await client.query(`
-      INSERT INTO academic_years (school_id, name, start_date, end_date, is_current)
-      VALUES ($1,$2,$3,$4,true) RETURNING *
-    `, [req.user.school_id, name, start_date, end_date]);
-    const newYear = yearRes.rows[0];
-
-    await client.query(`
-      INSERT INTO terms (academic_year_id, name, start_date, end_date, is_current)
-      VALUES ($1,'Term 1',$2,$3,true)
-    `, [newYear.id, start_date, end_date]);
-
-    if (oldYearId) {
-      await client.query(`
-        INSERT INTO classes (school_id, grade_level_id, name, academic_year_id, capacity, form_teacher_id)
-        SELECT school_id, grade_level_id, name, $1, capacity, form_teacher_id
-        FROM classes WHERE academic_year_id = $2
-      `, [newYear.id, oldYearId]);
+    for (const term of [...terms].sort((a, b) => Number(a.term_number) - Number(b.term_number))) {
+      await client.query(
+        'INSERT INTO terms (academic_year_id, name, term_number, start_date, end_date, is_current) VALUES ($1,$2,$3,$4,$5,false)',
+        [year.id, 'Term ' + Number(term.term_number), Number(term.term_number), term.start_date, term.end_date]
+      );
     }
 
     await client.query('COMMIT');
-    res.status(201).json(newYear);
+    res.status(201).json({ ...year, status: 'planned', is_current: false, calendar_confirmed: false, term_count: 3 });
   } catch (err) {
     await client.query('ROLLBACK');
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[academic-years POST]', err.message);
+    res.status(500).json({ error: 'Could not create planned academic year' });
+  } finally {
+    client.release();
+  }
+});
+
+// Calendar confirmation and year activation are two separate actions.
+router.put('/academic-years/:id/confirm-calendar', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const yearResult = await client.query(
+      'SELECT id, name, start_date, end_date FROM academic_years WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const year = yearResult.rows[0];
+    if (!year) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Academic year not found.' });
+    }
+    const termsResult = await client.query(
+      'SELECT id, term_number, name, start_date, end_date FROM terms WHERE academic_year_id=$1',
+      [year.id]
+    );
+    const validationError = validateThreeTermCalendar(year, termsResult.rows);
+    if (validationError) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: validationError });
+    }
+    const updated = await client.query(
+      'UPDATE academic_years SET calendar_confirmed=true WHERE id=$1 RETURNING *',
+      [year.id]
+    );
+    await client.query('COMMIT');
+    res.json({ ...updated.rows[0], term_count: 3 });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[academic-years confirm]', err.message);
+    res.status(500).json({ error: 'Could not confirm academic calendar' });
+  } finally {
+    client.release();
+  }
+});
+
+router.put('/academic-years/:id/activate', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const targetResult = await client.query(
+      'SELECT * FROM academic_years WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    const target = targetResult.rows[0];
+    if (!target) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Academic year not found.' });
+    }
+    if (target.status === 'completed') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A completed academic year cannot be activated again.' });
+    }
+    if (!target.calendar_confirmed) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Confirm all three term dates before activating this academic year.' });
+    }
+    const termsResult = await client.query(
+      'SELECT term_number, name, start_date, end_date FROM terms WHERE academic_year_id=$1',
+      [target.id]
+    );
+    const validationError = validateThreeTermCalendar(target, termsResult.rows);
+    if (validationError) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: validationError });
+    }
+    const activeResult = await client.query(
+      "SELECT id, name, end_date FROM academic_years WHERE school_id=$1 AND status='active' AND id<>$2 FOR UPDATE",
+      [req.user.school_id, target.id]
+    );
+    const activeYear = activeResult.rows[0];
+    if (activeYear && activeYear.end_date >= target.start_date) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'The current academic year (' + activeYear.name + ') must finish before this year can be activated.',
+      });
+    }
+    const startCheck = await client.query('SELECT $1::date <= CURRENT_DATE AS can_start', [target.start_date]);
+    if (!startCheck.rows[0].can_start) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This academic year cannot be activated before its opening date.' });
+    }
+
+    if (activeYear) {
+      await client.query(
+        "UPDATE academic_years SET status='completed', is_current=false WHERE id=$1",
+        [activeYear.id]
+      );
+    }
+    await client.query(
+      "UPDATE academic_years SET status='active', is_current=true WHERE id=$1",
+      [target.id]
+    );
+    await client.query(
+      'UPDATE terms SET is_current=false WHERE academic_year_id IN (SELECT id FROM academic_years WHERE school_id=$1)',
+      [req.user.school_id]
+    );
+    await client.query(
+      'UPDATE terms SET is_current=true WHERE academic_year_id=$1 AND CURRENT_DATE BETWEEN start_date AND end_date',
+      [target.id]
+    );
+    const updated = await client.query('SELECT * FROM academic_years WHERE id=$1', [target.id]);
+    await client.query('COMMIT');
+    res.json(updated.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[academic-years activate]', err.message);
+    res.status(500).json({ error: 'Could not activate academic year' });
   } finally {
     client.release();
   }
@@ -339,86 +491,162 @@ router.post('/promote', authorize('admin', 'super_admin'), async (req, res) => {
 
 // ── TERMS ────────────────────────────────────────────────────────────────────
 
-// GET /api/classes/terms?academic_year_id= — list terms (scoped by school via join)
 router.get('/terms', async (req, res) => {
   try {
     const { academic_year_id } = req.query;
     const params = [req.user.school_id];
     const filter = academic_year_id ? ` AND t.academic_year_id=$${params.push(academic_year_id)}` : '';
     const result = await pool.query(`
-      SELECT t.*, ay.name as year_name, ay.id as academic_year_id
+      SELECT t.*, ay.name AS year_name, ay.id AS academic_year_id,
+             ay.status AS year_status, ay.calendar_confirmed
       FROM terms t
-      JOIN academic_years ay ON ay.id = t.academic_year_id
+      JOIN academic_years ay ON ay.id=t.academic_year_id
       WHERE ay.school_id=$1${filter}
-      ORDER BY ay.start_date DESC, t.start_date
+      ORDER BY ay.start_date DESC, t.term_number, t.start_date
     `, params);
     res.json(result.rows);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[terms GET]', err.message);
+    res.status(500).json({ error: 'Could not load terms' });
+  }
 });
 
-// POST /api/classes/terms
 router.post('/terms', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const { academic_year_id, name, start_date, end_date } = req.body;
-    if (!academic_year_id || !name || !start_date || !end_date)
-      return res.status(400).json({ error: 'academic_year_id, name, start_date and end_date are required' });
-    const yearCheck = await pool.query('SELECT id FROM academic_years WHERE id=$1 AND school_id=$2', [academic_year_id, req.user.school_id]);
-    if (!yearCheck.rows[0]) return res.status(404).json({ error: 'Academic year not found' });
-    const result = await pool.query(
-      'INSERT INTO terms (academic_year_id, name, start_date, end_date, is_current) VALUES ($1,$2,$3,$4,false) RETURNING *',
-      [academic_year_id, name, start_date, end_date]
+    const { academic_year_id, term_number, start_date, end_date } = req.body;
+    if (!academic_year_id) return res.status(400).json({ error: 'Select an academic year.' });
+    const yearResult = await pool.query(
+      'SELECT * FROM academic_years WHERE id=$1 AND school_id=$2',
+      [academic_year_id, req.user.school_id]
     );
+    const year = yearResult.rows[0];
+    if (!year) return res.status(404).json({ error: 'Academic year not found.' });
+    if (year.status === 'completed') return res.status(409).json({ error: 'Completed academic years are read-only.' });
+
+    const term = { term_number: Number(term_number), name: 'Term ' + Number(term_number), start_date, end_date };
+    const existing = await pool.query(
+      'SELECT id, term_number, start_date, end_date FROM terms WHERE academic_year_id=$1',
+      [year.id]
+    );
+    const validationError = validateTermAgainstSiblings(year, term, existing.rows);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const result = await pool.query(
+      'INSERT INTO terms (academic_year_id, name, term_number, start_date, end_date, is_current) VALUES ($1,$2,$3,$4,$5,false) RETURNING *',
+      [year.id, term.name, term.term_number, term.start_date, term.end_date]
+    );
+    await pool.query('UPDATE academic_years SET calendar_confirmed=false WHERE id=$1', [year.id]);
     res.status(201).json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[terms POST]', err.message);
+    res.status(500).json({ error: 'Could not add term' });
+  }
 });
 
-// PUT /api/classes/terms/:id
 router.put('/terms/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const { name, start_date, end_date } = req.body;
-    const result = await pool.query(`
-      UPDATE terms t SET name=$1, start_date=$2, end_date=$3
-      FROM academic_years ay
-      WHERE t.id=$4 AND t.academic_year_id=ay.id AND ay.school_id=$5
-      RETURNING t.*
-    `, [name, start_date, end_date, req.params.id, req.user.school_id]);
-    if (!result.rows[0]) return res.status(404).json({ error: 'Term not found' });
+    const { term_number, start_date, end_date } = req.body;
+    const termResult = await pool.query(`
+      SELECT t.*, ay.start_date AS year_start_date, ay.end_date AS year_end_date, ay.status AS year_status
+      FROM terms t
+      JOIN academic_years ay ON ay.id=t.academic_year_id
+      WHERE t.id=$1 AND ay.school_id=$2
+    `, [req.params.id, req.user.school_id]);
+    const current = termResult.rows[0];
+    if (!current) return res.status(404).json({ error: 'Term not found.' });
+    if (current.year_status === 'completed') return res.status(409).json({ error: 'Completed academic years are read-only.' });
+
+    const year = { start_date: current.year_start_date, end_date: current.year_end_date };
+    const number = Number(term_number ?? current.term_number);
+    const term = {
+      term_number: number,
+      name: 'Term ' + number,
+      start_date: start_date || String(current.start_date).slice(0,10),
+      end_date: end_date || String(current.end_date).slice(0,10),
+    };
+    const siblings = await pool.query(
+      'SELECT id, term_number, start_date, end_date FROM terms WHERE academic_year_id=$1',
+      [current.academic_year_id]
+    );
+    const validationError = validateTermAgainstSiblings(year, term, siblings.rows, current.id);
+    if (validationError) return res.status(400).json({ error: validationError });
+
+    const result = await pool.query(
+      'UPDATE terms SET name=$1, term_number=$2, start_date=$3, end_date=$4, is_current=false WHERE id=$5 RETURNING *',
+      [term.name, term.term_number, term.start_date, term.end_date, current.id]
+    );
+    await pool.query('UPDATE academic_years SET calendar_confirmed=false WHERE id=$1', [current.academic_year_id]);
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[terms PUT]', err.message);
+    res.status(500).json({ error: 'Could not update term' });
+  }
 });
 
-// PUT /api/classes/terms/:id/set-current — unsets all other terms in same year first
 router.put('/terms/:id/set-current', authorize('admin', 'super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const termRes = await client.query(`
-      SELECT t.academic_year_id FROM terms t
-      JOIN academic_years ay ON ay.id = t.academic_year_id
-      WHERE t.id=$1 AND ay.school_id=$2
+      SELECT t.*, ay.school_id, ay.status AS year_status, ay.calendar_confirmed
+      FROM terms t JOIN academic_years ay ON ay.id=t.academic_year_id
+      WHERE t.id=$1 AND ay.school_id=$2 FOR UPDATE
     `, [req.params.id, req.user.school_id]);
-    if (!termRes.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Term not found' }); }
-    await client.query('UPDATE terms SET is_current=false WHERE academic_year_id=$1', [termRes.rows[0].academic_year_id]);
-    const result = await client.query('UPDATE terms SET is_current=true WHERE id=$1 RETURNING *', [req.params.id]);
+    const term = termRes.rows[0];
+    if (!term) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Term not found.' });
+    }
+    if (term.year_status !== 'active') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Only terms in the active academic year can be current.' });
+    }
+    if (!term.calendar_confirmed) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Confirm the academic calendar before setting a current term.' });
+    }
+    const termCheck = await client.query(
+      'SELECT CURRENT_DATE BETWEEN start_date AND end_date AS in_session FROM terms WHERE id=$1',
+      [term.id]
+    );
+    if (!termCheck.rows[0].in_session) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Only the term whose dates include today can be marked current.' });
+    }
+    await client.query(`
+      UPDATE terms t SET is_current=false
+      FROM academic_years ay
+      WHERE t.academic_year_id=ay.id AND ay.school_id=$1
+    `, [req.user.school_id]);
+    const result = await client.query('UPDATE terms SET is_current=true WHERE id=$1 RETURNING *', [term.id]);
     await client.query('COMMIT');
     res.json(result.rows[0]);
-  } catch (err) { await client.query('ROLLBACK'); res.status(500).json({ error: 'Server error' }); }
-  finally { client.release(); }
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[terms set-current]', err.message);
+    res.status(500).json({ error: 'Could not update current term' });
+  } finally {
+    client.release();
+  }
 });
 
-// DELETE /api/classes/terms/:id
 router.delete('/terms/:id', authorize('admin', 'super_admin'), async (req, res) => {
   try {
-    const result = await pool.query(`
-      DELETE FROM terms t USING academic_years ay
-      WHERE t.id=$1 AND t.academic_year_id=ay.id AND ay.school_id=$2
-      RETURNING t.id
+    const termResult = await pool.query(`
+      SELECT t.id, ay.status FROM terms t
+      JOIN academic_years ay ON ay.id=t.academic_year_id
+      WHERE t.id=$1 AND ay.school_id=$2
     `, [req.params.id, req.user.school_id]);
-    if (!result.rows[0]) return res.status(404).json({ error: 'Term not found' });
-    res.json({ message: 'Term deleted' });
+    if (!termResult.rows[0]) return res.status(404).json({ error: 'Term not found.' });
+    if (termResult.rows[0].status !== 'planned') return res.status(409).json({ error: 'Only planned academic-year terms can be removed.' });
+    const result = await pool.query('DELETE FROM terms WHERE id=$1 RETURNING id, academic_year_id', [req.params.id]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Term not found.' });
+    await pool.query('UPDATE academic_years SET calendar_confirmed=false WHERE id=$1', [result.rows[0].academic_year_id]);
+    res.json({ message: 'Term removed' });
   } catch (err) {
     if (err.code === '23503') return res.status(409).json({ error: 'Cannot delete — assessments or fee records reference this term' });
-    res.status(500).json({ error: 'Server error' });
+    console.error('[terms DELETE]', err.message);
+    res.status(500).json({ error: 'Could not remove term' });
   }
 });
 

@@ -19,6 +19,27 @@ describe('students', () => {
     expect(getRes.body.first_name).toBe('Test');
   });
 
+  test('concurrent student creation via POST /api/students produces unique student_numbers', async () => {
+    const { agent, csrfToken } = await loginAsAdmin();
+
+    const [r1, r2] = await Promise.all([
+      agent
+        .post('/api/students')
+        .set('X-CSRF-Token', csrfToken)
+        .send({ first_name: 'ConcurrentA', last_name: 'SeqTest', gender: 'male' }),
+      agent
+        .post('/api/students')
+        .set('X-CSRF-Token', csrfToken)
+        .send({ first_name: 'ConcurrentB', last_name: 'SeqTest', gender: 'female' }),
+    ]);
+
+    expect(r1.status).toBe(201);
+    expect(r2.status).toBe(201);
+    expect(r1.body.student_number).toMatch(/^STU-\d{4}-\d{4}$/);
+    expect(r2.body.student_number).toMatch(/^STU-\d{4}-\d{4}$/);
+    expect(r1.body.student_number).not.toBe(r2.body.student_number);
+  });
+
   test('an unrelated parent cannot read another family\'s student record', async () => {
     const { agent: adminAgent, csrfToken } = await loginAsAdmin();
     const student = await adminAgent

@@ -1,7 +1,16 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://pebbles-college-international-schoo.vercel.app/api/:path*" },
-    { "source": "/uploads/:path*", "destination": "https://pebbles-college-international-schoo.vercel.app/uploads/:path*" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/:path*",
+      "destination": "https://pebbles-admissions-test-bac-git-21dd63-moosehova-6389s-projects.vercel.app/api/:path*"
+    },
+    {
+      "source": "/uploads/:path*",
+      "destination": "https://pebbles-admissions-test-bac-git-21dd63-moosehova-6389s-projects.vercel.app/uploads/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }

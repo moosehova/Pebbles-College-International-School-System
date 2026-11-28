@@ -156,14 +156,26 @@ router.post('/demo-login', async (req, res) => {
   }
 });
 
+// Server-side map of allowed sources → reset base URLs.
+// Never derive the redirect URL from request data.
+const RESET_SOURCE_URLS = {
+  erp:            () => (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim(),
+  'parent-portal':() => process.env.PARENT_PORTAL_URL || 'http://localhost:5174',
+  admissions:     () => process.env.ADMISSIONS_URL    || 'http://localhost:5175',
+};
+const ALLOWED_SOURCES = Object.keys(RESET_SOURCE_URLS);
+
 // POST /api/auth/forgot-password
+// Optional body param `source` (one of ALLOWED_SOURCES) overrides the
+// role-based URL selection — used by the admissions portal so the reset
+// link returns the parent to admissions.pebbleseducation.com.au.
 router.post('/forgot-password', [body('email').isEmail().normalizeEmail({ gmail_remove_dots: false })], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   try {
-    const { email } = req.body;
-    const userRes = await pool.query('SELECT id, email FROM users WHERE email = $1 AND is_active = true', [email]);
+    const { email, source } = req.body;
+    const userRes = await pool.query('SELECT id, email, role FROM users WHERE LOWER(email) = LOWER($1) AND is_active = true', [email]);
     const user = userRes.rows[0];
 
     // Always return a generic response so this endpoint can't be used to enumerate accounts.
@@ -175,11 +187,16 @@ router.post('/forgot-password', [body('email').isEmail().normalizeEmail({ gmail_
         [user.id, hashToken(token), expires_at]
       );
 
-      // Route the reset link to the correct portal based on the user's role
-      const staffUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim();
-      const parentUrl = (process.env.PARENT_PORTAL_URL || 'http://localhost:5174').split(',')[0].trim();
-      const isPortalUser = ['parent', 'student'].includes(user.role);
-      const resetUrl = `${isPortalUser ? parentUrl : staffUrl}/reset-password?token=${token}`;
+      let resetBaseUrl;
+      if (source && ALLOWED_SOURCES.includes(source)) {
+        resetBaseUrl = RESET_SOURCE_URLS[source]();
+      } else {
+        // Legacy behavior: route by role
+        const isPortalUser = ['parent', 'student'].includes(user.role);
+        resetBaseUrl = isPortalUser ? RESET_SOURCE_URLS['parent-portal']() : RESET_SOURCE_URLS.erp();
+      }
+
+      const resetUrl = `${resetBaseUrl}/reset-password?token=${token}`;
       await sendMail({
         to: user.email,
         subject: 'Reset your Pebbles College password',
@@ -237,7 +254,12 @@ router.post('/reset-password', [
     }
 
     const hash = await bcrypt.hash(new_password, 10);
-    await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, reset.user_id]);
+    // Invalidate all previously issued tokens by marking a cutoff timestamp.
+    // The authenticate middleware rejects any JWT whose iat is before this value.
+    await client.query(
+      'UPDATE users SET password_hash = $1, tokens_valid_after = NOW() WHERE id = $2',
+      [hash, reset.user_id]
+    );
     await client.query('UPDATE password_resets SET used_at = NOW() WHERE id = $1', [reset.id]);
 
     await client.query('COMMIT');
@@ -280,6 +302,350 @@ router.post('/register-user', authenticate, authorize('admin', 'super_admin'), [
   } catch (err) {
     if (err.code === '23505') return res.status(400).json({ error: 'Email already exists' });
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── PARENT SELF-REGISTRATION (admissions portal) ────────
+
+const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MAX_VERIFY_ATTEMPTS = 10;
+
+async function getDefaultSchoolId() {
+  const r = await pool.query('SELECT id FROM schools LIMIT 1');
+  return r.rows[0]?.id ?? null;
+}
+
+function buildVerifyLink(rawToken) {
+  const base = process.env.ADMISSIONS_URL || 'http://localhost:5175';
+  return `${base}/verify-email?token=${rawToken}`;
+}
+
+// Builds a safe, field-keyed validation response from express-validator output.
+// `errors` is kept for backwards compatibility with existing clients.
+function validationFailure(res, errors) {
+  const list = errors.array();
+  const fields = {};
+  for (const e of list) {
+    const key = e.path || e.param;
+    if (key && !fields[key]) fields[key] = e.msg;
+  }
+  return res.status(400).json({
+    error: 'Please correct the highlighted fields.',
+    fields,
+    errors: list,
+  });
+}
+
+// Marker stored in users.password_hash for a self-registered parent whose email
+// has not been verified yet. It is not a valid bcrypt hash, so no password can
+// ever match it (bcrypt.compare resolves false), and it can only be replaced by
+// completing the emailed single-use link. The registrant never chooses a password.
+const PENDING_PARENT_HASH = '!pending-parent-registration';
+
+// A "pending parent registration" is exactly: role parent, inactive, still carrying
+// the pending marker, with a parents profile. Inactive staff/admin/student/other
+// accounts, deactivated parents and legacy rows never match.
+async function findPendingParent(email, db = pool) {
+  const r = await db.query(
+    `SELECT u.id FROM users u
+     WHERE LOWER(u.email) = LOWER($1)
+       AND u.role = 'parent'
+       AND u.is_active = false
+       AND u.password_hash = $2
+       AND EXISTS (SELECT 1 FROM parents p WHERE p.user_id = u.id)`,
+    [email, PENDING_PARENT_HASH]
+  );
+  return r.rows[0] || null;
+}
+
+// Creates a fresh verification token (invalidating older unused ones) and emails
+// the link. Returns true if the email was handed to the mail provider, false if
+// delivery failed. Never throws for mail failures: the account/token state is
+// already stored, and the parent can use "Resend verification email".
+async function issueAndSendVerification(userId, email, { welcome = false } = {}) {
+  const client = await pool.connect();
+  let rawToken;
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE email_verification_tokens SET used_at = NOW()
+       WHERE user_id = $1 AND used_at IS NULL`,
+      [userId]
+    );
+    rawToken = crypto.randomBytes(32).toString('hex');
+    await client.query(
+      `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+       VALUES ($1,$2,$3)`,
+      [userId, hashToken(rawToken), new Date(Date.now() + VERIFY_TOKEN_TTL_MS)]
+    );
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  const verifyLink = buildVerifyLink(rawToken);
+  try {
+    await sendMail({
+      to: email,
+      subject: 'Verify your Pebbles College admissions account',
+      text: `${welcome ? 'Welcome to Pebbles College International School!\n\n' : ''}Confirm your email address and choose your password:\n${verifyLink}\n\nThis link expires in 24 hours. If you didn't ask for an account, ignore this email: nothing is activated until you use the link.`,
+      html: `${welcome ? '<p>Welcome to <strong>Pebbles College International School</strong>!</p>' : ''}
+             <p>Please confirm your email address and choose your password to activate your admissions account:</p>
+             <p><a href="${verifyLink}">${verifyLink}</a></p>
+             <p>This link expires in 24 hours. If you didn't ask for an account, ignore this email: nothing is activated until you use the link.</p>`,
+    });
+    return true;
+  } catch (mailErr) {
+    // Log the provider error only (no address, no link/token).
+    console.error('[verification-email] delivery failed:', mailErr.message);
+    // The link was never delivered, so retire it; otherwise the 60-second resend
+    // throttle would silently swallow the parent's immediate "resend" click.
+    await pool.query(
+      `UPDATE email_verification_tokens SET used_at = NOW()
+       WHERE user_id = $1 AND token_hash = $2`,
+      [userId, hashToken(rawToken)]
+    ).catch(() => {});
+    return false;
+  }
+}
+
+const EMAIL_DELAYED_MSG =
+  'Your registration was received, but we could not send the verification email right now. ' +
+  'Please use "Resend verification email" in a few minutes.';
+
+// One response for "new", "already pending" and "address not eligible for parent
+// registration", so the endpoint does not reveal what kind of account (if any)
+// exists for an address. (An ACTIVE account is reported as 409, as before, so
+// parents who already registered are told to sign in.)
+const ACCEPTED_MSG =
+  'Registration received. Please check your email: use the link we sent to verify your address and choose your password.';
+const accepted = (res, emailSent = true) =>
+  res.status(201).json({ message: emailSent ? ACCEPTED_MSG : EMAIL_DELAYED_MSG, emailSent });
+
+// POST /api/auth/register-parent
+// Self-registration for the admissions portal. The registrant does NOT choose a
+// password here: anyone could type someone else's address. The account is created
+// inactive with an unusable credential, and the password is set only by whoever
+// controls the mailbox, via POST /complete-registration. Retrying never changes
+// credentials, profile data or role of any existing row.
+router.post('/register-parent', [
+  body('first_name').trim().notEmpty().withMessage('First name is required.').isLength({ max: 100 }).withMessage('First name is too long.'),
+  body('last_name').trim().notEmpty().withMessage('Last name is required.').isLength({ max: 100 }).withMessage('Last name is too long.'),
+  body('email').trim().isEmail().withMessage('Enter a valid email address.').isLength({ max: 100 }).withMessage('Email address is too long.').normalizeEmail({ gmail_remove_dots: false }),
+  body('phone').optional({ checkFalsy: true }).trim().isLength({ max: 20 }).withMessage('Phone number must be 20 characters or fewer.'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFailure(res, errors);
+
+  // Any `password` in the body is deliberately ignored.
+  const { first_name, last_name, email, phone } = req.body;
+
+  let client;
+  try {
+    const existing = await pool.query(
+      'SELECT id, is_active FROM users WHERE LOWER(email) = LOWER($1)', [email]
+    );
+    if (existing.rows.length) {
+      if (existing.rows[0].is_active) {
+        return res.status(409).json({
+          error: 'An account already exists with this email address.',
+          code: 'EMAIL_EXISTS',
+        });
+      }
+      // Inactive account. Only a genuine pending PARENT registration may use the
+      // retry flow; anything else (staff, admin, student, deactivated parent...) is
+      // left completely untouched and gets the same neutral response.
+      const pending = await findPendingParent(email);
+      if (!pending) return accepted(res);
+
+      const recent = await pool.query(
+        `SELECT 1 FROM email_verification_tokens
+         WHERE user_id = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '60 seconds'`,
+        [pending.id]
+      );
+      if (recent.rows.length) return accepted(res);
+      return accepted(res, await issueAndSendVerification(pending.id, email));
+    }
+
+    const schoolId = await getDefaultSchoolId();
+    if (!schoolId) {
+      console.error('[register-parent] no school row configured');
+      return res.status(503).json({ error: 'Registration is temporarily unavailable. Please try again later.' });
+    }
+
+    client = await pool.connect();
+    let userId;
+    try {
+      await client.query('BEGIN');
+      const userRes = await client.query(
+        `INSERT INTO users (school_id, email, password_hash, role, is_active, first_name, last_name)
+         VALUES ($1,$2,$3,'parent',false,$4,$5) RETURNING id`,
+        [schoolId, email, PENDING_PARENT_HASH, first_name, last_name]
+      );
+      userId = userRes.rows[0].id;
+      await client.query(
+        `INSERT INTO parents (school_id, user_id, first_name, last_name, phone, email)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [schoolId, userId, first_name, last_name, phone || null, email]
+      );
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    }
+
+    // Account row is committed. Mail problems must not look like a failed signup.
+    let sent = false;
+    try {
+      sent = await issueAndSendVerification(userId, email, { welcome: true });
+    } catch (tokenErr) {
+      console.error('[register-parent] could not issue verification token:', tokenErr.message);
+    }
+    return accepted(res, sent);
+  } catch (err) {
+    if (err.code === '23505') {
+      // Concurrent double-submit: the other request created the (pending) row.
+      return accepted(res);
+    }
+    console.error('[register-parent]', err.message);
+    return res.status(500).json({ error: 'We could not create your account right now. Please try again shortly.' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+// GET /api/auth/check-verification-token?token=xxx — validate without consuming,
+// so the portal can show an expired/used link before asking for a password.
+router.get('/check-verification-token', async (req, res) => {
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (!token || token.length > 200) return res.status(400).json({ valid: false, error: 'Verification link is invalid.' });
+  try {
+    const r = await pool.query(
+      `SELECT t.user_id FROM email_verification_tokens t
+       WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > NOW()`,
+      [hashToken(token)]
+    );
+    if (!r.rows[0]) return res.status(400).json({ valid: false, error: 'Verification link is invalid or has expired.' });
+    res.json({ valid: true });
+  } catch (err) {
+    console.error('[check-verification-token]', err.message);
+    res.status(500).json({ valid: false, error: 'Server error' });
+  }
+});
+
+// POST /api/auth/complete-registration
+// Consumes the emailed single-use token AND sets the permanent password in one
+// transaction. Possession of the token proves control of the mailbox; the
+// password therefore comes from the mailbox owner, never from whoever submitted
+// the registration form. Activates ONLY a pending parent registration.
+router.post('/complete-registration', [
+  body('token').isString().notEmpty().isLength({ max: 200 }).withMessage('Verification link is invalid.'),
+  body('password').isString().withMessage('Password is required.')
+    .isLength({ min: 8 }).withMessage('Password must be at least 8 characters.')
+    .isLength({ max: 72 }).withMessage('Password must be 72 characters or fewer.'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return validationFailure(res, errors);
+
+  const { token, password } = req.body;
+  const INVALID = 'Verification link is invalid.';
+  let client;
+  try {
+    const passwordHash = await bcrypt.hash(password, 10);
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    const tokenRes = await client.query(
+      `SELECT t.id, t.user_id, t.expires_at, t.used_at, t.attempt_count
+       FROM email_verification_tokens t
+       WHERE t.token_hash = $1
+       FOR UPDATE`,
+      [hashToken(token)]
+    );
+    const rec = tokenRes.rows[0];
+    const fail = async (msg) => { await client.query('ROLLBACK'); return res.status(400).json({ error: msg }); };
+
+    if (!rec) return fail(INVALID);
+    if (rec.used_at) return fail('This verification link has already been used.');
+    if (new Date(rec.expires_at) < new Date()) return fail('Verification link has expired. Please request a new one.');
+    if (rec.attempt_count >= MAX_VERIFY_ATTEMPTS) return fail('Too many verification attempts. Please request a new link.');
+
+    // Activate only a pending parent registration; the WHERE clause is the guard,
+    // so a token pointing at any other kind of account changes nothing.
+    const userRes = await client.query(
+      `UPDATE users SET password_hash = $1, is_active = true
+       WHERE id = $2 AND role = 'parent' AND is_active = false AND password_hash = $3
+         AND EXISTS (SELECT 1 FROM parents p WHERE p.user_id = users.id)
+       RETURNING id, email, role, school_id, first_name, last_name`,
+      [passwordHash, rec.user_id, PENDING_PARENT_HASH]
+    );
+    if (!userRes.rows[0]) {
+      await client.query(
+        'UPDATE email_verification_tokens SET attempt_count = attempt_count + 1 WHERE id = $1', [rec.id]);
+      await client.query('COMMIT');
+      return res.status(400).json({ error: INVALID });
+    }
+    const user = userRes.rows[0];
+
+    // Single use: retire this token and any sibling tokens.
+    await client.query(
+      `UPDATE email_verification_tokens SET used_at = NOW()
+       WHERE user_id = $1 AND used_at IS NULL`, [user.id]);
+    await client.query('COMMIT');
+
+    const jwtToken = jwt.sign(
+      { id: user.id, role: user.role, school_id: user.school_id },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    );
+    const csrfToken = setAuthCookies(res, jwtToken);
+    res.json({
+      message: 'Email verified and password set.',
+      user: { id: user.id, email: user.email, role: user.role, school_id: user.school_id, first_name: user.first_name, last_name: user.last_name },
+      csrfToken,
+      token: jwtToken,
+    });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('[complete-registration]', err.message);
+    res.status(500).json({ error: 'We could not complete your registration right now. Please try again shortly.' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
+// POST /api/auth/resend-verification
+// Rate-limited: at most one resend per 60 seconds per email.
+router.post('/resend-verification', [
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+  const { email } = req.body;
+  // Always return a generic message to prevent account enumeration
+  const genericMsg = { message: 'If your account is pending verification, a new link has been sent.' };
+
+  try {
+    const user = await findPendingParent(email);
+    if (!user) return res.json(genericMsg);
+
+    // Rate limit: reject if a valid token was created in the last 60 seconds
+    const recentRes = await pool.query(
+      `SELECT id FROM email_verification_tokens
+       WHERE user_id = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '60 seconds'`,
+      [user.id]
+    );
+    if (recentRes.rows.length) return res.json(genericMsg);
+
+    await issueAndSendVerification(user.id, email);
+    res.json(genericMsg);
+  } catch (err) {
+    console.error('[resend-verification]', err);
+    res.json(genericMsg); // never leak errors
   }
 });
 

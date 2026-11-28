@@ -174,6 +174,12 @@ function initAdmissionForm() {
       successDiv.style.display = 'block';
       const refEl = document.getElementById('success-ref');
       if (refEl) refEl.textContent = json.id?.slice(0,8).toUpperCase() || '—';
+      const emailStatus = document.getElementById('application-email-status');
+      if (emailStatus) {
+        emailStatus.textContent = json.email_sent
+          ? 'A submission acknowledgement has been sent to your parent/guardian email. We will email you when the assessment is arranged.'
+          : 'Your application is saved. If you do not receive an email, please contact the school office using the reference above.';
+      }
       successDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } catch { errDiv.textContent = 'Network error. Please try again.'; errDiv.classList.add('show'); btn.disabled = false; btn.textContent = 'Submit Application'; }
   });

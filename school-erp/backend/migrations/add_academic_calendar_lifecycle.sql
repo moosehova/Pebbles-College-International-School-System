@@ -70,9 +70,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_terms_year_term_number
 CREATE INDEX IF NOT EXISTS idx_terms_year_dates
   ON terms(academic_year_id, start_date, end_date);
 
-UPDATE terms t
-SET is_current=(
-  ay.status='active' AND CURRENT_DATE BETWEEN t.start_date AND t.end_date
+-- A legacy full-year term can overlap later terms. When more than one term
+-- contains today's date, only the latest-starting applicable term is current.
+WITH current_term_candidates AS (
+  SELECT t.id,
+    ROW_NUMBER() OVER (
+      PARTITION BY t.academic_year_id
+      ORDER BY t.start_date DESC, t.end_date ASC, t.term_number DESC, t.id
+    ) AS current_rank
+  FROM terms t
+  JOIN academic_years ay ON ay.id=t.academic_year_id
+  WHERE ay.status='active'
+    AND CURRENT_DATE BETWEEN t.start_date AND t.end_date
 )
-FROM academic_years ay
-WHERE ay.id=t.academic_year_id;
+UPDATE terms t
+SET is_current=(c.current_rank=1)
+FROM current_term_candidates c
+WHERE c.id=t.id;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_terms_one_current_per_year
+  ON terms(academic_year_id) WHERE is_current=TRUE;

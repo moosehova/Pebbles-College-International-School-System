@@ -110,8 +110,11 @@ router.post('/', authorize(...STAFF_ROLES), async (req, res) => {
       parent_name, parent_phone, parent_email, previous_school,
     } = req.body;
 
-    if (!first_name?.trim() || !last_name?.trim() || !parent_name?.trim() || !parent_phone?.trim()) {
-      return res.status(400).json({ error: 'Student name, parent name and parent phone are required.' });
+    if (!first_name?.trim() || !last_name?.trim() || !parent_name?.trim() || !parent_phone?.trim() || !parent_email?.trim()) {
+      return res.status(400).json({ error: 'Student name, parent name, parent phone and parent email are required.' });
+    }
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parent_email.trim())) {
+      return res.status(400).json({ error: 'Enter a valid parent email address.' });
     }
 
     const result = await pool.query(`
@@ -129,6 +132,31 @@ router.post('/', authorize(...STAFF_ROLES), async (req, res) => {
   } catch (err) {
     console.error('[admissions POST]', err.message);
     res.status(500).json({ error: 'Unable to create application' });
+  }
+});
+
+// Correct a parent email on an existing application before sending assessment updates.
+router.put('/:id/parent-email', authorize(...STAFF_ROLES), async (req, res) => {
+  const parent_email = String(req.body.parent_email || '').trim();
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parent_email)) {
+    return res.status(400).json({ error: 'Enter a valid parent email address.' });
+  }
+  try {
+    const result = await pool.query(
+      'UPDATE admissions SET parent_email=$1 WHERE id=$2 AND school_id=$3 RETURNING id, parent_email',
+      [parent_email, req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Application not found' });
+    logAudit(req, {
+      action: 'admission_parent_email_updated',
+      entityType: 'admission',
+      entityId: req.params.id,
+      after: { parent_email },
+    });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('[admissions parent email]', err.message);
+    res.status(500).json({ error: 'Unable to update parent email' });
   }
 });
 
@@ -156,6 +184,10 @@ router.put('/:id/assessment', authorize(...STAFF_ROLES), async (req, res) => {
     if (!admission) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Application not found' });
+    }
+    if (assessment_status === 'passed' && !admission.parent_email) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Add the parent email address before issuing the document upload link.' });
     }
 
     let tokenHash = null;

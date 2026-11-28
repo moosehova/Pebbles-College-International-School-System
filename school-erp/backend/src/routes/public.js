@@ -158,8 +158,11 @@ router.post('/apply', async (req, res) => {
       parent_name, parent_phone, parent_email, previous_school,
     } = req.body;
 
-    if (!first_name?.trim() || !last_name?.trim() || !parent_name?.trim() || !parent_phone?.trim()) {
-      return res.status(400).json({ error: 'Student name, parent name, and parent phone are required.' });
+    if (!first_name?.trim() || !last_name?.trim() || !parent_name?.trim() || !parent_phone?.trim() || !parent_email?.trim()) {
+      return res.status(400).json({ error: 'Student name, parent name, parent phone and parent email are required.' });
+    }
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parent_email.trim())) {
+      return res.status(400).json({ error: 'Enter a valid parent email address.' });
     }
 
     const admission = {

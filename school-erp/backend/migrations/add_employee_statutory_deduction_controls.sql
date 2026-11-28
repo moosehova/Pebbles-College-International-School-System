@@ -7,11 +7,16 @@
 -- Other statutory deductions (e.g. Workers' Compensation Fund) are not in scope
 -- for this release.
 --
--- ZRA NOTE: When an employee's NAPSA is toggled off, the system uses the full
--- gross as the PAYE taxable base (no NAPSA relief applied) on the basis that
--- the deduction is only deductible if actually paid.  The correct ZRA treatment
--- for a formal NAPSA exemption has not yet been confirmed in writing.  Do not
--- process this scenario in production until authoritative ZRA guidance is obtained.
+-- PAYE TREATMENT:
+-- PAYE is calculated on full chargeable gross emoluments. Employee pension
+-- contributions, including NAPSA, are not deducted before calculating PAYE.
+-- This treatment has applied since 1 January 2018 under ZRA's Employer's
+-- Guide to PAYE. NAPSA and NHIMA employee deductions affect net pay only.
+--
+-- COMPLIANCE NOTE:
+-- A NAPSA employee deduction may be switched off only where HR/Finance has
+-- verified and documented that the employee is not legally liable to contribute.
+-- This is a separate NAPSA statutory-compliance decision, not a PAYE adjustment.
 --
 -- All existing staff default to ON (backward-compatible).
 -- Run: node migrations/run.js add_employee_statutory_deduction_controls.sql

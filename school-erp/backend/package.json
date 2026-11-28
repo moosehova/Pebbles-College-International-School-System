@@ -13,7 +13,8 @@
     "seed:pebbles-extras": "node scripts/seed-pebbles-extras.js",
     "verify:pebbles-demo": "node scripts/verify-pebbles-demo.js",
     "test": "jest --runInBand",
-    "migrate:test-db": "node scripts/migrate-test-database.js"
+    "migrate:test-db": "node scripts/migrate-test-database.js",
+    "test:payroll-engine": "node --test tests/payroll-engine.unit.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

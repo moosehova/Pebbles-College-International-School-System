@@ -173,12 +173,16 @@ export function deriveAdmissionsFlow({
     phaseKey = 'decision'
     actionState = action('staff_make_admission_decision', 'staff', 'Make admission decision',
       'The assessment has been passed and the required documents approved. Approve, reject or waitlist the application.')
-  } else if (['approved', 'registration_pending', 'enrolment_pending'].includes(stage)) {
+  } else if (['approved', 'registration_pending', 'enrolment_pending', 'class_placement_pending'].includes(stage)) {
     phaseKey = 'registration'
     if (registrationPayment?.verification_status === 'verified') {
-      actionState = action('staff_complete_enrolment', 'staff', 'Assign class and complete enrolment',
-        'The K1,000 registration fee is verified. Select the class and complete enrolment.',
-        { payment: registrationPayment, feeType: 'registration' })
+      actionState = audience === 'staff'
+        ? action('staff_complete_enrolment', 'staff', 'Assign class and complete enrolment',
+            'The K1,000 registration fee is verified. Select the class and complete enrolment.',
+            { payment: registrationPayment, feeType: 'registration' })
+        : action('school_complete_enrolment', 'staff', 'School is completing enrolment',
+            'Your K1,000 registration payment has been verified. The school is assigning your child to a class and completing enrolment. No action is needed from you right now.',
+            { payment: registrationPayment, feeType: 'registration' })
     } else if (registrationPayment?.verification_status === 'pending') {
       actionState = action('staff_verify_registration_payment', 'staff', 'Verify K1,000 registration payment',
         'The parent has submitted registration payment details. Verify the payment before class placement.',
@@ -244,6 +248,7 @@ export function deriveAdmissionsFlow({
     parent_resubmit_registration_payment: 0,
     staff_verify_registration_payment: 1,
     staff_complete_enrolment: 2,
+    school_complete_enrolment: 2,
     completed: 0,
   }
   const substeps = (substepDefinitions[phaseKey] || []).map((label, index) => ({

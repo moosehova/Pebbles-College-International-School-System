@@ -1041,9 +1041,11 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
              COALESCE(SUM(pi.contract_fee_amount::NUMERIC),0) as contract_fees,
              COALESCE(SUM(pi.contract_reimbursements::NUMERIC),0) as reimbursements,
              COALESCE(SUM(pi.stipend_amount::NUMERIC),0) as stipends,
-             COALESCE(SUM(pi.net_salary::NUMERIC),0)       as net
+             COALESCE(SUM(pi.net_salary::NUMERIC),0)       as net,
+             MAX(pr.month) AS through_month
       FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       WHERE pi.staff_id=$1 AND pr.year=$2 AND pr.month<=$3
+        AND pr.status IN ('processed', 'paid')
     `, [p.staff_id, p.year, p.month]);
     const ytd = ytdRes.rows[0];
 
@@ -1129,7 +1131,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       schoolName:    p.school_name,
       schoolAddress: p.school_address,
       schoolContact: [p.school_phone, p.school_email].filter(Boolean).join('  |  '),
-      docTitle: isDraftPayslip ? `DRAFT ${documentLabel}` : isPaymentVoucher ? 'PAYMENT VOUCHER / REMITTANCE ADVICE' : 'PAYSLIP',
+      docTitle: isDraftPayslip ? documentLabel : isPaymentVoucher ? 'PAYMENT VOUCHER / REMITTANCE ADVICE' : 'PAYSLIP',
       docRef:   payslipNo,
       isDraft:  isDraftPayslip,
     });
@@ -1288,9 +1290,9 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const gratuityOpeningBalance = parseFloat(sn.gratuity_opening_balance ?? p.gratuity_opening_balance ?? 0);
       const employerStatutory = parseFloat(sn.total_employer_statutory ?? p.total_employer_statutory ?? (employerNapsa + employerNhima + employerSdl));
       const costToCompany = parseFloat(sn.total_cost_to_company ?? p.total_cost_to_company ?? (parseFloat(p.gross_salary || 0) + employerStatutory));
+      const costBlockY = doc.y;
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
-        .text('EMPLOYER STATUTORY COSTS  /  NOT DEDUCTED FROM EMPLOYEE', marginX, doc.y, { lineBreak: false });
-      doc.y += 14;
+        .text('EMPLOYER STATUTORY COSTS  /  NOT DEDUCTED FROM EMPLOYEE', marginX, costBlockY, { lineBreak: false });
       const costColumns = [
         ['NAPSA employer', employerNapsa],
         ['NHIMA employer', employerNhima],
@@ -1299,14 +1301,18 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
         ['Total employer cost (CTC)', costToCompany],
       ];
       const costColW = contentW / costColumns.length;
+      const costLabelY = costBlockY + 14;
+      const costValueY = costBlockY + 27;
       costColumns.forEach(([label, value], index) => {
         const x = marginX + index * costColW;
         doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted)
-          .text(label, x, doc.y, { width: costColW - 8, lineBreak: false });
+          .text(label, x, costLabelY, { width: costColW - 8, lineBreak: false });
         doc.font(FONT_BOLD).fontSize(9).fillColor(BRAND.navy)
-          .text(fmt(value), x, doc.y + 12, { width: costColW - 8, lineBreak: false });
+          .text(fmt(value), x, costValueY, { width: costColW - 8, lineBreak: false });
       });
-      doc.y += 34;
+      // PDFKit updates doc.y after each text call. Keep all five cost columns
+      // on the same two baselines and advance the document only once.
+      doc.y = costBlockY + 43;
       if (gratuityOpeningBalance > 0 || employerGratuityAccrual > 0) {
         doc.font(FONT_REG).fontSize(8).fillColor(BRAND.muted)
           .text(`Gratuity opening balance: ${fmt(gratuityOpeningBalance)}  |  Accrued this period: ${fmt(employerGratuityAccrual)}`, marginX, doc.y, { width: contentW });
@@ -1386,9 +1392,32 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       doc.y += 14;
     }
 
-    // Year-to-date for vouchers excludes employee statutory labels.
+    // Drafts must not inflate year-to-date figures. The query above includes
+    // only processed/paid runs, so this caption reflects the latest approved period.
     {
+      const ytdBlockHeight = 55;
+      const footerReserve = 60;
+      if (doc.y + ytdBlockHeight > doc.page.height - footerReserve) {
+        doc.addPage();
+        drawPageHeader(doc, {
+          schoolName: p.school_name,
+          schoolAddress: p.school_address,
+          schoolContact: [p.school_phone, p.school_email].filter(Boolean).join('  |  '),
+          docTitle: `${documentLabel} (CONTINUED)`,
+          docRef: payslipNo,
+          isDraft: isDraftPayslip,
+        });
+      }
       const ytdY = doc.y;
+      const ytdThroughMonth = Number(ytd.through_month || 0);
+      const ytdThroughLabel = ytdThroughMonth
+        ? `THROUGH ${new Date(p.year, ytdThroughMonth - 1, 1).toLocaleString('en-US', { month: 'long' }).toUpperCase()} ${p.year}`
+        : `NO APPROVED PAYROLL IN ${p.year}`;
+      const ytdHeading = isPaymentVoucher
+        ? 'PAYMENTS TO DATE'
+        : isDraftPayslip
+          ? 'APPROVED YEAR TO DATE'
+          : 'YEAR TO DATE';
       const ytdColumns = isPaymentVoucher
         ? [
             ['CONTRACT FEES', ytd.contract_fees],
@@ -1405,7 +1434,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const ytdLblY = ytdY + 16;
       const ytdValY = ytdY + 29;
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
-        .text(`${isPaymentVoucher ? 'PAYMENTS TO DATE' : 'YEAR TO DATE'}  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
+        .text(`${ytdHeading}  /  ${ytdThroughLabel}`,
           marginX, ytdY, { lineBreak: false });
       ytdColumns.forEach(([label], index) => {
         const x = marginX + ytdColW * index;

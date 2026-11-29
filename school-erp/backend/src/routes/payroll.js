@@ -2130,11 +2130,11 @@ router.get('/:id/mobile-money.csv', requirePermission('payroll.manage'), async (
       Number(row.net_pay).toFixed(2), batch.currency,
       row.payment_reference, row.contract_type,
     ].map(esc).join(','));
-    const csv = [headers.map(esc).join(','), ...rows].join('\\r\\n');
+    const csv = [headers.map(esc).join(','), ...rows].join('\r\n');
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="mobile-money-payout-${batch.year}-${String(batch.month).padStart(2,'0')}.csv"`);
-    res.send('\\uFEFF' + csv);
+    res.send('\uFEFF' + csv);
   } catch (err) {
     console.error('[payroll mobile money export]', err.message);
     res.status(500).json({ error: 'Unable to generate the approved mobile-money payout file.' });

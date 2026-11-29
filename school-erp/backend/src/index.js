@@ -6,6 +6,8 @@ const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const pool = require('./config/database');
+const PostgresRateLimitStore = require('./utils/PostgresRateLimitStore');
 const { buildCorsPolicy } = require('./config/cors');
 
 const authRoutes = require('./routes/auth');
@@ -74,8 +76,21 @@ app.use(cors({
 
 // Rate limiting
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200 });
-// Strict limit on real credential endpoints; demo-login has no secrets to brute-force
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too many login attempts' });
+// Shared PostgreSQL storage keeps credential throttling consistent across
+// Vercel serverless instances and cold starts. Only a keyed HMAC of req.ip is
+// persisted; raw IP addresses are not written to this table.
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Too many login attempts. Please wait 15 minutes before trying again.',
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  store: new PostgresRateLimitStore({
+    pool,
+    limiterName: 'auth',
+    secret: process.env.RATE_LIMIT_HASH_SECRET || process.env.JWT_SECRET,
+  }),
+});
 
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);

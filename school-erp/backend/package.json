@@ -15,7 +15,8 @@
     "test": "jest --runInBand",
     "migrate:test-db": "node scripts/migrate-test-database.js",
     "test:payroll-engine": "node --test tests/payroll-engine.unit.test.js",
-    "test:employment-lifecycle": "node --test tests/employment-lifecycle.unit.test.js"
+    "test:employment-lifecycle": "node --test tests/employment-lifecycle.unit.test.js",
+    "test:security-rate-limit": "jest --config jest.security.config.js --runInBand tests/postgres-rate-limit-store.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

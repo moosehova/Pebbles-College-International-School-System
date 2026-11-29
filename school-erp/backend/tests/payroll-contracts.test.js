@@ -9,6 +9,7 @@ let csrfToken;
 let schoolId;
 let employeeId;
 let contractorId;
+let profileFieldStaffId;
 let employeeNumber;
 let contractorNumber;
 let payrollRunId;
@@ -76,7 +77,7 @@ afterAll(async () => {
     await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [payrollRunId]);
     await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
   }
-  for (const staffId of [employeeId, contractorId].filter(Boolean)) {
+  for (const staffId of [employeeId, contractorId, profileFieldStaffId].filter(Boolean)) {
     await pool.query('DELETE FROM staff_statutory_override_audit WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM staff_statutory_overrides WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM payroll_variable_earnings_audit WHERE staff_id=$1', [staffId]);
@@ -156,6 +157,59 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       [employeeId, contractId]
     );
     expect(audit.rows.length).toBeGreaterThan(0);
+  });
+
+  test('staff create and edit persist statutory IDs, bank routing, named allowances and gratuity balance', async () => {
+    const created = await agent.post('/api/staff')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        first_name: 'Payroll',
+        last_name: 'Profile',
+        position: 'Test Staff',
+        department: 'Finance',
+        employment_type: 'permanent',
+        employment_date: `${TEST_YEAR}-01-01`,
+        basic_salary: 1000,
+        housing_allowance: 100,
+        transport_allowance: 50,
+        responsibility_allowance: 25,
+        lunch_allowance: 30,
+        children_bus_care_allowance: 40,
+        gratuity_opening_balance: 9000,
+        nrc_number: '333333/33/3',
+        ssn_number: 'NAPSA-PROFILE-TEST',
+        nhima_number: 'NHIMA-PROFILE-TEST',
+        tpin: 'TPIN-PROFILE-TEST',
+        bank_name: 'Test Bank',
+        bank_account: '1234509876',
+        bank_branch: 'Test Branch',
+        bank_branch_code: '030303',
+        bank_sort_code: '033030',
+      });
+    expect(created.status).toBe(201);
+    profileFieldStaffId = created.body.id;
+    expect(Number(created.body.lunch_allowance)).toBe(30);
+    expect(Number(created.body.children_bus_care_allowance)).toBe(40);
+    expect(Number(created.body.gratuity_opening_balance)).toBe(9000);
+    expect(created.body.ssn_number).toBe('NAPSA-PROFILE-TEST');
+
+    const updated = await agent.put(`/api/staff/${profileFieldStaffId}`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        ...created.body,
+        is_active: true,
+        lunch_allowance: 35,
+        children_bus_care_allowance: 45,
+        gratuity_opening_balance: 9500,
+        bank_branch: 'Updated Branch',
+        bank_branch_code: '040404',
+      });
+    expect(updated.status).toBe(200);
+    expect(Number(updated.body.lunch_allowance)).toBe(35);
+    expect(Number(updated.body.children_bus_care_allowance)).toBe(45);
+    expect(Number(updated.body.gratuity_opening_balance)).toBe(9500);
+    expect(updated.body.bank_branch).toBe('Updated Branch');
+    expect(updated.body.bank_branch_code).toBe('040404');
   });
 
   test('contractor classification requires verified independence and valid WHT category', async () => {

@@ -7,7 +7,10 @@ let unverifiedUserId = null;
 let dualRoleUserId = null;
 let dualRoleParentId = null;
 let dualRoleEmail = null;
+let staffOnlyUserId = null;
+let staffOnlyEmail = null;
 const dualRolePassword = 'DualRoleParent@9999';
+const staffOnlyPassword = 'StaffOnlyAccess@9999';
 
 // Create an unverified test account directly in the DB for auth barrier tests.
 // Uses only columns that exist in the base schema (no migration-added columns).
@@ -43,11 +46,21 @@ beforeAll(async () => {
     );
     dualRoleParentId = dualParent.rows[0]?.id || null;
   }
+
+  staffOnlyEmail = `staff-only-auth-${process.pid}-${Date.now()}@test.internal`;
+  const staffOnlyHash = await bcrypt.hash(staffOnlyPassword, 10);
+  const staffOnlyUser = await pool.query(
+    `INSERT INTO users (school_id, email, password_hash, role, is_active, first_name, last_name)
+     VALUES ($1,$2,$3,'teacher',true,'Staff Only','Account') RETURNING id`,
+    [schoolId, staffOnlyEmail, staffOnlyHash]
+  );
+  staffOnlyUserId = staffOnlyUser.rows[0]?.id || null;
 });
 
 afterAll(async () => {
   if (dualRoleParentId) await pool.query('DELETE FROM parents WHERE id=$1', [dualRoleParentId]);
   if (dualRoleUserId) await pool.query('DELETE FROM users WHERE id=$1', [dualRoleUserId]);
+  if (staffOnlyUserId) await pool.query('DELETE FROM users WHERE id=$1', [staffOnlyUserId]);
   if (unverifiedUserId) await pool.query('DELETE FROM users WHERE id=$1', [unverifiedUserId]);
   await pool.end();
 });
@@ -164,6 +177,17 @@ describe('auth barrier: unverified and unauthenticated access', () => {
       .send({ email: 'auth-barrier-test@test.internal', password: 'TestBarrier@9999' });
     expect(res.status).toBe(401);
     expect(res.body.error).toMatch(/inactive/i);
+  });
+
+  test('a staff account without a parent profile cannot request parent portal access', async () => {
+    if (!staffOnlyUserId) return;
+    const res = await request(app).post('/api/auth/login').send({
+      email: staffOnlyEmail,
+      password: staffOnlyPassword,
+      portal: 'parent',
+    });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('PARENT_PROFILE_NOT_LINKED');
   });
 
   test('parent admissions route requires a session cookie', async () => {

@@ -1118,6 +1118,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const payeTax            = sn.paye_tax          ?? p.paye_tax;
       const nhimaEmployee      = parseFloat(sn.nhima_employee   ?? p.nhima_employee   ?? 0);
       const whtAmount          = parseFloat(sn.withholding_tax ?? p.withholding_tax ?? 0);
+      const whtRate            = parseFloat(sn.wht_rate ?? p.wht_rate ?? 0);
       const loanDeductionAmt   = parseFloat(sn.loan_deduction   ?? p.loan_deduction   ?? 0);
       const otherDeductionsAmt = parseFloat(sn.other_deductions ?? p.other_deductions ?? 0);
       const loanRepayments     = sn.loan_repayments ?? liveLoanRepayments;
@@ -1130,7 +1131,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const deductionItems = isPaymentVoucher ? [] : [{ label: 'NAPSA - employee', value: fmt(napsaEmployee) }];
       if (!isPaymentVoucher && nhimaEmployee > 0) deductionItems.push({ label: 'NHIMA - employee', value: fmt(nhimaEmployee) });
       if (!isPaymentVoucher) deductionItems.push({ label: 'PAYE', value: fmt(payeTax) });
-      if (whtAmount > 0) deductionItems.push({ label: 'Withholding tax', value: fmt(whtAmount) });
+      if (whtAmount > 0) deductionItems.push({ label: `Withholding tax (${(whtRate * 100).toFixed(1)}%)`, value: fmt(whtAmount) });
       if (loanDeductionAmt > 0) {
         if (!isDraftPayslip && loanRepayments && loanRepayments.length > 0) {
           loanRepayments.forEach(lr => {
@@ -1172,6 +1173,16 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       doc.y = savedY;
       const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
       doc.y = Math.max(afterL, afterR) + 12;
+      if (isContractor && whtAmount > 0 && p.wht_tax_point_date) {
+        const taxPointDate = String(p.wht_tax_point_date).slice(0, 10);
+        const taxPoint = new Date(`${taxPointDate}T00:00:00.000Z`);
+        const remittanceDue = Number.isNaN(taxPoint.getTime())
+          ? ''
+          : new Date(Date.UTC(taxPoint.getUTCFullYear(), taxPoint.getUTCMonth() + 1, 14)).toISOString().slice(0, 10);
+        doc.font(FONT_REG).fontSize(8).fillColor(BRAND.muted)
+          .text(`WHT tax point: ${taxPointDate}  ·  Remittance due by: ${remittanceDue || 'See WHT schedule'}`, marginX, doc.y, { width: contentW });
+        doc.y += 16;
+      }
     }
 
     // Employer statutory costs belong to employee payslips, not contractor/stipend vouchers.

@@ -25,6 +25,7 @@ export default function LivePayPreviewCard({
   whtRate = 0,
   employerGratuityAccrual = 0,
   config,
+  loading = false,
 }) {
   const isNonEmployee = ['CONTRACTOR', 'STIPEND'].includes(contractType)
   const requiresPeriodQuantity = contractType === 'CONTRACTOR' && ['HOURLY', 'UNIT'].includes(feeBasis)
@@ -68,7 +69,7 @@ export default function LivePayPreviewCard({
     return (
       <section className="card mb-4 live-pay-preview">
         <div className="card-header"><span className="card-title">Estimated Monthly Pay Preview</span></div>
-        <div className="card-body"><p className="live-preview-muted">Statutory configuration is not available, so the preview is hidden rather than showing unverified figures.</p></div>
+        <div className="card-body"><p className="live-preview-muted">{loading ? 'Loading the current statutory configuration…' : 'Statutory configuration is not available, so the preview is hidden rather than showing unverified figures.'}</p></div>
       </section>
     )
   }

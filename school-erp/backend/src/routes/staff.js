@@ -2,7 +2,7 @@ const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
-const { effectiveEmploymentStatus } = require('../utils/employmentLifecycle');
+const { effectiveEmploymentStatus, schoolToday } = require('../utils/employmentLifecycle');
 
 router.use(authenticate);
 
@@ -145,7 +145,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
   try {
     await client.query('BEGIN');
     const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, contract_end_date, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance, nrc_number, ssn_number, nhima_number, tpin, bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, email, photo_url, portal_role } = req.body;
-    const employmentStatus = employment_date && employment_date > new Date().toISOString().slice(0, 10) ? 'PENDING' : 'ACTIVE';
+    const employmentStatus = employment_date && employment_date > schoolToday() ? 'PENDING' : 'ACTIVE';
     if (employment_date && contract_end_date && contract_end_date < employment_date) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Contract end date cannot be before the employment start date.' });
@@ -545,7 +545,7 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     return res.status(400).json({ error: 'Record the exemption certificate/reference when a WHT-subject service is configured at 0%.' });
   }
 
-  const effectiveFrom = body.effective_from || new Date().toISOString().slice(0, 10);
+  const effectiveFrom = body.effective_from || schoolToday();
   const effectiveTo = body.effective_to || null;
   const isValidDateOnly = value => (
     typeof value === 'string'
@@ -832,7 +832,7 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
   if (status === 'SEPARATED' && !last_working_date) {
     return res.status(400).json({ error: 'A last working date is required to complete separation.' });
   }
-  if (status === 'SEPARATED' && String(last_working_date) > new Date().toISOString().slice(0,10)) {
+  if (status === 'SEPARATED' && String(last_working_date) > schoolToday()) {
     return res.status(400).json({ error: 'A future final working date must be recorded as Notice, not Separated.' });
   }
   if (status === 'SEPARATED' && !separation_reason) {
@@ -850,7 +850,7 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Staff member not found.' });
     }
-    const today = new Date().toISOString().slice(0,10);
+    const today = schoolToday();
     const hasEndedEmployment = (staff.last_working_date && String(staff.last_working_date).slice(0,10) < today) ||
       (staff.contract_end_date && String(staff.contract_end_date).slice(0,10) < today);
     if (['ACTIVE','PENDING'].includes(status) && hasEndedEmployment) {
@@ -876,7 +876,7 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
 
     const isSeparated = status === 'SEPARATED';
     const effectiveStatus = ['ACTIVE','PENDING'].includes(status) && staff.employment_date &&
-      String(staff.employment_date).slice(0,10) > new Date().toISOString().slice(0,10) ? 'PENDING' :
+      String(staff.employment_date).slice(0,10) > schoolToday() ? 'PENDING' :
       status === 'PENDING' ? 'ACTIVE' : status;
     const update = await client.query(
       `UPDATE staff SET
@@ -892,9 +892,9 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
        RETURNING *`,
       [
         effectiveStatus,
-        status === 'NOTICE' ? (notice_date || new Date().toISOString().slice(0,10)) : notice_date || null,
+        status === 'NOTICE' ? (notice_date || schoolToday()) : notice_date || null,
         isSeparated || status === 'NOTICE' ? last_working_date : null,
-        isSeparated ? (separation_date || new Date().toISOString().slice(0,10)) : null,
+        isSeparated ? (separation_date || schoolToday()) : null,
         isSeparated || status === 'NOTICE' ? (separation_reason || null) : null,
         rehire_eligible !== false,
         contract_end_date || null,
@@ -916,7 +916,7 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
         employment_status: effectiveStatus,
         notice_date: notice_date || null,
         last_working_date: last_working_date || null,
-        separation_date: isSeparated ? (separation_date || new Date().toISOString().slice(0,10)) : null,
+        separation_date: isSeparated ? (separation_date || schoolToday()) : null,
         separation_reason: separation_reason || null,
         rehire_eligible: rehire_eligible !== false,
       },
@@ -957,11 +957,11 @@ router.patch('/:id/reactivate', authorize('admin','super_admin'), async (req, re
       [req.params.id, req.user.school_id]
     );
     if (!existing.rows[0]) return res.status(404).json({ error: 'Not found' });
-    if (existing.rows[0].last_working_date || (existing.rows[0].contract_end_date && String(existing.rows[0].contract_end_date).slice(0,10) < new Date().toISOString().slice(0,10))) {
+    if (existing.rows[0].last_working_date || (existing.rows[0].contract_end_date && String(existing.rows[0].contract_end_date).slice(0,10) < schoolToday())) {
       return res.status(409).json({ error: 'A separated employee must be rehired with a new staff record so the employment gap and prior payroll remain accurate.' });
     }
     const nextStatus = existing.rows[0].employment_date &&
-      String(existing.rows[0].employment_date).slice(0,10) > new Date().toISOString().slice(0,10) ? 'PENDING' : 'ACTIVE';
+      String(existing.rows[0].employment_date).slice(0,10) > schoolToday() ? 'PENDING' : 'ACTIVE';
     const result = await pool.query(
       'UPDATE staff SET is_active=true, employment_status=$1 WHERE id=$2 AND school_id=$3 RETURNING id,user_id,first_name,last_name',
       [nextStatus, req.params.id, req.user.school_id]

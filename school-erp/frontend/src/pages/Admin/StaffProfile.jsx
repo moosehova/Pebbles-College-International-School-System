@@ -480,9 +480,15 @@ export default function StaffProfile() {
                   </>
                 )}
                 {contractForm.contract_type === 'STIPEND' && (
-                  <div className="alert alert-warn mb-3">
-                    A stipend is a payment classification, not automatic proof of tax exemption. Review the actual arrangement and set each statutory flag explicitly.
-                  </div>
+                  <>
+                    <div className="alert alert-warn mb-3">
+                      Use this structure only for a reviewed non-employment stipend. A person working under the school's direction as an employee must remain PERMANENT or FIXED_TERM and on employee statutory payroll.
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Default stipend amount (K)</label>
+                      <input className="form-control" type="number" min="0" step="0.01" value={contractForm.contract_fee_amount} onChange={e => updateContractField('contract_fee_amount', e.target.value)} />
+                    </div>
+                  </>
                 )}
                 <h4 className="form-section-title">Statutory eligibility flags</h4>
                 <div className="form-row">
@@ -492,7 +498,7 @@ export default function StaffProfile() {
                     ['nhima_enabled', 'NHIMA enabled'],
                   ].map(([key, label]) => (
                     <label key={key} className="flex items-center gap-2" style={{ fontSize: 13, padding: '8px 0' }}>
-                      <input type="checkbox" checked={contractForm[key]} disabled={contractForm.contract_type === 'CONTRACTOR'} onChange={e => updateContractField(key, e.target.checked)} />
+                      <input type="checkbox" checked={contractForm[key]} disabled={['CONTRACTOR', 'STIPEND'].includes(contractForm.contract_type)} onChange={e => updateContractField(key, e.target.checked)} />
                       {label}
                     </label>
                   ))}

@@ -141,6 +141,10 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
     client = await pool.connect();
     await client.query('BEGIN');
     transactionStarted = true;
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',
+      [`payroll-period:${req.user.school_id}:${Number(year)}:${Number(month)}`]
+    );
 
     const runRes = await client.query(
       'SELECT id, status FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3 FOR UPDATE',
@@ -155,7 +159,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
     const staffIds = normalised.map(entry => entry.staff_id);
     if (staffIds.length) {
       const staffRes = await client.query(
-        'SELECT id FROM staff WHERE school_id=$1 AND is_active=true AND id=ANY($2::uuid[])',
+        'SELECT id FROM staff WHERE school_id=$1 AND is_active=true AND id=ANY($2::uuid[]) FOR UPDATE',
         [req.user.school_id, staffIds]
       );
       if (staffRes.rows.length !== staffIds.length) {
@@ -287,6 +291,14 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
   try {
     await client.query('BEGIN');
     const { month, year } = req.body;
+    if (!validPayrollPeriod(month, year)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'A valid payroll month and year are required.' });
+    }
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',
+      [`payroll-period:${req.user.school_id}:${Number(year)}:${Number(month)}`]
+    );
 
     // Atomically create or reclaim a draft run. WHERE clause on DO UPDATE
     // prevents overwriting a processed run — no race window between a
@@ -354,7 +366,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       const leavePay = parseFloat(variable.leave_pay || 0);
       const fees = parseFloat(variable.fees || 0);
       const otherTaxable = parseFloat(variable.other_taxable_emoluments || 0);
-      const variableEarningsTotal = bonus + overtime + commission + leavePay + fees + otherTaxable;
+      const variableEarningsTotal = Number((bonus + overtime + commission + leavePay + fees + otherTaxable).toFixed(2));
       const gross = calculateChargeableGross({
         basic_salary: basic,
         housing_allowance: housing,

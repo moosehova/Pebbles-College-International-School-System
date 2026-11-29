@@ -579,7 +579,7 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     }
   });
 
-  test('employer NAPSA contribution is non-zero even when employee NAPSA is disabled', async () => {
+  test('NAPSA OFF removes both NAPSA sides while SDL remains employer-only', async () => {
     // staffId1 napsa already off from previous test (no change needed)
     const genRes = await agent
       .post('/api/payroll/generate')
@@ -601,8 +601,9 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
 
     // Employee-side deduction is 0 (toggled off)
     expect(parseFloat(item.napsa_employee)).toBe(0);
-    // Employer obligations are independent — they remain payable.
-    expect(parseFloat(item.napsa_employer)).toBeGreaterThan(0);
+    // The contract switch mirrors the supplied reference for both NAPSA sides.
+    expect(parseFloat(item.napsa_employer)).toBe(0);
+    // NHIMA remains enabled on this employee, so both NHIMA sides remain.
     expect(parseFloat(item.nhima_employer)).toBeGreaterThan(0);
     expect(parseFloat(item.employer_sdl)).toBeGreaterThan(0);
     expect(parseFloat(item.total_employer_statutory)).toBeCloseTo(

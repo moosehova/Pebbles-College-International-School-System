@@ -6,6 +6,7 @@ import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
 import PhotoUpload from '../../components/Shared/PhotoUpload'
+import LivePayPreviewCard from '../../components/payroll/LivePayPreviewCard'
 
 const TYPE_META = {
   disciplinary: { badge: 'badge-red', icon: AlertTriangle },
@@ -40,6 +41,8 @@ export default function StaffProfile() {
   const [contractLoading, setContractLoading] = useState(false)
   const [savingContract, setSavingContract] = useState(false)
   const [contractReason, setContractReason] = useState('')
+  const [statutoryConfig, setStatutoryConfig] = useState(null)
+  const [statutoryConfigLoading, setStatutoryConfigLoading] = useState(false)
   const fileRef = useRef()
   const canViewPayroll = canFinance('payroll.view')
   const canManagePayroll = canFinance('payroll.manage')
@@ -131,6 +134,22 @@ export default function StaffProfile() {
       .catch(err => toast.error(err.response?.data?.error || 'Unable to load contract classification.'))
       .finally(() => setContractLoading(false))
   }, [id, currentUser?.role])
+
+  const statutoryTaxYear = new Date().getFullYear()
+  useEffect(() => {
+    if (!canViewPayroll || !['admin', 'super_admin'].includes(currentUser?.role)) {
+      setStatutoryConfig(null)
+      setStatutoryConfigLoading(false)
+      return
+    }
+    let active = true
+    setStatutoryConfigLoading(true)
+    api.get('/payroll/statutory-config', { params: { year: statutoryTaxYear } })
+      .then(res => { if (active) setStatutoryConfig(res.data) })
+      .catch(() => { if (active) setStatutoryConfig(null) })
+      .finally(() => { if (active) setStatutoryConfigLoading(false) })
+    return () => { active = false }
+  }, [canViewPayroll, currentUser?.role, statutoryTaxYear])
 
   const updateContractField = (field, value) => {
     setContractForm(current => {
@@ -309,6 +328,12 @@ export default function StaffProfile() {
   if (!profile) return <div className="empty"><div className="empty-title">Staff member not found</div></div>
 
   const { staff, leave, documents, records, attendance_history, payroll_history } = profile
+  const livePayProfile = showEdit ? editForm : staff
+  const liveContractType = contractForm?.contract_type || 'PERMANENT'
+  const liveFeeBasis = contractForm?.fee_basis || 'FLAT'
+  const liveContractFee = ['CONTRACTOR', 'STIPEND'].includes(liveContractType)
+    ? Number(contractForm?.contract_fee_amount || 0)
+    : 0
   const monthName = (m) => ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m]
 
   return (
@@ -600,15 +625,40 @@ export default function StaffProfile() {
         </section>
       )}
 
+      {['admin', 'super_admin'].includes(currentUser?.role) && (
+        <LivePayPreviewCard
+          basicSalary={Number(livePayProfile?.basic_salary) || 0}
+          housingAllowance={Number(livePayProfile?.housing_allowance) || 0}
+          transportAllowance={Number(livePayProfile?.transport_allowance) || 0}
+          responsibilityAllowance={Number(livePayProfile?.responsibility_allowance) || 0}
+          lunchAllowance={Number(livePayProfile?.lunch_allowance) || 0}
+          childrenBusCareAllowance={Number(livePayProfile?.children_bus_care_allowance) || 0}
+          contractType={liveContractType}
+          feeBasis={liveFeeBasis}
+          contractFeeAmount={liveContractFee}
+          payeEnabled={contractForm?.paye_enabled !== false}
+          napsaEnabled={contractForm?.napsa_enabled !== false}
+          nhimaEnabled={contractForm?.nhima_enabled !== false}
+          whtRate={Number(contractForm?.wht_rate || 0)}
+          employerGratuityAccrual={0}
+          config={statutoryConfig}
+          loading={statutoryConfigLoading}
+        />
+      )}
+
       <div className="stat-grid">
-        <div className="stat-card"><div className="stat-label">Basic Salary</div><div className="stat-value">K {parseFloat(staff.basic_salary || 0).toLocaleString()}</div></div>
+        {!['admin', 'super_admin'].includes(currentUser?.role) && (
+          <div className="stat-card"><div className="stat-label">Basic Salary</div><div className="stat-value">K {parseFloat(staff.basic_salary || 0).toLocaleString()}</div></div>
+        )}
         <div className="stat-card">
           <div className="stat-label">Allowances</div>
-          <div className="stat-value">K {(parseFloat(staff.housing_allowance||0)+parseFloat(staff.transport_allowance||0)+parseFloat(staff.responsibility_allowance||0)).toLocaleString()}</div>
+          <div className="stat-value">K {(parseFloat(staff.housing_allowance||0)+parseFloat(staff.transport_allowance||0)+parseFloat(staff.responsibility_allowance||0)+parseFloat(staff.lunch_allowance||0)+parseFloat(staff.children_bus_care_allowance||0)).toLocaleString()}</div>
           <div className="stat-sub" style={{ lineHeight: 1.6 }}>
             {parseFloat(staff.housing_allowance||0) > 0 && <div>Housing: K {parseFloat(staff.housing_allowance).toLocaleString()}</div>}
             {parseFloat(staff.transport_allowance||0) > 0 && <div>Transport: K {parseFloat(staff.transport_allowance).toLocaleString()}</div>}
             {parseFloat(staff.responsibility_allowance||0) > 0 && <div>Responsibility: K {parseFloat(staff.responsibility_allowance).toLocaleString()}</div>}
+            {parseFloat(staff.lunch_allowance||0) > 0 && <div>Lunch: K {parseFloat(staff.lunch_allowance).toLocaleString()}</div>}
+            {parseFloat(staff.children_bus_care_allowance||0) > 0 && <div>Children on bus care: K {parseFloat(staff.children_bus_care_allowance).toLocaleString()}</div>}
           </div>
         </div>
         <div className="stat-card"><div className="stat-label">Employment</div><div className="stat-value" style={{ fontSize: 16, textTransform: 'capitalize' }}>{staff.employment_type}</div></div>

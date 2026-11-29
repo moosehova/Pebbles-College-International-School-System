@@ -110,6 +110,17 @@ WHERE NOT EXISTS (
   WHERE sc.school_id = s.school_id AND sc.staff_id = s.id AND sc.is_current = TRUE
 );
 
+-- Preserve any existing employee statutory choices made in the legacy controls
+-- before the current-contract record became the source of truth.
+UPDATE staff_contracts sc
+SET napsa_enabled = o.napsa_enabled,
+    nhima_enabled = o.nhima_enabled,
+    updated_at = NOW()
+FROM staff_statutory_overrides o
+WHERE o.staff_id = sc.staff_id
+  AND sc.is_current = TRUE
+  AND sc.contract_type IN ('PERMANENT','FIXED_TERM','STIPEND');
+
 -- New staff profiles default to employee treatment unless a reviewed contract
 -- is explicitly entered through the staff contract screen.
 CREATE OR REPLACE FUNCTION create_default_staff_contract()

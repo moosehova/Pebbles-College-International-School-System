@@ -229,9 +229,10 @@ router.post('/chat/conversations/:token/attachments', (req, res) => {
       if (!row || row.status === 'closed') return res.status(410).json({ error: 'This chat is closed.' });
       const storageKey = await savePrivateFile(req.file, 'website-chat/' + row.id);
       const filename = safeFilename(req.file.originalname);
+      const body = text(req.body?.body, 2000) || null;
       const result = await pool.query(
-        "INSERT INTO website_chat_messages (conversation_id,sender_type,sender_name,body,attachment_url,attachment_name,attachment_type,attachment_size) VALUES ($1,'visitor',$2,NULL,$3,$4,$5,$6) RETURNING id,sender_type,sender_name,body,attachment_name,attachment_type,attachment_size,created_at",
-        [row.id, row.visitor_name, storageKey, filename, req.file.mimetype, req.file.size]
+        "INSERT INTO website_chat_messages (conversation_id,sender_type,sender_name,body,attachment_url,attachment_name,attachment_type,attachment_size) VALUES ($1,'visitor',$2,$3,$4,$5,$6,$7) RETURNING id,sender_type,sender_name,body,attachment_name,attachment_type,attachment_size,created_at",
+        [row.id, row.visitor_name, body, storageKey, filename, req.file.mimetype, req.file.size]
       );
       await pool.query('UPDATE website_chat_conversations SET last_message_at=NOW(),updated_at=NOW() WHERE id=$1', [row.id]);
       res.set('Cache-Control', 'no-store');

@@ -114,8 +114,11 @@ jobs:
       - name: Write isolated test database configuration
         run: printf 'DATABASE_URL=%s\n' "$DATABASE_URL" > .env.test
 
-      - name: Run payroll API integration tests
-        run: npx jest tests/payroll-variable-earnings.test.js tests/payroll-statutory-overrides.test.js --runInBand
+      - name: Run variable earnings API integration tests
+        run: npx jest tests/payroll-variable-earnings.test.js --runInBand
+
+      - name: Run statutory configuration and override integration tests
+        run: npx jest tests/payroll-statutory-overrides.test.js --runInBand
 
 
   frontend-build:

@@ -279,7 +279,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
 
     const register = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
     expect(register.status).toBe(200);
-    const registerLines = register.text.replace(/^\\uFEFF/, '').split(/\\r?\\n/);
+    const registerLines = register.text.replace(/^\uFEFF/, '').split(/\r?\n/);
     const parseCsvLine = line => [...line.matchAll(/"((?:[^"]|"")*)"/g)]
       .map(match => match[1].replace(/""/g, '"'));
     const registerHeaders = parseCsvLine(registerLines[0]);

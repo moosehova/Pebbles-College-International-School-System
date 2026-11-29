@@ -197,12 +197,16 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
         COALESCE(v.leave_pay, 0) AS leave_pay,
         COALESCE(v.fees, 0) AS fees,
         COALESCE(v.other_taxable_emoluments, 0) AS other_taxable_emoluments,
+        COALESCE(d.amount, 0) AS custom_deduction,
         COALESCE(v.notes, '') AS notes,
         v.updated_at
       FROM staff s
       LEFT JOIN payroll_variable_earnings v
         ON v.staff_id=s.id AND v.school_id=s.school_id
        AND v.month=$2 AND v.year=$3
+      LEFT JOIN payroll_custom_deductions d
+        ON d.staff_id=s.id AND d.school_id=s.school_id
+       AND d.month=$2 AND d.year=$3
       WHERE s.school_id=$1 AND s.is_active=true
       ORDER BY s.last_name, s.first_name
     `, [req.user.school_id, Number(month), Number(year)]);
@@ -243,11 +247,18 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       }
       values[field] = Number(raw.toFixed(2));
     }
+    const rawCustomDeduction = entry.custom_deduction === '' || entry.custom_deduction == null
+      ? 0
+      : Number(entry.custom_deduction);
+    if (!Number.isFinite(rawCustomDeduction) || rawCustomDeduction < 0 || rawCustomDeduction > 100000000) {
+      return res.status(400).json({ error: 'custom_deduction must be a non-negative amount.' });
+    }
+    const customDeduction = Number(rawCustomDeduction.toFixed(2));
     const notes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
     if (notes.length > 500) {
       return res.status(400).json({ error: 'Employee earnings notes must be 500 characters or fewer.' });
     }
-    normalised.push({ staff_id: entry.staff_id, ...values, notes });
+    normalised.push({ staff_id: entry.staff_id, ...values, custom_deduction: customDeduction, notes });
   }
 
   let client;
@@ -369,6 +380,44 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
           req.user.school_id, entry.staff_id, Number(month), Number(year),
           previous ? JSON.stringify(previous) : null,
           JSON.stringify(nextValues), changeReason, req.user.id,
+        ]);
+        changedCount += 1;
+      }
+
+      const deductionRes = await client.query(`
+        SELECT amount
+        FROM payroll_custom_deductions
+        WHERE school_id=$1 AND staff_id=$2 AND month=$3 AND year=$4
+        FOR UPDATE
+      `, [req.user.school_id, entry.staff_id, Number(month), Number(year)]);
+      const previousDeduction = deductionRes.rows[0]
+        ? Number(deductionRes.rows[0].amount || 0)
+        : null;
+      const deductionChanged = previousDeduction === null
+        ? entry.custom_deduction > 0
+        : previousDeduction !== entry.custom_deduction;
+
+      if (deductionChanged) {
+        await client.query(`
+          INSERT INTO payroll_custom_deductions
+            (school_id, staff_id, month, year, amount, created_by, updated_by, updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$6,NOW())
+          ON CONFLICT (school_id, staff_id, month, year) DO UPDATE SET
+            amount=EXCLUDED.amount,
+            updated_by=EXCLUDED.updated_by,
+            updated_at=NOW()
+        `, [
+          req.user.school_id, entry.staff_id, Number(month), Number(year),
+          entry.custom_deduction, req.user.id,
+        ]);
+
+        await client.query(`
+          INSERT INTO payroll_custom_deductions_audit
+            (school_id, staff_id, month, year, previous_amount, new_amount, reason, changed_by)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+        `, [
+          req.user.school_id, entry.staff_id, Number(month), Number(year),
+          previousDeduction, entry.custom_deduction, changeReason, req.user.id,
         ]);
         changedCount += 1;
       }
@@ -507,10 +556,20 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
 
     const variableRes = staffIds.length
       ? await client.query(`
-          SELECT staff_id, bonus, overtime, commission, leave_pay, fees,
-                 other_taxable_emoluments
-          FROM payroll_variable_earnings
-          WHERE school_id=$1 AND staff_id=ANY($2::uuid[]) AND month=$3 AND year=$4
+          SELECT s.id AS staff_id,
+                 COALESCE(v.bonus,0) AS bonus,
+                 COALESCE(v.overtime,0) AS overtime,
+                 COALESCE(v.commission,0) AS commission,
+                 COALESCE(v.leave_pay,0) AS leave_pay,
+                 COALESCE(v.fees,0) AS fees,
+                 COALESCE(v.other_taxable_emoluments,0) AS other_taxable_emoluments,
+                 COALESCE(d.amount,0) AS custom_deduction
+          FROM staff s
+          LEFT JOIN payroll_variable_earnings v
+            ON v.school_id=s.school_id AND v.staff_id=s.id AND v.month=$3 AND v.year=$4
+          LEFT JOIN payroll_custom_deductions d
+            ON d.school_id=s.school_id AND d.staff_id=s.id AND d.month=$3 AND d.year=$4
+          WHERE s.school_id=$1 AND s.id=ANY($2::uuid[]) AND s.is_active=true
         `, [req.user.school_id, staffIds, month, year])
       : { rows: [] };
     const variableByStaff = new Map(
@@ -531,6 +590,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       const leavePay = parseFloat(variable.leave_pay || 0);
       const fees = parseFloat(variable.fees || 0);
       const otherTaxable = parseFloat(variable.other_taxable_emoluments || 0);
+      const customDeduction = parseFloat(variable.custom_deduction || 0);
       const variableEarningsTotal = Number((bonus + overtime + commission + leavePay + fees + otherTaxable).toFixed(2));
       const gross = calculateChargeableGross({
         basic_salary: basic,
@@ -572,6 +632,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         basicSalary: basic,
         taxableAllowances: Number((gross - basic).toFixed(2)),
         loanDeduction,
+        otherDeductions: customDeduction,
         napsa_enabled: employeeOverride.napsa_enabled,
         nhima_enabled: employeeOverride.nhima_enabled,
       });
@@ -585,7 +646,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            napsa_employee, napsa_employer, nhima_employee, nhima_employer,
            paye_tax, net_salary, loan_deduction, other_deductions, insufficient_pay,
            employer_sdl, total_employee_deductions, total_employer_statutory, total_cost_to_company)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,0,$23,$24,$25,$26,$27)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
         RETURNING *
       `, [
         run.id, staff.id, basic, allowances,
@@ -595,7 +656,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         calc.napsa_employee, calc.napsa_employer,
         calc.nhima_employee, calc.nhima_employer,
         calc.paye_tax, calc.net_salary,
-        calc.loan_deduction, calc.insufficient_pay,
+        calc.loan_deduction, calc.other_deductions, calc.insufficient_pay,
         calc.employer_sdl, calc.total_employee_deductions,
         calc.total_employer_statutory, calc.total_cost_to_company,
       ]);
@@ -611,6 +672,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       total_nhima:        items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0).toFixed(2),
       total_paye:         items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
       total_loans:        items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0).toFixed(2),
+      total_other_deductions: items.reduce((s,i)=>s+parseFloat(i.other_deductions||0),0).toFixed(2),
       total_employer_sdl: items.reduce((s,i)=>s+parseFloat(i.employer_sdl||0),0).toFixed(2),
       total_employer_statutory: items.reduce((s,i)=>s+parseFloat(i.total_employer_statutory||0),0).toFixed(2),
       total_cost_to_company: items.reduce((s,i)=>s+parseFloat(i.total_cost_to_company||0),0).toFixed(2),

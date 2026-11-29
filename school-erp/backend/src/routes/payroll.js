@@ -1456,6 +1456,12 @@ router.post('/:id/reverse', requirePermission('payroll.manage'), async (req, res
       WHERE id=$1
     `, [run.id]);
 
+    await client.query(`
+      UPDATE payroll_payment_batches
+      SET status='REVERSED'
+      WHERE payroll_run_id=$1 AND school_id=$2 AND status='APPROVED'
+    `, [run.id, req.user.school_id]);
+
     await client.query('COMMIT');
     logAudit(req, {
       action: 'reverse', entityType: 'payroll_run', entityId: run.id,
@@ -1762,6 +1768,136 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── Approved payment batch and statutory return exports ───────────────────────
+
+// EFT includes all approved payees (employees, verified contractors and
+// stipend payees) with positive net pay. It is sourced from the frozen batch
+// snapshot, not the mutable staff master record.
+router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) => {
+  try {
+    const batchRes = await pool.query(`
+      SELECT b.*, pr.month, pr.year
+      FROM payroll_payment_batches b
+      JOIN payroll_runs pr ON pr.id=b.payroll_run_id
+      WHERE b.payroll_run_id=$1 AND b.school_id=$2
+        AND pr.status='processed' AND b.status='APPROVED'
+      LIMIT 1
+    `, [req.params.id, req.user.school_id]);
+    const batch = batchRes.rows[0];
+    if (!batch) return res.status(409).json({ error: 'An approved payment batch is not available for this payroll run.' });
+
+    const recipients = await pool.query(`
+      SELECT bi.payee_name, bi.bank_name, bi.bank_account, bi.net_pay,
+             s.staff_number, pi.contract_type,
+             CONCAT('PAY-', $2::TEXT, '-', LPAD($3::TEXT, 2, '0'), '-', s.staff_number) AS payment_reference
+      FROM payroll_payment_batch_items bi
+      JOIN payroll_items pi ON pi.id=bi.payroll_item_id
+      JOIN staff s ON s.id=bi.staff_id
+      WHERE bi.batch_id=$1 AND bi.status='APPROVED' AND bi.net_pay > 0
+      ORDER BY bi.payee_name
+    `, [batch.id, batch.year, batch.month]);
+
+    const missingBank = recipients.rows.filter(row => !row.bank_name || !row.bank_account);
+    if (missingBank.length) {
+      return res.status(409).json({
+        error: 'Some approved payees have incomplete bank details. Complete the bank name and account number before generating the EFT file.',
+        missing_bank_details: missingBank.map(row => ({ staff_number: row.staff_number, payee_name: row.payee_name })),
+      });
+    }
+
+    const headers = ['Payee Name','Bank Name','Account Number','Amount','Currency','Payment Reference','Contract Type'];
+    const esc = value => `"${String(value == null ? '' : value).replace(/"/g, '""')}"`;
+    const rows = recipients.rows.map(row => [
+      row.payee_name, row.bank_name, row.bank_account,
+      Number(row.net_pay).toFixed(2), batch.currency, row.payment_reference, row.contract_type,
+    ].map(esc).join(','));
+    const csv = [headers.map(esc).join(','), ...rows].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="commercial-bank-eft-${batch.year}-${String(batch.month).padStart(2,'0')}.csv"`);
+    res.send('\uFEFF' + csv);
+  } catch (err) {
+    console.error('[payroll EFT export]', err.message);
+    res.status(500).json({ error: 'Unable to generate the approved bank EFT file.' });
+  }
+});
+
+// Employee statutory return exports. These intentionally use the saved
+// contract eligibility flags, not job titles or the broad mixed EFT batch.
+router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (req, res) => {
+  const kind = String(req.params.kind || '').toLowerCase();
+  const definitions = {
+    paye: {
+      filename: 'zra-paye-return',
+      predicate: 'pi.paye_enabled=TRUE',
+      headers: ['Staff No','Surname','First Name','Contract Type','Gross Emoluments','PAYE'],
+      values: row => [row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.paye_tax],
+    },
+    napsa: {
+      filename: 'napsa-return',
+      predicate: 'pi.napsa_enabled=TRUE',
+      headers: ['Staff No','Surname','First Name','Contract Type','Gross Emoluments','NAPSA Employee','NAPSA Employer'],
+      values: row => [row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.napsa_employee,row.napsa_employer],
+    },
+    nhima: {
+      filename: 'nhima-return',
+      predicate: 'pi.nhima_enabled=TRUE',
+      headers: ['Staff No','Surname','First Name','Contract Type','Gross Emoluments','NHIMA Employee','NHIMA Employer'],
+      values: row => [row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.nhima_employee,row.nhima_employer],
+    },
+    wht: {
+      filename: 'zra-wht-schedule',
+      predicate: "pi.contract_type='CONTRACTOR' AND pi.wht_rate > 0 AND pi.withholding_tax > 0",
+      headers: ['Payee','Staff No','Contract Type','WHT Category','Tax Residency','Contract Fee','WHT Rate','WHT Deducted','Reimbursements','Payment Period','Remittance Due'],
+      values: row => [
+        row.payee_name,row.staff_number,row.contract_type,
+        row.contract_snapshot?.whtCategory || '',row.contract_snapshot?.taxResidency || '',
+        row.contract_fee_amount,row.wht_rate,row.withholding_tax,row.contract_reimbursements,
+        `${row.month}/${row.year}`,row.remittance_due,
+      ],
+    },
+  };
+  const definition = definitions[kind];
+  if (!definition) return res.status(404).json({ error: 'Unknown statutory return type. Use paye, napsa, nhima or wht.' });
+
+  try {
+    const runRes = await pool.query(
+      "SELECT * FROM payroll_runs WHERE id=$1 AND school_id=$2 AND status='processed'",
+      [req.params.id, req.user.school_id]
+    );
+    const run = runRes.rows[0];
+    if (!run) return res.status(409).json({ error: 'Statutory returns are available only after the payroll run is approved.' });
+
+    const result = await pool.query(`
+      SELECT pi.*, s.first_name, s.last_name, s.staff_number,
+             CONCAT_WS(' ',s.first_name,s.last_name) AS payee_name,
+             $2::INTEGER AS month, $3::INTEGER AS year
+      FROM payroll_items pi
+      JOIN staff s ON s.id=pi.staff_id
+      WHERE pi.payroll_run_id=$1 AND ${definition.predicate}
+      ORDER BY s.last_name,s.first_name
+    `, [run.id, run.month, run.year]);
+
+    const dueDate = new Date(Date.UTC(Number(run.year), Number(run.month), 14))
+      .toISOString().slice(0,10);
+    const esc = value => `"${String(value == null ? '' : value).replace(/"/g, '""')}"`;
+    const fmt = value => typeof value === 'number' || (value != null && value !== '' && !Number.isNaN(Number(value)))
+      ? Number(value).toFixed(2)
+      : (value ?? '');
+    const rows = result.rows.map(row => {
+      const enriched = { ...row, remittance_due: dueDate };
+      return definition.values(enriched).map(value => esc(fmt(value))).join(',');
+    });
+    const csv = [definition.headers.map(esc).join(','), ...rows].join('\r\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${definition.filename}-${run.year}-${String(run.month).padStart(2,'0')}.csv"`);
+    res.send('\uFEFF' + csv);
+  } catch (err) {
+    console.error(`[payroll ${kind} statutory return]`, err.message);
+    res.status(500).json({ error: 'Unable to generate the statutory return.' });
   }
 });
 

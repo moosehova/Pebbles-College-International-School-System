@@ -813,6 +813,19 @@ router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res)
   try {
     await client.query('BEGIN');
 
+    const periodRes = await client.query(
+      'SELECT month, year FROM payroll_runs WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    if (!periodRes.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Payroll run not found.' });
+    }
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',
+      [`payroll-period:${req.user.school_id}:${Number(periodRes.rows[0].year)}:${Number(periodRes.rows[0].month)}`]
+    );
+
     const runRes = await client.query(`
       UPDATE payroll_runs SET status='processed', processed_by=$1, processed_at=NOW()
       WHERE id=$2 AND school_id=$3 AND status='draft'
@@ -824,6 +837,15 @@ router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res)
       return res.status(409).json({ error: 'Run not found, not a draft, or wrong school' });
     }
     const run = runRes.rows[0];
+
+    const itemCountRes = await client.query(
+      'SELECT COUNT(*)::int AS item_count FROM payroll_items WHERE payroll_run_id=$1',
+      [run.id]
+    );
+    if (itemCountRes.rows[0].item_count === 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This draft has no calculated payroll items. Recalculate payroll before approval.' });
+    }
 
     const itemsRes = await client.query(`
       SELECT id, staff_id, loan_deduction

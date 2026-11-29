@@ -220,6 +220,11 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(created.body.gratuity_opening_balance)).toBe(9000);
     expect(created.body.ssn_number).toBe('NAPSA-PROFILE-TEST');
 
+    const createdContract = await agent.get(`/api/staff/${profileFieldStaffId}/contract`);
+    expect(createdContract.status).toBe(200);
+    expect(String(createdContract.body.employment_date).slice(0, 10)).toBe(`${TEST_YEAR}-01-01`);
+    expect(String(createdContract.body.contract.effective_from).slice(0, 10)).toBe(`${TEST_YEAR}-01-01`);
+
     const updated = await agent.put(`/api/staff/${profileFieldStaffId}`)
       .set('x-csrf-token', csrfToken)
       .send({

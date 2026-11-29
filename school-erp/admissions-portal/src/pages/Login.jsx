@@ -4,6 +4,8 @@ import AuthLayout from '../components/AuthLayout'
 import { useAuth } from '../context/AuthContext'
 import api from '../utils/api'
 
+const STAFF_PORTAL_URL = 'https://crm.pebbleseducation.com.au/login'
+
 function EyeIcon({ open }) {
   return open
     ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -14,6 +16,7 @@ export default function Login() {
   const [form, setForm]       = useState({ email: '', password: '' })
   const [showPw, setShowPw]   = useState(false)
   const [error, setError]     = useState('')
+  const [wrongPortal, setWrongPortal] = useState(false)
   const [loading, setLoading] = useState(false)
 
   const { login } = useAuth()
@@ -28,6 +31,7 @@ export default function Login() {
   const handleSubmit = async e => {
     e.preventDefault()
     setError('')
+    setWrongPortal(false)
 
     if (!form.email.trim()) return setError('Email is required.')
     if (!form.password)     return setError('Password is required.')
@@ -43,7 +47,8 @@ export default function Login() {
 
       // Role gate: admissions portal is for parents only
       if (user.role !== 'parent') {
-        setError('This sign-in is for parents and guardians. Please use the account provided for your school role.')
+        setWrongPortal(true)
+        setError('This account is active, but it is a school staff account. The admissions portal is reserved for parents and guardians.')
         return
       }
 
@@ -73,7 +78,16 @@ export default function Login() {
         <div className="alert alert-warning">Your session has expired. Please sign in again.</div>
       )}
 
-      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {error && (
+        <div className={`alert alert-error ${wrongPortal ? 'alert-role-mismatch' : ''}`} role="alert">
+          <span>{error}</span>
+          {wrongPortal && (
+            <a className="alert-staff-link" href={STAFF_PORTAL_URL}>
+              Open staff portal <span aria-hidden="true">↗</span>
+            </a>
+          )}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} noValidate>
         <div className="form-group">

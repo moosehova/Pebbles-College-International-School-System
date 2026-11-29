@@ -12,8 +12,10 @@ on:
       - 'school-erp/backend/src/routes/payroll.js'
       - 'school-erp/backend/src/utils/runMigrations.js'
       - 'school-erp/backend/migrations/add_payroll_variable_earnings.sql'
+      - 'school-erp/backend/migrations/add_year_versioned_statutory_config.sql'
       - 'school-erp/backend/schema.sql'
       - 'school-erp/backend/tests/payroll-variable-earnings.test.js'
+      - 'school-erp/backend/tests/payroll-statutory-overrides.test.js'
       - 'school-erp/backend/tests/globalSetup.js'
       - 'school-erp/frontend/src/pages/Admin/Payroll.jsx'
       - 'school-erp/frontend/src/pages/Admin/StaffProfile.jsx'
@@ -58,6 +60,9 @@ jobs:
 
       - name: Check variable earnings integration test syntax
         run: node --check tests/payroll-variable-earnings.test.js
+
+      - name: Check statutory override integration test syntax
+        run: node --check tests/payroll-statutory-overrides.test.js
 
       - name: Check isolated test database reset syntax
         run: node --check tests/globalSetup.js
@@ -109,6 +114,29 @@ jobs:
       - name: Write isolated test database configuration
         run: printf 'DATABASE_URL=%s\n' "$DATABASE_URL" > .env.test
 
-      - name: Run variable earnings API integration tests
-        run: npx jest tests/payroll-variable-earnings.test.js --runInBand
+      - name: Run payroll API integration tests
+        run: npx jest tests/payroll-variable-earnings.test.js tests/payroll-statutory-overrides.test.js --runInBand
 
+
+  frontend-build:
+    name: Payroll admin UI production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school-erp/frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: school-erp/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build

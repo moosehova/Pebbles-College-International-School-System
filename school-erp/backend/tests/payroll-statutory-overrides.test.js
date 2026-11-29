@@ -592,7 +592,7 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     createdRunIds.push(runId);
 
     const itemsRes = await pool.query(
-      'SELECT napsa_employee, napsa_employer, nhima_employee, nhima_employer FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
+      'SELECT * FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
       [runId, staffId1]
     );
 

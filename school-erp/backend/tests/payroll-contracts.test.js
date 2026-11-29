@@ -245,6 +245,24 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(updated.body.mobile_money_provider_other).toBeNull();
   });
 
+  test('staff directory lookups do not expose bank or mobile-money destination details', async () => {
+    const list = await agent.get(`/api/staff?search=${mobileMoneyStaffNumber}`);
+    expect(list.status).toBe(200);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).not.toHaveProperty('bank_account');
+    expect(list.body[0]).not.toHaveProperty('mobile_money_number');
+    expect(list.body[0]).not.toHaveProperty('mobile_money_provider');
+
+    const single = await agent.get(`/api/staff/${mobileMoneyId}`);
+    expect(single.status).toBe(200);
+    expect(single.body).not.toHaveProperty('mobile_money_number');
+
+    const adminProfile = await agent.get(`/api/staff/${mobileMoneyId}/profile`);
+    expect(adminProfile.status).toBe(200);
+    expect(adminProfile.body.staff.mobile_money_provider).toBe('AIRTEL_MONEY');
+    expect(adminProfile.body.staff.mobile_money_number).toBe(mobileMoneyNumber);
+  });
+
   test('mobile money wallet details require a supported provider and a valid number', async () => {
     const rejected = await agent.post('/api/staff')
       .set('x-csrf-token', csrfToken)

@@ -41,7 +41,8 @@ ALTER TABLE payroll_items
   ADD COLUMN IF NOT EXISTS employment_proration_method VARCHAR(30) NOT NULL DEFAULT 'CALENDAR_DAYS',
   ADD COLUMN IF NOT EXISTS employment_proration_applied BOOLEAN NOT NULL DEFAULT TRUE,
   ADD COLUMN IF NOT EXISTS employment_period_start_date DATE,
-  ADD COLUMN IF NOT EXISTS employment_period_end_date DATE;
+  ADD COLUMN IF NOT EXISTS employment_period_end_date DATE,
+  ADD COLUMN IF NOT EXISTS employment_final_period BOOLEAN NOT NULL DEFAULT FALSE;
 
 UPDATE payroll_items
 SET employment_paid_days = 0,

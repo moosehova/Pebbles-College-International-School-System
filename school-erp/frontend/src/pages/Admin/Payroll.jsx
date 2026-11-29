@@ -150,7 +150,10 @@ export default function Payroll() {
       const res = await api.put('/payroll/variable-earnings', payload)
       setVariableDirty(false)
       setEarningsReason('')
-      toast.success(`Saved earnings for ${res.data.saved} employees.`)
+      if (res.data.requires_recalculation) setItems([])
+      toast.success(res.data.requires_recalculation
+        ? 'Earnings saved. Recalculate payroll before approval.'
+        : `Saved earnings for ${res.data.saved} employees.`)
       return true
     } catch (err) {
       toast.error(err.response?.data?.error || 'Unable to save variable earnings.')
@@ -208,8 +211,8 @@ export default function Payroll() {
   }
 
   const handleApprove = async () => {
-    if (!run || !canManagePayroll || run.status === 'processed' || variableDirty) {
-      if (variableDirty) toast.error('Save and re-run payroll before approval.')
+    if (!run || !canManagePayroll || run.status === 'processed' || variableDirty || items.length === 0) {
+      if (variableDirty || items.length === 0) toast.error('Recalculate payroll after saving earnings before approval.')
       return
     }
     try {
@@ -296,7 +299,7 @@ export default function Payroll() {
             <Settings2 size={16} /> Rates
           </button>
           {canManagePayroll && (
-            <button className="btn btn-primary payroll-run-button" onClick={handleGenerate} disabled={loading || loadingItems || periodProcessed || !variableRows.length}>
+            <button className="btn btn-primary payroll-run-button" onClick={handleGenerate} disabled={loading || savingEarnings || loadingItems || periodProcessed || !variableRows.length}>
               <Calculator size={16} /> {loading ? 'Calculating…' : run ? 'Recalculate payroll' : 'Calculate payroll'}
             </button>
           )}
@@ -490,7 +493,7 @@ export default function Payroll() {
               </>
             )}
             {canManagePayroll && (
-              <button className="btn btn-primary btn-sm" onClick={handleApprove} disabled={!run || periodProcessed || variableDirty || loading}>
+              <button className="btn btn-primary btn-sm" onClick={handleApprove} disabled={!run || items.length === 0 || periodProcessed || variableDirty || loading}>
                 <CheckCircle2 size={15}/>{periodProcessed ? 'Approved' : 'Approve & send'}
               </button>
             )}

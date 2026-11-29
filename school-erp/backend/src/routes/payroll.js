@@ -807,7 +807,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         loanDeduction,
         otherDeductions: customDeduction,
         contractType,
-        contractFeeAmount: contractorFeeForWht || gross,
+        contractFeeAmount: contractType === 'CONTRACTOR' ? contractorFeeForWht : gross,
         payeEnabled,
         napsaEnabled,
         nhimaEnabled,

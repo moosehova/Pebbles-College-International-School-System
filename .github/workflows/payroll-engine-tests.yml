@@ -9,6 +9,14 @@ on:
       - main
     paths:
       - 'school-erp/backend/src/utils/payrollEngine.js'
+      - 'school-erp/backend/src/routes/payroll.js'
+      - 'school-erp/backend/src/utils/runMigrations.js'
+      - 'school-erp/backend/migrations/add_payroll_variable_earnings.sql'
+      - 'school-erp/backend/schema.sql'
+      - 'school-erp/backend/tests/payroll-variable-earnings.test.js'
+      - 'school-erp/frontend/src/pages/Admin/Payroll.jsx'
+      - 'school-erp/frontend/src/pages/Admin/StaffProfile.jsx'
+      - 'school-erp/frontend/src/index.css'
       - 'school-erp/backend/tests/payroll-engine.unit.test.js'
       - 'school-erp/backend/package.json'
       - 'school-erp/backend/package-lock.json'
@@ -40,6 +48,12 @@ jobs:
 
       - name: Install backend dependencies
         run: npm ci
+
+      - name: Check payroll API syntax
+        run: node --check src/routes/payroll.js
+
+      - name: Check payroll engine syntax
+        run: node --check src/utils/payrollEngine.js
 
       - name: Run payroll engine regression tests
         run: npm run test:payroll-engine

@@ -795,6 +795,12 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
 
     const items = [];
     for (const staff of staffRes.rows) {
+      const employmentProration = calculateStaffPayrollProration(staff, Number(year), Number(month));
+      if (!employmentProration.eligible) {
+        throw new Error(`Staff member ${staff.first_name} ${staff.last_name} has no eligible employment days in this payroll period.`);
+      }
+      const employmentProrationApplied = !['CONTRACTOR'].includes(String(staff.contract_type || 'PERMANENT').toUpperCase());
+      const employmentProrationFactor = employmentProrationApplied ? employmentProration.factor : 1;
       const contractType = String(staff.contract_type || 'PERMANENT').toUpperCase();
       const salaryStructureCode = staff.salary_structure_code || 'STANDARD_EMPLOYEE';
       const variable = variableByStaff.get(staff.id) || {};
@@ -819,7 +825,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       let lunch = 0;
       let busCare = 0;
       let gratuity = 0;
-      let gratuityAccrual = Number(variable.gratuity_accrual || 0);
+      let gratuityAccrual = Number((Number(variable.gratuity_accrual || 0) * employmentProrationFactor).toFixed(2));
       let allowances = 0;
       let bonus = 0;
       let overtime = 0;
@@ -845,15 +851,15 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         gross = Number((contractFee + contractReimbursements).toFixed(2));
         allowances = gross;
       } else if (contractType === 'STIPEND') {
-        gross = Number(stipendAmount.toFixed(2));
+        gross = Number((stipendAmount * employmentProrationFactor).toFixed(2));
         allowances = gross;
       } else {
-        basic = parseFloat(staff.basic_salary || 0);
-        housing = parseFloat(staff.housing_allowance || 0);
-        transp = parseFloat(staff.transport_allowance || 0);
-        resp = parseFloat(staff.responsibility_allowance || 0);
-        lunch = parseFloat(staff.lunch_allowance || 0);
-        busCare = parseFloat(staff.children_bus_care_allowance || 0);
+        basic = Number((parseFloat(staff.basic_salary || 0) * employmentProrationFactor).toFixed(2));
+        housing = Number((parseFloat(staff.housing_allowance || 0) * employmentProrationFactor).toFixed(2));
+        transp = Number((parseFloat(staff.transport_allowance || 0) * employmentProrationFactor).toFixed(2));
+        resp = Number((parseFloat(staff.responsibility_allowance || 0) * employmentProrationFactor).toFixed(2));
+        lunch = Number((parseFloat(staff.lunch_allowance || 0) * employmentProrationFactor).toFixed(2));
+        busCare = Number((parseFloat(staff.children_bus_care_allowance || 0) * employmentProrationFactor).toFixed(2));
         gratuity = customEarnings.gratuity;
         bonus = customEarnings.bonus;
         overtime = customEarnings.overtime;
@@ -957,11 +963,12 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            contract_hourly_rate, contract_reimbursements, stipend_amount,
            paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, wht_tax_point_date, contract_snapshot,
            lunch_allowance, children_bus_care_allowance, gratuity, gratuity_accrual,
-           contract_units, contract_unit_rate, contract_unit_label)
+           contract_units, contract_unit_rate, contract_unit_label,
+           employment_paid_days, employment_period_days, employment_proration_factor, employment_proration_applied)
         VALUES (
           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
           $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42::jsonb,
-          $43,$44,$45,$46,$47,$48,$49
+          $43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53
         )
         RETURNING *
       `, [
@@ -982,6 +989,8 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         JSON.stringify(contractSnapshot),
         lunch, busCare, gratuity, gratuityAccrual,
         contractUnits, contractUnitRate, contractUnitLabel,
+        employmentProration.paidDays, employmentProration.periodDays,
+        employmentProration.factor, employmentProrationApplied,
       ]);
       items.push(itemRes.rows[0]);
     }

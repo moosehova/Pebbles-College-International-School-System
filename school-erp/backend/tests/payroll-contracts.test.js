@@ -220,6 +220,34 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(created.body.gratuity_opening_balance)).toBe(9000);
     expect(created.body.ssn_number).toBe('NAPSA-PROFILE-TEST');
 
+    const createdContract = await agent.get(`/api/staff/${profileFieldStaffId}/contract`);
+    expect(createdContract.status).toBe(200);
+    expect(String(createdContract.body.employment_date).slice(0, 10)).toBe(`${TEST_YEAR}-01-01`);
+    expect(String(createdContract.body.contract.effective_from).slice(0, 10)).toBe(`${TEST_YEAR}-01-01`);
+
+    const savedWithoutDate = await agent.put(`/api/staff/${profileFieldStaffId}/contract`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        contract_type: 'PERMANENT',
+        fee_basis: 'FLAT',
+        effective_to: null,
+        contract_fee_amount: 0,
+        hourly_rate: 0,
+        unit_label: 'unit',
+        unit_rate: 0,
+        paye_enabled: true,
+        napsa_enabled: true,
+        nhima_enabled: true,
+        wht_rate: 0,
+        wht_category: 'NONE',
+        tax_residency: 'RESIDENT',
+        wht_scope_confirmed: false,
+        independent_contractor_verified: false,
+        classification_reason: 'Verify original hire date fallback',
+      });
+    expect(savedWithoutDate.status).toBe(200);
+    expect(String(savedWithoutDate.body.contract.effective_from).slice(0, 10)).toBe(`${TEST_YEAR}-01-01`);
+
     const updated = await agent.put(`/api/staff/${profileFieldStaffId}`)
       .set('x-csrf-token', csrfToken)
       .send({

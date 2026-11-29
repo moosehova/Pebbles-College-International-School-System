@@ -60,6 +60,7 @@ const MIGRATION_FILES = [
   'add_payroll_custom_deductions.sql',
   'add_year_versioned_statutory_config.sql',
   'add_staff_contracts_and_payment_batches.sql',
+  'add_payroll_contractor_wht_tax_point.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

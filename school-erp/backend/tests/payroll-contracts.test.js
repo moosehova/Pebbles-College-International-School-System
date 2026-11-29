@@ -171,6 +171,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
             contract_reimbursements: 1000,
             stipend_amount: 0,
             custom_deduction: 250,
+            wht_tax_point_date: '2198-12-31',
           },
         ],
       });
@@ -204,6 +205,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(contractorItem.nhima_employer)).toBe(0);
     expect(Number(contractorItem.employer_sdl)).toBe(0);
     expect(Number(contractorItem.withholding_tax)).toBe(1500);
+    expect(String(contractorItem.wht_tax_point_date).slice(0,10)).toBe('2198-12-31');
     expect(Number(contractorItem.other_deductions)).toBe(250);
     expect(Number(contractorItem.net_salary)).toBe(9250);
     expect(contractorItem.contract_snapshot.whtCategory).toBe('MANAGEMENT_CONSULTANCY');
@@ -246,6 +248,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(wht.status).toBe(200);
     expect(wht.text).toContain(contractorNumber);
     expect(wht.text).toContain('1500.00');
+    expect(wht.text).toContain('2198-12-31');
     expect(wht.text).toContain('2199-01-14');
 
     const voucher = await agent.get(`/api/payroll/items/${contractorItem.id}/payslip.pdf`);

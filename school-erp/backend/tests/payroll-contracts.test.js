@@ -197,7 +197,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       .set('x-csrf-token', csrfToken)
       .send({
         ...created.body,
-        is_active: true,
+        is_active: false,
         lunch_allowance: 35,
         children_bus_care_allowance: 45,
         gratuity_opening_balance: 9500,

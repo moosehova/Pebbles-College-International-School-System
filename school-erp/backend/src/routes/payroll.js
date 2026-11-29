@@ -4,6 +4,7 @@ const pool = require('../config/database');
 const { authenticate, requirePermission } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
 const { getStatutoryConfig, computePayrollItem, calculateChargeableGross } = require('../utils/payrollEngine');
+const { calculateStaffPayrollProration } = require('../utils/employmentLifecycle');
 
 router.use(authenticate);
 
@@ -198,6 +199,7 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
     const result = await pool.query(`
       SELECT
         s.id AS staff_id, s.staff_number, s.first_name, s.last_name, s.position,
+        s.employment_date, s.last_working_date, s.contract_end_date, s.employment_status,
         COALESCE(s.basic_salary, 0) AS basic_salary,
         COALESCE(s.housing_allowance, 0) AS housing_allowance,
         COALESCE(s.transport_allowance, 0) AS transport_allowance,
@@ -247,16 +249,23 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
         SELECT sc.*
         FROM staff_contracts sc
         WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
-          AND sc.effective_from <= make_date($3,$2,1)
+          AND sc.effective_from <= (make_date($3,$2,1) + INTERVAL '1 month - 1 day')::date
           AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($3,$2,1))
         ORDER BY sc.effective_from DESC
         LIMIT 1
       ) sc ON true
       LEFT JOIN salary_structures ss ON ss.id=sc.salary_structure_id
-      WHERE s.school_id=$1 AND s.is_active=true
+      WHERE s.school_id=$1
+        AND (s.employment_date IS NULL OR s.employment_date <= (make_date($3,$2,1) + INTERVAL '1 month - 1 day')::date)
+        AND (s.last_working_date IS NULL OR s.last_working_date >= make_date($3,$2,1))
+        AND (s.contract_end_date IS NULL OR s.contract_end_date >= make_date($3,$2,1))
+        AND (s.is_active=true OR s.last_working_date IS NOT NULL)
       ORDER BY s.last_name, s.first_name
     `, [req.user.school_id, Number(month), Number(year)]);
-    res.json(result.rows);
+    res.json(result.rows.map(row => ({
+      ...row,
+      ...calculateStaffPayrollProration(row, Number(year), Number(month)),
+    })));
   } catch (err) {
     console.error('[payroll variable earnings GET]', err.message);
     res.status(500).json({ error: 'Unable to load variable earnings.' });
@@ -373,11 +382,15 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
           SELECT *
           FROM staff_contracts sc
           WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
-            AND sc.effective_from <= make_date($3,$4,1)
+            AND sc.effective_from <= (make_date($3,$4,1) + INTERVAL '1 month - 1 day')::date
             AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($3,$4,1))
           ORDER BY sc.effective_from DESC LIMIT 1
         ) sc ON true
-        WHERE s.school_id=$1 AND s.is_active=true AND s.id=ANY($2::uuid[])
+        WHERE s.school_id=$1 AND s.id=ANY($2::uuid[])
+          AND (s.employment_date IS NULL OR s.employment_date <= (make_date($3,$4,1) + INTERVAL '1 month - 1 day')::date)
+          AND (s.last_working_date IS NULL OR s.last_working_date >= make_date($3,$4,1))
+          AND (s.contract_end_date IS NULL OR s.contract_end_date >= make_date($3,$4,1))
+          AND (s.is_active=true OR s.last_working_date IS NOT NULL)
         FOR UPDATE OF s
       `, [req.user.school_id, staffIds, Number(year), Number(month)]);
       if (staffRes.rows.length !== staffIds.length) {
@@ -710,12 +723,16 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         SELECT *
         FROM staff_contracts sc
         WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
-          AND sc.effective_from <= make_date($2,$3,1)
+          AND sc.effective_from <= (make_date($2,$3,1) + INTERVAL '1 month - 1 day')::date
           AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($2,$3,1))
         ORDER BY sc.effective_from DESC LIMIT 1
       ) sc ON true
       LEFT JOIN salary_structures ss ON ss.id=sc.salary_structure_id
-      WHERE s.school_id=$1 AND s.is_active=true
+      WHERE s.school_id=$1
+        AND (s.employment_date IS NULL OR s.employment_date <= (make_date($2,$3,1) + INTERVAL '1 month - 1 day')::date)
+        AND (s.last_working_date IS NULL OR s.last_working_date >= make_date($2,$3,1))
+        AND (s.contract_end_date IS NULL OR s.contract_end_date >= make_date($2,$3,1))
+        AND (s.is_active=true OR s.last_working_date IS NOT NULL)
       ORDER BY s.last_name, s.first_name
     `, [req.user.school_id, Number(year), Number(month)]);
 
@@ -761,11 +778,15 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
             SELECT *
             FROM staff_contracts sc
             WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
-              AND sc.effective_from <= make_date($4,$3,1)
+              AND sc.effective_from <= (make_date($4,$3,1) + INTERVAL '1 month - 1 day')::date
               AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($4,$3,1))
             ORDER BY sc.effective_from DESC LIMIT 1
           ) sc ON true
-          WHERE s.school_id=$1 AND s.id=ANY($2::uuid[]) AND s.is_active=true
+          WHERE s.school_id=$1 AND s.id=ANY($2::uuid[])
+            AND (s.employment_date IS NULL OR s.employment_date <= (make_date($4,$3,1) + INTERVAL '1 month - 1 day')::date)
+            AND (s.last_working_date IS NULL OR s.last_working_date >= make_date($4,$3,1))
+            AND (s.contract_end_date IS NULL OR s.contract_end_date >= make_date($4,$3,1))
+            AND (s.is_active=true OR s.last_working_date IS NOT NULL)
         `, [req.user.school_id, staffIds, month, year])
       : { rows: [] };
     const variableByStaff = new Map(

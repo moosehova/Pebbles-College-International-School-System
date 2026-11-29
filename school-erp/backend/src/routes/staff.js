@@ -850,7 +850,8 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Staff member not found.' });
     }
-    if (['ACTIVE','PENDING'].includes(status) && staff.last_working_date) {
+    if (['ACTIVE','PENDING'].includes(status) && staff.last_working_date &&
+        (staff.employment_status !== 'NOTICE' || String(staff.last_working_date).slice(0,10) < new Date().toISOString().slice(0,10))) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'A separated employee cannot be reactivated in place because that would erase the employment gap. Create a new staff record for a rehire.' });
     }
@@ -858,14 +859,23 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Last working date cannot be before the employment start date.' });
     }
+    if (status === 'SEPARATED' && separation_date && last_working_date && separation_date < last_working_date) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Separation recorded date cannot be before the last working date.' });
+    }
+    if (status === 'NOTICE' && notice_date && last_working_date && notice_date > last_working_date) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Notice date cannot be after the last working date.' });
+    }
     if (contract_end_date && staff.employment_date && contract_end_date < String(staff.employment_date).slice(0,10)) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Contract end date cannot be before the employment start date.' });
     }
 
     const isSeparated = status === 'SEPARATED';
-    const effectiveStatus = status === 'ACTIVE' && staff.employment_date &&
-      String(staff.employment_date).slice(0,10) > new Date().toISOString().slice(0,10) ? 'PENDING' : status;
+    const effectiveStatus = ['ACTIVE','PENDING'].includes(status) && staff.employment_date &&
+      String(staff.employment_date).slice(0,10) > new Date().toISOString().slice(0,10) ? 'PENDING' :
+      status === 'PENDING' ? 'ACTIVE' : status;
     const update = await client.query(
       `UPDATE staff SET
         employment_status=$1,
@@ -880,7 +890,7 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
        RETURNING *`,
       [
         effectiveStatus,
-        notice_date || null,
+        status === 'NOTICE' ? (notice_date || new Date().toISOString().slice(0,10)) : notice_date || null,
         isSeparated || status === 'NOTICE' ? last_working_date : null,
         isSeparated ? (separation_date || new Date().toISOString().slice(0,10)) : null,
         isSeparated || status === 'NOTICE' ? (separation_reason || null) : null,

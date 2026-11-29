@@ -1585,13 +1585,18 @@ router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async
     );
     if (!staffCheck.rows.length) return res.status(404).json({ error: 'Staff not found' });
 
+    const contractRes = await pool.query(
+      'SELECT napsa_enabled, nhima_enabled, paye_enabled, updated_at FROM staff_contracts WHERE staff_id=$1 AND school_id=$2 AND is_current=true LIMIT 1',
+      [staffId, req.user.school_id]
+    );
     const overrideRes = await pool.query(
       'SELECT napsa_enabled, nhima_enabled, updated_at FROM staff_statutory_overrides WHERE staff_id=$1',
       [staffId]
     );
-    const stored = overrideRes.rows[0] || {
+    const stored = contractRes.rows[0] || overrideRes.rows[0] || {
       napsa_enabled: true,
       nhima_enabled: true,
+      paye_enabled: true,
       updated_at: null,
     };
 
@@ -1609,7 +1614,7 @@ router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async
       overrides: {
         napsa_enabled: stored.napsa_enabled,
         nhima_enabled: stored.nhima_enabled,
-        paye_enabled: true,
+        paye_enabled: stored.paye_enabled !== false,
         napsa_exemption_locked: false,
         updated_at: stored.updated_at,
       },
@@ -1662,6 +1667,19 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
       await client.query('ROLLBACK');
       transactionStarted = false;
       return res.status(404).json({ error: 'Staff not found' });
+    }
+
+    const currentContractRes = await client.query(
+      'SELECT id, contract_type FROM staff_contracts WHERE staff_id=$1 AND school_id=$2 AND is_current=true FOR UPDATE',
+      [staffId, req.user.school_id]
+    );
+    if (currentContractRes.rows[0]?.contract_type === 'CONTRACTOR') {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({
+        error: 'Contractor statutory classification is managed in the Staff Contract panel. Create a reviewed employee contract before enabling PAYE, NAPSA or NHIMA.',
+        code: 'CONTRACT_CLASSIFICATION_CHANGE_REQUIRED',
+      });
     }
 
     // Ensure a default row exists, then lock it before comparing/updating so
@@ -1732,6 +1750,17 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
       napsa_enabled ?? existing.napsa_enabled,
       nhima_enabled ?? existing.nhima_enabled,
       req.user.id,
+    ]);
+
+    await client.query(`
+      UPDATE staff_contracts
+      SET napsa_enabled=$1, nhima_enabled=$2, updated_at=NOW()
+      WHERE staff_id=$3 AND school_id=$4 AND is_current=true
+    `, [
+      napsa_enabled ?? existing.napsa_enabled,
+      nhima_enabled ?? existing.nhima_enabled,
+      staffId,
+      req.user.school_id,
     ]);
 
     for (const change of changes) {

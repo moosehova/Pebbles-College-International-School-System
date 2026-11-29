@@ -112,7 +112,10 @@ const authenticate = async (req, res, next) => {
                 LOWER(p.email) = LOWER(u.email)
                 AND (
                   p.user_id IS NULL
-                  OR NOT EXISTS (SELECT 1 FROM users linked_user WHERE linked_user.id = p.user_id)
+                  OR NOT EXISTS (
+                    SELECT 1 FROM users linked_user
+                    WHERE linked_user.id = p.user_id AND linked_user.is_active = true
+                  )
                 )
               )
             )

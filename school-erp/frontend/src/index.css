@@ -1671,3 +1671,53 @@ body.website-inbox-chat-focused .staff-chat-fab {
 @media (max-width: 380px) {
   .employment-lifecycle-card .grid-3 { grid-template-columns: minmax(0,1fr); }
 }
+
+
+/* Payroll results: choose one presentation from the results panel's actual
+   width. The panel can be narrow in device emulation, split panes or embedded
+   layouts even when the outer browser viewport is wider than a phone. */
+.payroll-results-panel {
+  container-name: payroll-results;
+  container-type: inline-size;
+}
+
+@container payroll-results (max-width: 768px) {
+  .payroll-results-panel .payroll-desktop-table {
+    display: none !important;
+  }
+
+  .payroll-results-panel .payroll-mobile-results {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+    overflow: visible;
+  }
+
+  .payroll-results-panel .payroll-result-card {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@container payroll-results (min-width: 769px) {
+  .payroll-results-panel .payroll-desktop-table {
+    display: block !important;
+  }
+
+  .payroll-results-panel .payroll-mobile-results {
+    display: none !important;
+  }
+}
+
+/* Keep the normal phone breakpoint as a fallback for browsers without
+   container-query support. */
+@media (max-width: 768px) {
+  .payroll-results-panel .payroll-desktop-table {
+    display: none !important;
+  }
+
+  .payroll-results-panel .payroll-mobile-results {
+    display: grid !important;
+  }
+}

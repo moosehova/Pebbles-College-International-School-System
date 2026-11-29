@@ -609,10 +609,39 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
 
     await client.query('DELETE FROM payroll_items WHERE payroll_run_id = $1', [run.id]);
 
-    const staffRes = await client.query(
-      'SELECT * FROM staff WHERE school_id = $1 AND is_active = true',
-      [req.user.school_id]
-    );
+    const staffRes = await client.query(`
+      SELECT s.*,
+             sc.id AS contract_id,
+             COALESCE(sc.contract_type, 'PERMANENT') AS contract_type,
+             COALESCE(ss.code, 'STANDARD_EMPLOYEE') AS salary_structure_code,
+             COALESCE(sc.fee_basis, 'FLAT') AS fee_basis,
+             COALESCE(sc.contract_fee_amount, 0)::NUMERIC AS contract_default_fee,
+             COALESCE(sc.hourly_rate, 0)::NUMERIC AS contract_default_hourly_rate,
+             COALESCE(sc.paye_enabled, TRUE) AS contract_paye_enabled,
+             COALESCE(sc.napsa_enabled, TRUE) AS contract_napsa_enabled,
+             COALESCE(sc.nhima_enabled, TRUE) AS contract_nhima_enabled,
+             COALESCE(sc.wht_rate, 0)::NUMERIC AS contract_wht_rate,
+             COALESCE(sc.wht_category, 'NONE') AS contract_wht_category,
+             COALESCE(sc.tax_residency, 'RESIDENT') AS contract_tax_residency,
+             COALESCE(sc.wht_exemption_reference, '') AS wht_exemption_reference,
+             COALESCE(sc.wht_exemption_valid_until::TEXT, '') AS wht_exemption_valid_until,
+             COALESCE(sc.independent_contractor_verified, FALSE) AS independent_contractor_verified,
+             COALESCE(sc.classification_reason, '') AS classification_reason,
+             sc.effective_from AS contract_effective_from,
+             sc.effective_to AS contract_effective_to
+      FROM staff s
+      LEFT JOIN LATERAL (
+        SELECT *
+        FROM staff_contracts sc
+        WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
+          AND sc.effective_from <= make_date($2,$3,1)
+          AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($2,$3,1))
+        ORDER BY sc.effective_from DESC LIMIT 1
+      ) sc ON true
+      LEFT JOIN salary_structures ss ON ss.id=sc.salary_structure_id
+      WHERE s.school_id=$1 AND s.is_active=true
+      ORDER BY s.last_name, s.first_name
+    `, [req.user.school_id, Number(year), Number(month)]);
 
     // Fetch employee-level statutory settings in one query. Missing rows retain
     // the historic behaviour: both employee deductions remain enabled.
@@ -636,12 +665,25 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
                  COALESCE(v.leave_pay,0) AS leave_pay,
                  COALESCE(v.fees,0) AS fees,
                  COALESCE(v.other_taxable_emoluments,0) AS other_taxable_emoluments,
+                 COALESCE(NULLIF(v.contract_fee_amount,0), sc.contract_fee_amount, 0) AS contract_fee_amount,
+                 COALESCE(v.contract_hours,0) AS contract_hours,
+                 COALESCE(NULLIF(v.contract_hourly_rate,0), sc.hourly_rate, 0) AS contract_hourly_rate,
+                 COALESCE(v.contract_reimbursements,0) AS contract_reimbursements,
+                 COALESCE(NULLIF(v.stipend_amount,0), sc.contract_fee_amount, 0) AS stipend_amount,
                  COALESCE(d.amount,0) AS custom_deduction
           FROM staff s
           LEFT JOIN payroll_variable_earnings v
             ON v.school_id=s.school_id AND v.staff_id=s.id AND v.month=$3 AND v.year=$4
           LEFT JOIN payroll_custom_deductions d
             ON d.school_id=s.school_id AND d.staff_id=s.id AND d.month=$3 AND d.year=$4
+          LEFT JOIN LATERAL (
+            SELECT *
+            FROM staff_contracts sc
+            WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
+              AND sc.effective_from <= make_date($4,$3,1)
+              AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($4,$3,1))
+            ORDER BY sc.effective_from DESC LIMIT 1
+          ) sc ON true
           WHERE s.school_id=$1 AND s.id=ANY($2::uuid[]) AND s.is_active=true
         `, [req.user.school_id, staffIds, month, year])
       : { rows: [] };
@@ -651,63 +693,125 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
 
     const items = [];
     for (const staff of staffRes.rows) {
-      const basic   = parseFloat(staff.basic_salary || 0);
-      const housing = parseFloat(staff.housing_allowance || 0);
-      const transp  = parseFloat(staff.transport_allowance || 0);
-      const resp    = parseFloat(staff.responsibility_allowance || 0);
-      const allowances = housing + transp + resp;
+      const contractType = String(staff.contract_type || 'PERMANENT').toUpperCase();
+      const salaryStructureCode = staff.salary_structure_code || 'STANDARD_EMPLOYEE';
       const variable = variableByStaff.get(staff.id) || {};
-      const bonus = parseFloat(variable.bonus || 0);
-      const overtime = parseFloat(variable.overtime || 0);
-      const commission = parseFloat(variable.commission || 0);
-      const leavePay = parseFloat(variable.leave_pay || 0);
-      const fees = parseFloat(variable.fees || 0);
-      const otherTaxable = parseFloat(variable.other_taxable_emoluments || 0);
       const customDeduction = parseFloat(variable.custom_deduction || 0);
-      const variableEarningsTotal = Number((bonus + overtime + commission + leavePay + fees + otherTaxable).toFixed(2));
-      const gross = calculateChargeableGross({
-        basic_salary: basic,
-        housing_allowance: housing,
-        transport_allowance: transp,
-        responsibility_allowance: resp,
-        bonus,
-        overtime,
-        commission,
-        leave_pay: leavePay,
-        fees,
-        other_taxable_emoluments: otherTaxable,
-      });
+      const contractFee = staff.fee_basis === 'HOURLY'
+        ? Number(variable.contract_hours || 0) * Number(variable.contract_hourly_rate || staff.contract_default_hourly_rate || 0)
+        : Number(variable.contract_fee_amount || staff.contract_default_fee || 0);
+      const contractHours = Number(variable.contract_hours || 0);
+      const contractHourlyRate = Number(variable.contract_hourly_rate || staff.contract_default_hourly_rate || 0);
+      const contractReimbursements = Number(variable.contract_reimbursements || 0);
+      const stipendAmount = Number(variable.stipend_amount || staff.contract_default_fee || 0);
 
-      // Sum installments for active loans whose repayment period has started
-      const loansRes = await client.query(`
-        SELECT installment_amount, outstanding_balance
-        FROM staff_loans
-        WHERE staff_id=$1 AND school_id=$2 AND status='active'
-          AND (repayment_start_year IS NULL
-               OR repayment_start_year < $3
-               OR (repayment_start_year=$3 AND repayment_start_month<=$4))
-        ORDER BY created_at ASC
-      `, [staff.id, req.user.school_id, year, month]);
+      let basic = 0;
+      let housing = 0;
+      let transp = 0;
+      let resp = 0;
+      let allowances = 0;
+      let bonus = 0;
+      let overtime = 0;
+      let commission = 0;
+      let leavePay = 0;
+      let fees = 0;
+      let otherTaxable = 0;
+      let variableEarningsTotal = 0;
+      let gross = 0;
+      let contractorFeeForWht = 0;
+      const customEarnings = {
+        bonus: parseFloat(variable.bonus || 0),
+        overtime: parseFloat(variable.overtime || 0),
+        commission: parseFloat(variable.commission || 0),
+        leave_pay: parseFloat(variable.leave_pay || 0),
+        fees: parseFloat(variable.fees || 0),
+        other_taxable_emoluments: parseFloat(variable.other_taxable_emoluments || 0),
+      };
 
-      let loanDeduction = 0;
-      for (const loan of loansRes.rows) {
-        loanDeduction += Math.min(
-          parseFloat(loan.installment_amount),
-          parseFloat(loan.outstanding_balance)
-        );
+      if (contractType === 'CONTRACTOR') {
+        contractorFeeForWht = contractFee;
+        gross = Number((contractFee + contractReimbursements).toFixed(2));
+        allowances = gross;
+      } else if (contractType === 'STIPEND') {
+        gross = Number(stipendAmount.toFixed(2));
+        allowances = gross;
+      } else {
+        basic = parseFloat(staff.basic_salary || 0);
+        housing = parseFloat(staff.housing_allowance || 0);
+        transp = parseFloat(staff.transport_allowance || 0);
+        resp = parseFloat(staff.responsibility_allowance || 0);
+        bonus = customEarnings.bonus;
+        overtime = customEarnings.overtime;
+        commission = customEarnings.commission;
+        leavePay = customEarnings.leave_pay;
+        fees = customEarnings.fees;
+        otherTaxable = customEarnings.other_taxable_emoluments;
+        allowances = housing + transp + resp;
+        variableEarningsTotal = Number((bonus + overtime + commission + leavePay + fees + otherTaxable).toFixed(2));
+        gross = calculateChargeableGross({
+          basic_salary: basic,
+          housing_allowance: housing,
+          transport_allowance: transp,
+          responsibility_allowance: resp,
+          bonus, overtime, commission, leave_pay: leavePay, fees,
+          other_taxable_emoluments: otherTaxable,
+        });
       }
 
-      const employeeOverride = overridesByStaff.get(staff.id) || {
-        napsa_enabled: true,
-        nhima_enabled: true,
+      // Employee loans are not carried into a genuine independent-contractor
+      // payment voucher. Existing staff loan deductions remain on employee payroll.
+      let loanDeduction = 0;
+      if (contractType !== 'CONTRACTOR') {
+        const loansRes = await client.query(`
+          SELECT installment_amount, outstanding_balance
+          FROM staff_loans
+          WHERE staff_id=$1 AND school_id=$2 AND status='active'
+            AND (repayment_start_year IS NULL
+                 OR repayment_start_year < $3
+                 OR (repayment_start_year=$3 AND repayment_start_month<=$4))
+          ORDER BY created_at ASC
+        `, [staff.id, req.user.school_id, year, month]);
+        for (const loan of loansRes.rows) {
+          loanDeduction += Math.min(
+            parseFloat(loan.installment_amount),
+            parseFloat(loan.outstanding_balance)
+          );
+        }
+      }
+
+      const payeEnabled = staff.contract_paye_enabled !== false;
+      const napsaEnabled = staff.contract_napsa_enabled !== false;
+      const nhimaEnabled = staff.contract_nhima_enabled !== false;
+      const whtRate = Number(staff.contract_wht_rate || 0);
+      const contractSnapshot = {
+        contractId: staff.contract_id,
+        contractType,
+        salaryStructureCode,
+        effectiveFrom: staff.contract_effective_from,
+        effectiveTo: staff.contract_effective_to,
+        feeBasis: staff.fee_basis || 'FLAT',
+        payeEnabled,
+        napsaEnabled,
+        nhimaEnabled,
+        whtRate,
+        whtCategory: staff.contract_wht_category || 'NONE',
+        taxResidency: staff.contract_tax_residency || 'RESIDENT',
+        whtExemptionReference: staff.wht_exemption_reference || null,
+        whtExemptionValidUntil: staff.wht_exemption_valid_until || null,
+        independentContractorVerified: staff.independent_contractor_verified === true,
+        classificationReason: staff.classification_reason || '',
       };
       const calc = computePayrollItem(gross, config, {
         basicSalary: basic,
         taxableAllowances: Number((gross - basic).toFixed(2)),
         loanDeduction,
         otherDeductions: customDeduction,
-        napsa_enabled: employeeOverride.napsa_enabled,
-        nhima_enabled: employeeOverride.nhima_enabled,
+        contractType,
+        contractFeeAmount: contractorFeeForWht || gross,
+        payeEnabled,
+        napsaEnabled,
+        nhimaEnabled,
+        whtRate,
       });
 
       const itemRes = await client.query(`
@@ -718,8 +822,14 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            variable_earnings_total, gross_salary,
            napsa_employee, napsa_employer, nhima_employee, nhima_employer,
            paye_tax, net_salary, loan_deduction, other_deductions, insufficient_pay,
-           employer_sdl, total_employee_deductions, total_employer_statutory, total_cost_to_company)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+           employer_sdl, total_employee_deductions, total_employer_statutory, total_cost_to_company,
+           contract_type, salary_structure_code, contract_fee_amount, contract_hours,
+           contract_hourly_rate, contract_reimbursements, stipend_amount,
+           paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, contract_snapshot)
+        VALUES (
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
+          $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41::jsonb
+        )
         RETURNING *
       `, [
         run.id, staff.id, basic, allowances,
@@ -732,6 +842,10 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         calc.loan_deduction, calc.other_deductions, calc.insufficient_pay,
         calc.employer_sdl, calc.total_employee_deductions,
         calc.total_employer_statutory, calc.total_cost_to_company,
+        contractType, salaryStructureCode, contractorFeeForWht, contractHours,
+        contractHourlyRate, contractReimbursements, stipendAmount,
+        payeEnabled, napsaEnabled, nhimaEnabled, whtRate, calc.withholding_tax,
+        JSON.stringify(contractSnapshot),
       ]);
       items.push(itemRes.rows[0]);
     }
@@ -746,6 +860,9 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       total_paye:         items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
       total_loans:        items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0).toFixed(2),
       total_other_deductions: items.reduce((s,i)=>s+parseFloat(i.other_deductions||0),0).toFixed(2),
+      total_withholding_tax: items.reduce((s,i)=>s+parseFloat(i.withholding_tax||0),0).toFixed(2),
+      contractor_count: items.filter(i=>i.contract_type === 'CONTRACTOR').length,
+      stipend_count: items.filter(i=>i.contract_type === 'STIPEND').length,
       total_employer_sdl: items.reduce((s,i)=>s+parseFloat(i.employer_sdl||0),0).toFixed(2),
       total_employer_statutory: items.reduce((s,i)=>s+parseFloat(i.total_employer_statutory||0),0).toFixed(2),
       total_cost_to_company: items.reduce((s,i)=>s+parseFloat(i.total_cost_to_company||0),0).toFixed(2),

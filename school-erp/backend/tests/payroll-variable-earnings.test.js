@@ -46,6 +46,13 @@ beforeAll(async () => {
 }, 60000);
 
 afterAll(async () => {
+  if (!payrollRunId && schoolId) {
+    const foundRun = await pool.query(
+      'SELECT id FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3',
+      [schoolId, TEST_MONTH, TEST_YEAR]
+    );
+    payrollRunId = foundRun.rows[0]?.id || null;
+  }
   if (payrollRunId) {
     await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [payrollRunId]);
     await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
@@ -151,6 +158,51 @@ describe('period variable taxable emoluments', () => {
     expect(csvRun.status).toBe(200);
     expect(csvRun.text).toContain('Other Taxable Emoluments');
     expect(csvRun.text).toContain('1000.00');
+
+    // A changed earning invalidates any existing draft calculation and prevents
+    // direct approval until payroll has been recalculated.
+    const correction = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Finance approved a corrected bonus amount',
+        entries: [{
+          staff_id: staffId,
+          ...variableEarnings,
+          bonus: 1100,
+          notes: 'Corrected bonus approved by Finance',
+        }],
+      });
+    expect(correction.status).toBe(200);
+    expect(correction.body.requires_recalculation).toBe(true);
+
+    const staleItems = await pool.query(
+      'SELECT COUNT(*)::int AS item_count FROM payroll_items WHERE payroll_run_id=$1',
+      [payrollRunId]
+    );
+    expect(staleItems.rows[0].item_count).toBe(0);
+
+    const staleApproval = await agent.put(`/api/payroll/${payrollRunId}/approve`)
+      .set('x-csrf-token', csrfToken);
+    expect(staleApproval.status).toBe(409);
+
+    const recalculated = await agent.post('/api/payroll/generate')
+      .set('x-csrf-token', csrfToken)
+      .send({ month: TEST_MONTH, year: TEST_YEAR });
+    expect(recalculated.status).toBe(200);
+
+    const refreshed = await pool.query(
+      'SELECT gross_salary, bonus, paye_tax FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
+      [payrollRunId, staffId]
+    );
+    expect(refreshed.rows).toHaveLength(1);
+    expect(Number(refreshed.rows[0].bonus)).toBe(1100);
+    expect(Number(refreshed.rows[0].gross_salary)).toBe(expectedGross + 100);
+    expect(Number(refreshed.rows[0].paye_tax)).toBeCloseTo(
+      calculatePAYE(expectedGross + 100, config.paye_bands),
+      2
+    );
   });
 
   test('prevents editing variable earnings after the payroll period is processed', async () => {

@@ -87,4 +87,33 @@ BEGIN
       ADD CONSTRAINT payroll_batch_item_payment_method_check
       CHECK (payment_method IN ('BANK', 'MOBILE_MONEY'));
   END IF;
-END $$;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'payroll_batch_item_payout_destination_check'
+      AND conrelid = 'payroll_payment_batch_items'::regclass
+  ) THEN
+    ALTER TABLE payroll_payment_batch_items
+      ADD CONSTRAINT payroll_batch_item_payout_destination_check
+      CHECK (
+        (
+          payment_method = 'BANK'
+          AND mobile_money_provider IS NULL
+          AND mobile_money_provider_other IS NULL
+          AND mobile_money_number IS NULL
+        )
+        OR
+        (
+          payment_method = 'MOBILE_MONEY'
+          AND bank_name IS NULL
+          AND bank_account IS NULL
+          AND bank_branch IS NULL
+          AND bank_branch_code IS NULL
+          AND bank_sort_code IS NULL
+          AND mobile_money_provider IS NOT NULL
+          AND mobile_money_number IS NOT NULL
+          AND (mobile_money_provider <> 'OTHER' OR NULLIF(BTRIM(mobile_money_provider_other), '') IS NOT NULL)
+        )
+      );
+  END IF;
+END $;

@@ -140,6 +140,8 @@ export default function Payroll() {
       stipends: acc.stipends + (item.contract_type === 'STIPEND' ? 1 : 0),
       napsa: acc.napsa + amount(item.napsa_employee),
       nhima: acc.nhima + amount(item.nhima_employee),
+      napsaEmployer: acc.napsaEmployer + employerNapsa,
+      nhimaEmployer: acc.nhimaEmployer + employerNhima,
       paye: acc.paye + amount(item.paye_tax),
       loans: acc.loans + amount(item.loan_deduction),
       net: acc.net + amount(item.net_salary),
@@ -147,7 +149,7 @@ export default function Payroll() {
       employerStatutory: acc.employerStatutory + employerStatutory,
       employerCost: acc.employerCost + amount(item.total_cost_to_company || gross + employerStatutory),
     }
-  }, { gross: 0, variable: 0, customDeductions: 0, withholdingTax: 0, contractors: 0, stipends: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
+  }, { gross: 0, variable: 0, customDeductions: 0, withholdingTax: 0, contractors: 0, stipends: 0, napsa: 0, nhima: 0, napsaEmployer: 0, nhimaEmployer: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
 
   const insufficientCount = items.filter(item => isTrueFlag(item.insufficient_pay)).length
   const fmtK = value => `K ${amount(value).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -451,6 +453,8 @@ export default function Payroll() {
         <div className="stat-card"><div className="stat-label">Variable emoluments</div><div className="stat-value">{fmtK(totals.variable)}</div></div>
         <div className="stat-card"><div className="stat-label">NAPSA employee</div><div className="stat-value">{fmtK(totals.napsa)}</div></div>
         <div className="stat-card"><div className="stat-label">NHIMA employee</div><div className="stat-value">{fmtK(totals.nhima)}</div></div>
+        <div className="stat-card"><div className="stat-label">NAPSA employer</div><div className="stat-value">{fmtK(totals.napsaEmployer)}</div></div>
+        <div className="stat-card"><div className="stat-label">NHIMA employer</div><div className="stat-value">{fmtK(totals.nhimaEmployer)}</div></div>
         <div className="stat-card"><div className="stat-label">PAYE</div><div className="stat-value">{fmtK(totals.paye)}</div></div>
         <div className="stat-card"><div className="stat-label">Loan repayments</div><div className="stat-value">{fmtK(totals.loans)}</div></div>
         <div className="stat-card"><div className="stat-label">Custom deductions</div><div className="stat-value">{fmtK(totals.customDeductions)}</div></div>

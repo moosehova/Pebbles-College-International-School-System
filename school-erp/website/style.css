@@ -404,3 +404,266 @@ img{height:auto}
 .top-contact.parent-portal-link:hover{text-decoration:underline}
 .mobile-nav .mobile-parent-portal{color:#123d78;font-weight:800}
 @media(max-width:480px){.top-contact.parent-portal-link{padding-left:0;border-left:0}}
+
+
+/* ── 2027/2028 enrolment campaign, News & Events and OSHC art direction ── */
+.hero-enrolment,
+.hero-news,
+.hero-oshc {
+  position: relative;
+  isolation: isolate;
+  background: var(--navy);
+  color: #fff;
+}
+.hero-enrolment .hero-img,
+.hero-news .hero-img,
+.hero-oshc .hero-img {
+  z-index: 0;
+}
+.hero-enrolment:before,
+.hero-news:before,
+.hero-oshc:before {
+  z-index: 1;
+  background: linear-gradient(90deg,
+    rgba(9,43,89,1) 0%,
+    rgba(9,43,89,.98) 30%,
+    rgba(9,43,89,.87) 43%,
+    rgba(9,43,89,.42) 61%,
+    rgba(9,43,89,.06) 82%);
+}
+.hero-enrolment .hero-inner,
+.hero-news .hero-inner,
+.hero-oshc .hero-inner {
+  z-index: 2;
+}
+.hero-enrolment .eyebrow,
+.hero-news .eyebrow,
+.hero-oshc .eyebrow {
+  color: var(--yellow);
+}
+.hero-enrolment h1,
+.hero-news h1,
+.hero-oshc h1 {
+  color: #fff;
+  max-width: 650px;
+}
+.hero-enrolment h1 em,
+.hero-news h1 em,
+.hero-oshc h1 em {
+  color: var(--yellow);
+}
+.hero-enrolment .intro,
+.hero-news .intro,
+.hero-oshc .intro {
+  color: rgba(255,255,255,.88);
+  max-width: 580px;
+}
+.hero-enrolment .hero-actions .button,
+.hero-news .hero-actions .button,
+.hero-oshc .hero-actions .button {
+  border-radius: 6px;
+  background: var(--yellow);
+  color: var(--navy);
+  box-shadow: 0 8px 22px rgba(0,0,0,.16);
+}
+.hero-enrolment .hero-actions .button:hover,
+.hero-news .hero-actions .button:hover,
+.hero-oshc .hero-actions .button:hover {
+  background: #ffda55;
+  color: var(--navy);
+}
+.hero-enrolment .hero-actions .button-secondary,
+.hero-news .hero-actions .button-secondary,
+.hero-oshc .hero-actions .button-secondary {
+  background: rgba(9,43,89,.44);
+  color: #fff;
+  border: 1px solid rgba(255,255,255,.72);
+  box-shadow: none;
+}
+.hero-enrolment .hero-actions .button-secondary:hover,
+.hero-news .hero-actions .button-secondary:hover,
+.hero-oshc .hero-actions .button-secondary:hover {
+  background: rgba(255,255,255,.14);
+  color: #fff;
+}
+.hero-enrolment .hero-highlights,
+.hero-news .hero-highlights,
+.hero-oshc .hero-highlights {
+  color: #fff;
+}
+.hero-enrolment .hero-highlights span,
+.hero-news .hero-highlights span,
+.hero-oshc .hero-highlights span {
+  border-color: rgba(255,255,255,.28);
+}
+.hero-enrolment .hero-img img,
+.hero-news .hero-img img,
+.hero-oshc .hero-img img {
+  object-position: center 30%;
+}
+.hero-enrolment:after,
+.hero-news:after,
+.hero-oshc:after {
+  opacity: .12;
+  filter: brightness(0) invert(1);
+}
+
+.enrolment-promo {
+  position: relative;
+  padding: 34px 0;
+  overflow: hidden;
+  background: linear-gradient(112deg, #092b59 0%, #123d78 68%, #174b88 100%);
+  border-bottom: 5px solid var(--yellow);
+}
+.enrolment-promo:after {
+  content: "";
+  position: absolute;
+  right: -60px;
+  top: -115px;
+  width: 270px;
+  height: 270px;
+  border: 34px solid rgba(244,198,41,.16);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.enrolment-promo-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+}
+.enrolment-promo .eyebrow { color: var(--yellow); }
+.enrolment-promo h2 {
+  margin: 8px 0 5px;
+  color: #fff;
+  font-size: clamp(27px,3.2vw,40px);
+  letter-spacing: -1.3px;
+}
+.enrolment-promo p {
+  max-width: 690px;
+  margin: 0;
+  color: rgba(255,255,255,.78);
+  font-size: 13px;
+}
+.enrolment-promo .button {
+  flex: 0 0 auto;
+  min-height: 48px;
+  padding: 15px 24px;
+  border-radius: 6px;
+  background: var(--yellow);
+  color: var(--navy);
+}
+.enrolment-promo .button:hover { background: #ffda55; }
+
+.news-story-cards .card {
+  border-radius: 13px;
+  box-shadow: 0 14px 34px rgba(9,43,89,.07);
+  transition: transform .2s ease, box-shadow .2s ease;
+}
+.news-story-cards .card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 20px 42px rgba(9,43,89,.13);
+}
+.news-story-cards .card img {
+  height: 225px;
+  object-position: center;
+}
+.news-story-cards .cardbody { padding: 22px 23px 25px; }
+.news-story-cards .kicker { color: var(--blue); }
+.news-story-cards .card h3 { letter-spacing: -.45px; }
+.news-contact-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: clamp(24px,4vw,42px);
+  border-radius: 16px;
+  border: 1px solid #dce5f0;
+  background: linear-gradient(110deg,#fff 0%,#f2f6fb 100%);
+  box-shadow: 0 12px 30px rgba(9,43,89,.05);
+}
+.news-contact-callout h2 { margin-bottom: 8px; }
+.news-contact-callout .copy { max-width: 720px; }
+.news-contact-callout .button { flex: 0 0 auto; border-radius: 6px; }
+
+.hero-oshc .hero-img { inset: 0 0 0 43%; }
+.hero-oshc:before {
+  background: linear-gradient(90deg,#092b59 0%,#092b59 33%,rgba(9,43,89,.9) 46%,rgba(9,43,89,.35) 66%,rgba(9,43,89,0) 84%);
+}
+.hero-oshc .hero-inner { padding-top: 76px; padding-bottom: 76px; }
+.hero-oshc h1 { max-width: 620px; font-size: clamp(44px,5.2vw,70px); }
+.hero-oshc h1 em { display: block; }
+.hero-oshc .intro { max-width: 545px; }
+.hero-oshc .hero-actions { margin-top: 26px; }
+.oshc-benefits .value {
+  position: relative;
+  padding: 27px 25px 25px;
+  border: 1px solid #dce5f0;
+  border-top: 4px solid var(--yellow);
+  border-radius: 11px;
+  box-shadow: 0 10px 26px rgba(9,43,89,.045);
+}
+.oshc-benefits .value b {
+  color: var(--navy);
+  font-size: 16px;
+}
+.oshc-benefits .value p { font-size: 13px; line-height: 1.75; }
+.oshc-cta {
+  background: linear-gradient(120deg,#092b59,#123d78);
+  border-top: 4px solid var(--yellow);
+}
+.oshc-cta .eyebrow { color: var(--yellow); }
+.oshc-cta h2 { color: #fff; }
+.oshc-cta p { color: rgba(255,255,255,.78); }
+.oshc-cta .button { background: var(--yellow); color: var(--navy); border-radius: 6px; }
+.oshc-cta .button:hover { background: #ffda55; color: var(--navy); }
+
+@media(max-width:820px) {
+  .hero-enrolment .hero-img,
+  .hero-news .hero-img,
+  .hero-oshc .hero-img {
+    inset: 0 0 auto 0;
+    height: clamp(285px,70vw,430px);
+  }
+  .hero-enrolment:before,
+  .hero-news:before,
+  .hero-oshc:before {
+    background: linear-gradient(180deg,
+      rgba(9,43,89,.02) 0%,
+      rgba(9,43,89,.10) 27%,
+      rgba(9,43,89,.78) 51%,
+      #092b59 73%);
+  }
+  .hero-enrolment .hero-inner,
+  .hero-news .hero-inner,
+  .hero-oshc .hero-inner {
+    padding: clamp(265px,67vw,390px) 0 36px;
+  }
+  .hero-enrolment h1,
+  .hero-news h1,
+  .hero-oshc h1 {
+    font-size: clamp(38px,9vw,53px);
+    letter-spacing: -2px;
+  }
+  .hero-enrolment .intro,
+  .hero-news .intro,
+  .hero-oshc .intro { color: rgba(255,255,255,.9); }
+  .hero-enrolment .hero-highlights span,
+  .hero-news .hero-highlights span,
+  .hero-oshc .hero-highlights span { border-color: rgba(255,255,255,.22); }
+  .enrolment-promo-inner,
+  .news-contact-callout { align-items: flex-start; flex-direction: column; }
+  .enrolment-promo .button,
+  .news-contact-callout .button { width: 100%; justify-content: center; }
+  .hero-oshc .hero-inner { padding-top: clamp(265px,67vw,390px); }
+}
+@media(max-width:480px) {
+  .hero-enrolment .hero-highlights,
+  .hero-news .hero-highlights,
+  .hero-oshc .hero-highlights { color: #fff; }
+  .news-story-cards .card img { height: 205px; }
+  .enrolment-promo { padding: 28px 0; }
+  .enrolment-promo p { font-size: 12px; }
+}

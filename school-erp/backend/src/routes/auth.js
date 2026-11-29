@@ -61,7 +61,10 @@ router.post('/login', [
                  LOWER(p.email) = LOWER(u.email)
                  AND (
                    p.user_id IS NULL
-                   OR NOT EXISTS (SELECT 1 FROM users linked_user WHERE linked_user.id = p.user_id)
+                   OR NOT EXISTS (
+                     SELECT 1 FROM users linked_user
+                     WHERE linked_user.id = p.user_id AND linked_user.is_active = true
+                   )
                  )
                )
              )
@@ -112,7 +115,10 @@ router.post('/login', [
          WHERE p.school_id = $2 AND LOWER(p.email) = LOWER($3)
            AND (
              p.user_id IS NULL
-             OR NOT EXISTS (SELECT 1 FROM users linked_user WHERE linked_user.id = p.user_id)
+             OR NOT EXISTS (
+                     SELECT 1 FROM users linked_user
+                     WHERE linked_user.id = p.user_id AND linked_user.is_active = true
+                   )
            )`,
         [user.id, user.school_id, user.email]
       );

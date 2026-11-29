@@ -88,6 +88,9 @@ jobs:
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/school_erp_test
+      # Local-only signing key for Supertest login tokens. Never reused in any
+      # preview, staging or production deployment.
+      JWT_SECRET: payroll-ci-only-signing-key-not-for-deployment-2026
 
     steps:
       - name: Checkout

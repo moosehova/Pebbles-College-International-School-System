@@ -3,7 +3,7 @@
 -- future-year settings through the Payroll Rates panel without a code deployment.
 
 ALTER TABLE payroll_statutory_config
-  ADD COLUMN IF NOT EXISTS napsa_earnings_ceiling DECIMAL(10,2) NOT NULL DEFAULT 37236.00,
+  ADD COLUMN IF NOT EXISTS napsa_earnings_ceiling DECIMAL(10,2),
   ADD COLUMN IF NOT EXISTS nhima_basis VARCHAR(10) NOT NULL DEFAULT 'BASIC',
   ADD COLUMN IF NOT EXISTS sdl_rate DECIMAL(5,4) NOT NULL DEFAULT 0.0050,
   ADD COLUMN IF NOT EXISTS effective_from DATE,
@@ -54,8 +54,11 @@ SET effective_from = COALESCE(effective_from, make_date(year, 1, 1)),
       napsa_earnings_ceiling,
       CASE WHEN COALESCE(napsa_rate, 0) > 0
         THEN napsa_ceiling / napsa_rate ELSE 37236.00 END
-    )
-WHERE year <= 2026;
+    );
+
+ALTER TABLE payroll_statutory_config
+  ALTER COLUMN napsa_earnings_ceiling SET DEFAULT 37236.00,
+  ALTER COLUMN napsa_earnings_ceiling SET NOT NULL;
 
 -- Seed the 2026 statutory configuration without replacing any values already
 -- customised by a school administrator.

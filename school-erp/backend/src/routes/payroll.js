@@ -689,6 +689,8 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
              COALESCE(sc.fee_basis, 'FLAT') AS fee_basis,
              COALESCE(sc.contract_fee_amount, 0)::NUMERIC AS contract_default_fee,
              COALESCE(sc.hourly_rate, 0)::NUMERIC AS contract_default_hourly_rate,
+             COALESCE(sc.unit_label, 'unit') AS contract_unit_label,
+             COALESCE(sc.unit_rate, 0)::NUMERIC AS contract_default_unit_rate,
              COALESCE(sc.paye_enabled, TRUE) AS contract_paye_enabled,
              COALESCE(sc.napsa_enabled, TRUE) AS contract_napsa_enabled,
              COALESCE(sc.nhima_enabled, TRUE) AS contract_nhima_enabled,
@@ -737,9 +739,13 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
                  COALESCE(v.leave_pay,0) AS leave_pay,
                  COALESCE(v.fees,0) AS fees,
                  COALESCE(v.other_taxable_emoluments,0) AS other_taxable_emoluments,
+                 COALESCE(v.gratuity,0) AS gratuity,
+                 COALESCE(v.gratuity_accrual,0) AS gratuity_accrual,
                  COALESCE(NULLIF(v.contract_fee_amount,0), sc.contract_fee_amount, 0) AS contract_fee_amount,
                  COALESCE(v.contract_hours,0) AS contract_hours,
                  COALESCE(NULLIF(v.contract_hourly_rate,0), sc.hourly_rate, 0) AS contract_hourly_rate,
+                 COALESCE(v.contract_units,0) AS contract_units,
+                 COALESCE(NULLIF(v.contract_unit_rate,0), sc.unit_rate, 0) AS contract_unit_rate,
                  COALESCE(v.contract_reimbursements,0) AS contract_reimbursements,
                  COALESCE(NULLIF(v.stipend_amount,0), sc.contract_fee_amount, 0) AS stipend_amount,
                  v.wht_tax_point_date,
@@ -772,9 +778,14 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       const customDeduction = parseFloat(variable.custom_deduction || 0);
       const contractFee = staff.fee_basis === 'HOURLY'
         ? Number(variable.contract_hours || 0) * Number(variable.contract_hourly_rate || staff.contract_default_hourly_rate || 0)
-        : Number(variable.contract_fee_amount || staff.contract_default_fee || 0);
+        : staff.fee_basis === 'UNIT'
+          ? Number(variable.contract_units || 0) * Number(variable.contract_unit_rate || staff.contract_default_unit_rate || 0)
+          : Number(variable.contract_fee_amount || staff.contract_default_fee || 0);
       const contractHours = Number(variable.contract_hours || 0);
       const contractHourlyRate = Number(variable.contract_hourly_rate || staff.contract_default_hourly_rate || 0);
+      const contractUnits = Number(variable.contract_units || 0);
+      const contractUnitRate = Number(variable.contract_unit_rate || staff.contract_default_unit_rate || 0);
+      const contractUnitLabel = String(staff.contract_unit_label || 'unit');
       const contractReimbursements = Number(variable.contract_reimbursements || 0);
       const stipendAmount = Number(variable.stipend_amount || staff.contract_default_fee || 0);
 
@@ -782,6 +793,10 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       let housing = 0;
       let transp = 0;
       let resp = 0;
+      let lunch = 0;
+      let busCare = 0;
+      let gratuity = 0;
+      let gratuityAccrual = Number(variable.gratuity_accrual || 0);
       let allowances = 0;
       let bonus = 0;
       let overtime = 0;
@@ -799,6 +814,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         leave_pay: parseFloat(variable.leave_pay || 0),
         fees: parseFloat(variable.fees || 0),
         other_taxable_emoluments: parseFloat(variable.other_taxable_emoluments || 0),
+        gratuity: parseFloat(variable.gratuity || 0),
       };
 
       if (contractType === 'CONTRACTOR') {
@@ -813,19 +829,25 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         housing = parseFloat(staff.housing_allowance || 0);
         transp = parseFloat(staff.transport_allowance || 0);
         resp = parseFloat(staff.responsibility_allowance || 0);
+        lunch = parseFloat(staff.lunch_allowance || 0);
+        busCare = parseFloat(staff.children_bus_care_allowance || 0);
+        gratuity = customEarnings.gratuity;
         bonus = customEarnings.bonus;
         overtime = customEarnings.overtime;
         commission = customEarnings.commission;
         leavePay = customEarnings.leave_pay;
         fees = customEarnings.fees;
         otherTaxable = customEarnings.other_taxable_emoluments;
-        allowances = housing + transp + resp;
-        variableEarningsTotal = Number((bonus + overtime + commission + leavePay + fees + otherTaxable).toFixed(2));
+        allowances = housing + transp + resp + lunch + busCare;
+        variableEarningsTotal = Number((bonus + overtime + commission + leavePay + fees + otherTaxable + gratuity).toFixed(2));
         gross = calculateChargeableGross({
           basic_salary: basic,
           housing_allowance: housing,
           transport_allowance: transp,
           responsibility_allowance: resp,
+          lunch_allowance: lunch,
+          children_bus_care_allowance: busCare,
+          gratuity,
           bonus, overtime, commission, leave_pay: leavePay, fees,
           other_taxable_emoluments: otherTaxable,
         });
@@ -863,6 +885,8 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         effectiveFrom: staff.contract_effective_from,
         effectiveTo: staff.contract_effective_to,
         feeBasis: staff.fee_basis || 'FLAT',
+        unitLabel: contractUnitLabel,
+        unitRate: contractUnitRate,
         payeEnabled,
         napsaEnabled,
         nhimaEnabled,
@@ -885,6 +909,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         napsaEnabled,
         nhimaEnabled,
         whtRate,
+        employerGratuityAccrual: gratuityAccrual,
       });
 
       const itemRes = await client.query(`
@@ -898,10 +923,13 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            employer_sdl, total_employee_deductions, total_employer_statutory, total_cost_to_company,
            contract_type, salary_structure_code, contract_fee_amount, contract_hours,
            contract_hourly_rate, contract_reimbursements, stipend_amount,
-           paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, wht_tax_point_date, contract_snapshot)
+           paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, wht_tax_point_date, contract_snapshot,
+           lunch_allowance, children_bus_care_allowance, gratuity, gratuity_accrual,
+           contract_units, contract_unit_rate, contract_unit_label)
         VALUES (
           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
-          $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42::jsonb
+          $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42::jsonb,
+          $43,$44,$45,$46,$47,$48,$49
         )
         RETURNING *
       `, [
@@ -920,6 +948,8 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         payeEnabled, napsaEnabled, nhimaEnabled, whtRate, calc.withholding_tax,
         variable.wht_tax_point_date || null,
         JSON.stringify(contractSnapshot),
+        lunch, busCare, gratuity, gratuityAccrual,
+        contractUnits, contractUnitRate, contractUnitLabel,
       ]);
       items.push(itemRes.rows[0]);
     }
@@ -935,6 +965,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       total_loans:        items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0).toFixed(2),
       total_other_deductions: items.reduce((s,i)=>s+parseFloat(i.other_deductions||0),0).toFixed(2),
       total_withholding_tax: items.reduce((s,i)=>s+parseFloat(i.withholding_tax||0),0).toFixed(2),
+      total_gratuity_accrual: items.reduce((s,i)=>s+parseFloat(i.gratuity_accrual||0),0).toFixed(2),
       contractor_count: items.filter(i=>i.contract_type === 'CONTRACTOR').length,
       stipend_count: items.filter(i=>i.contract_type === 'STIPEND').length,
       total_employer_sdl: items.reduce((s,i)=>s+parseFloat(i.employer_sdl||0),0).toFixed(2),

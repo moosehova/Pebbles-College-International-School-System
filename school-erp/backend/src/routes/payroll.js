@@ -1571,19 +1571,21 @@ router.post('/:id/reverse', requirePermission('payroll.manage'), async (req, res
 
 // Register columns: key from item row, header label, width fraction, alignment
 const REG_COLS = [
-  { key: 'staff_number',          hdr: 'EMP NO',    w: 0.06, align: 'left' },
-  { key: 'staff_name',            hdr: 'NAME',       w: 0.12, align: 'left', bold: true },
-  { key: 'basic_salary',          hdr: 'BASIC',      w: 0.07, align: 'right' },
-  { key: 'allowances',            hdr: 'ALLOW.',     w: 0.06, align: 'right' },
-  { key: 'variable_earnings_total',hdr: 'VARIABLE',  w: 0.08, align: 'right' },
-  { key: 'gross_salary',          hdr: 'GROSS',      w: 0.08, align: 'right', bold: true },
-  { key: 'napsa_employee',        hdr: 'NAPSA',      w: 0.06, align: 'right' },
-  { key: 'nhima_employee',        hdr: 'NHIMA',      w: 0.05, align: 'right' },
-  { key: 'paye_tax',              hdr: 'PAYE',       w: 0.06, align: 'right' },
-  { key: 'loan_deduction',        hdr: 'LOANS',      w: 0.06, align: 'right' },
-  { key: 'other_deductions',      hdr: 'OTHER',      w: 0.05, align: 'right' },
-  { key: '_total_ded',            hdr: 'TOTAL DED.', w: 0.10, align: 'right', bold: true },
-  { key: 'net_salary',            hdr: 'NET PAY',    w: 0.15, align: 'right', bold: true },
+  { key: 'staff_number',           hdr: 'EMP NO',  w: 0.05, align: 'left' },
+  { key: 'contract_type',          hdr: 'TYPE',    w: 0.06, align: 'left' },
+  { key: 'staff_name',             hdr: 'NAME',    w: 0.105, align: 'left', bold: true },
+  { key: 'basic_salary',           hdr: 'BASIC',   w: 0.06, align: 'right' },
+  { key: 'allowances',             hdr: 'ALLOW.',  w: 0.05, align: 'right' },
+  { key: 'variable_earnings_total',hdr: 'VARIABLE',w: 0.06, align: 'right' },
+  { key: 'gross_salary',           hdr: 'GROSS',   w: 0.07, align: 'right', bold: true },
+  { key: 'napsa_employee',         hdr: 'NAPSA',   w: 0.05, align: 'right' },
+  { key: 'nhima_employee',         hdr: 'NHIMA',   w: 0.045, align: 'right' },
+  { key: 'paye_tax',               hdr: 'PAYE',    w: 0.05, align: 'right' },
+  { key: 'withholding_tax',        hdr: 'WHT',     w: 0.05, align: 'right' },
+  { key: 'loan_deduction',         hdr: 'LOANS',   w: 0.05, align: 'right' },
+  { key: 'other_deductions',       hdr: 'OTHER',   w: 0.05, align: 'right' },
+  { key: '_total_ded',             hdr: 'TOTAL DED.', w: 0.11, align: 'right', bold: true },
+  { key: 'net_salary',             hdr: 'NET PAY', w: 0.14, align: 'right', bold: true },
 ];
 
 const fmtAmt = (n) => {
@@ -1675,7 +1677,7 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
 
       const pw = doc.page.width;
       const cw = pw - MX * 2;
-      const totalDed = ['napsa_employee','nhima_employee','paye_tax','loan_deduction','other_deductions']
+      const totalDed = ['napsa_employee','nhima_employee','paye_tax','withholding_tax','loan_deduction','other_deductions']
         .reduce((s,k) => s + parseFloat(item[k]||0), 0);
       const rowData  = { ...item, _total_ded: totalDed };
 
@@ -1711,18 +1713,19 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
         napsa_employee:   items.reduce((s,i)=>s+parseFloat(i.napsa_employee||0),0),
         nhima_employee:   items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0),
         paye_tax:         items.reduce((s,i)=>s+parseFloat(i.paye_tax||0),0),
+        withholding_tax:  items.reduce((s,i)=>s+parseFloat(i.withholding_tax||0),0),
         loan_deduction:   items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0),
         other_deductions: items.reduce((s,i)=>s+parseFloat(i.other_deductions||0),0),
         net_salary:       items.reduce((s,i)=>s+parseFloat(i.net_salary||0),0),
       };
       totals._total_ded = totals.napsa_employee + totals.nhima_employee + totals.paye_tax
-                        + totals.loan_deduction + totals.other_deductions;
+                        + totals.withholding_tax + totals.loan_deduction + totals.other_deductions;
 
       doc.rect(MX, y, cw, 22).fill(BRAND.blue);
       let tx = MX;
       for (const col of REG_COLS) {
         const colPx = Math.floor(cw * col.w);
-        const val = col.key === 'staff_number' ? `${items.length} employees`
+        const val = col.key === 'staff_number' ? `${items.length} payees`
                   : col.key === 'staff_name'   ? 'TOTALS'
                   : fmtAmt(totals[col.key]);
         doc.font(FONT_BOLD).fontSize(7.5).fillColor('#FFFFFF')
@@ -1816,11 +1819,11 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
 
     const monthName = MONTH_NAMES[(run.month || 1) - 1];
     const headers = [
-      'Staff No','Surname','First Name','Position','Department',
+      'Staff No','Contract Type','Surname','First Name','Position','Department',
       'Basic Pay','Fixed Allowances','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
       'NAPSA (Employee)','NAPSA (Employer)',
       'NHIMA (Employee)','NHIMA (Employer)','SDL (Employer)',
-      'PAYE','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
+      'PAYE','Withholding Tax','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
       'Employer Statutory Total','Employer Cost (CTC)',
       'Bank','Account','Insufficient Pay',
     ];
@@ -1829,18 +1832,18 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
     const fmtNum = (n) => (parseFloat(n)||0).toFixed(2);
 
     const dataRows = itemsRes.rows.map(item => {
-      const totalDed = [item.napsa_employee, item.nhima_employee, item.paye_tax,
+      const totalDed = [item.napsa_employee, item.nhima_employee, item.paye_tax, item.withholding_tax,
                         item.loan_deduction, item.other_deductions]
         .reduce((s,v) => s + (parseFloat(v)||0), 0);
       return [
-        item.staff_number, item.last_name, item.first_name, item.position, item.department,
+        item.staff_number, item.contract_type, item.last_name, item.first_name, item.position, item.department,
         fmtNum(item.basic_salary), fmtNum(item.allowances),
         fmtNum(item.bonus), fmtNum(item.overtime), fmtNum(item.commission),
         fmtNum(item.leave_pay), fmtNum(item.fees), fmtNum(item.other_taxable_emoluments),
         fmtNum(item.variable_earnings_total), fmtNum(item.gross_salary),
         fmtNum(item.napsa_employee), fmtNum(item.napsa_employer),
         fmtNum(item.nhima_employee), fmtNum(item.nhima_employer), fmtNum(item.employer_sdl),
-        fmtNum(item.paye_tax),
+        fmtNum(item.paye_tax), fmtNum(item.withholding_tax),
         fmtNum(item.loan_deduction), fmtNum(item.other_deductions), fmtNum(item.total_employee_deductions ?? totalDed),
         fmtNum(item.net_salary),
         fmtNum(item.total_employer_statutory), fmtNum(item.total_cost_to_company),

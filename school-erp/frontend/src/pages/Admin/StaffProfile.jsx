@@ -453,9 +453,9 @@ export default function StaffProfile() {
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Employment status</label>
                   <select className="form-control" value={employmentForm.employment_status} onChange={e => setEmploymentForm(v => ({ ...v, employment_status: e.target.value }))}>
-                    <option value="PENDING">Pending commencement</option>
-                    <option value="ACTIVE">Active</option>
-                    <option value="NOTICE">Notice period</option>
+                    <option value="PENDING" disabled={Boolean(staff.last_working_date && staff.employment_status !== 'NOTICE')}>Pending commencement</option>
+                    <option value="ACTIVE" disabled={Boolean(staff.last_working_date && staff.employment_status !== 'NOTICE')}>Active</option>
+                    <option value="NOTICE" disabled={staff.employment_status === 'SEPARATED'}>Notice period</option>
                     <option value="SEPARATED">Separated</option>
                   </select>
                 </div>

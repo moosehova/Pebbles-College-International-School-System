@@ -263,6 +263,7 @@ function AllRoutes() {
         <Route path="students" element={<Students />} />
         <Route path="students/:id" element={<StudentProfile />} />
         <Route path="notices" element={<Notices />} />
+        <Route path="website-inbox" element={<WebsiteInbox />} />
       </Route>
 
       {/* Driver */}

@@ -76,7 +76,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, nrc_number, bank_account, bank_name, email, photo_url, portal_role } = req.body;
+    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance, nrc_number, ssn_number, nhima_number, tpin, bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, email, photo_url, portal_role } = req.body;
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
@@ -129,8 +129,29 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
       }
     }
 
-    const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,nrc_number,bank_account,bank_name,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
-      [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, photo_url||null]);
+    const result = await client.query(`
+      INSERT INTO staff (
+        user_id, school_id, staff_number, first_name, last_name, gender, date_of_birth,
+        phone, address, department, position, employment_date, employment_type,
+        basic_salary, housing_allowance, transport_allowance, responsibility_allowance,
+        lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
+        nrc_number, ssn_number, nhima_number, tpin,
+        bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code, photo_url
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+        $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30
+      ) RETURNING *
+    `, [
+      user_id, req.user.school_id, staff_number, first_name, last_name, gender,
+      date_of_birth || null, phone, address, department, position,
+      employment_date || null, employment_type || 'permanent',
+      basic_salary || 0, housing_allowance || 0, transport_allowance || 0,
+      responsibility_allowance || 0, lunch_allowance || 0,
+      children_bus_care_allowance || 0, gratuity_opening_balance || 0,
+      nrc_number || null, ssn_number || null, nhima_number || null, tpin || null,
+      bank_name || null, bank_account || null, bank_branch || null,
+      bank_branch_code || null, bank_sort_code || null, photo_url || null,
+    ]);
     await client.query('COMMIT');
 
     // Send invite outside the transaction — mailer failure must not block account creation
@@ -646,16 +667,33 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
 
 router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
   try {
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, nrc_number, bank_account, bank_name, is_active, photo_url } = req.body;
+    const {
+      first_name, last_name, gender, date_of_birth, phone, address, department, position,
+      employment_date, employment_type, basic_salary, housing_allowance, transport_allowance,
+      responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
+      nrc_number, ssn_number, nhima_number, tpin,
+      bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, is_active, photo_url,
+    } = req.body;
     const result = await pool.query(
       `UPDATE staff SET
         first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, phone=$5, address=$6,
         department=$7, position=$8, employment_date=$9, employment_type=$10,
         basic_salary=$11, housing_allowance=$12, transport_allowance=$13, responsibility_allowance=$14,
-        nrc_number=$15, bank_account=$16, bank_name=$17,
-        is_active=$18, photo_url=COALESCE($19,photo_url)
-       WHERE id=$20 AND school_id=$21 RETURNING *`,
-      [first_name, last_name, gender||null, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, is_active, photo_url, req.params.id, req.user.school_id]);
+        lunch_allowance=$15, children_bus_care_allowance=$16, gratuity_opening_balance=$17,
+        nrc_number=$18, ssn_number=$19, nhima_number=$20, tpin=$21,
+        bank_account=$22, bank_name=$23, bank_branch=$24, bank_branch_code=$25, bank_sort_code=$26,
+        is_active=$27, photo_url=COALESCE($28,photo_url)
+       WHERE id=$29 AND school_id=$30 RETURNING *`,
+      [
+        first_name, last_name, gender || null, date_of_birth || null, phone, address,
+        department, position, employment_date || null, employment_type || 'permanent',
+        basic_salary || 0, housing_allowance || 0, transport_allowance || 0,
+        responsibility_allowance || 0, lunch_allowance || 0, children_bus_care_allowance || 0,
+        gratuity_opening_balance || 0, nrc_number || null, ssn_number || null,
+        nhima_number || null, tpin || null, bank_account || null, bank_name || null,
+        bank_branch || null, bank_branch_code || null, bank_sort_code || null,
+        is_active, photo_url, req.params.id, req.user.school_id,
+      ]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }

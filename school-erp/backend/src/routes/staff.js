@@ -439,7 +439,7 @@ router.post('/:id/invite', authorize('admin','super_admin'), async (req, res) =>
 router.get('/:id/contract', authorize('admin', 'super_admin'), async (req, res) => {
   try {
     const staffCheck = await pool.query(
-      'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
+      'SELECT id, employment_date FROM staff WHERE id=$1 AND school_id=$2',
       [req.params.id, req.user.school_id]
     );
     if (!staffCheck.rows[0]) return res.status(404).json({ error: 'Staff not found.' });
@@ -460,7 +460,11 @@ router.get('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
       ),
     ]);
 
-    res.json({ contract: contractRes.rows[0] || null, salary_structures: structuresRes.rows });
+    res.json({
+      contract: contractRes.rows[0] || null,
+      employment_date: staffCheck.rows[0].employment_date,
+      salary_structures: structuresRes.rows,
+    });
   } catch (err) {
     console.error('[staff contract GET]', err.message);
     res.status(500).json({ error: 'Unable to load staff contract.' });
@@ -561,7 +565,7 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     return res.status(400).json({ error: 'Record the exemption certificate/reference when a WHT-subject service is configured at 0%.' });
   }
 
-  const effectiveFrom = body.effective_from || schoolToday();
+  let effectiveFrom = body.effective_from || null;
   const effectiveTo = body.effective_to || null;
   const isValidDateOnly = value => (
     typeof value === 'string'
@@ -569,11 +573,8 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))
     && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
   );
-  if (!isValidDateOnly(effectiveFrom) || (effectiveTo && !isValidDateOnly(effectiveTo))) {
+  if ((effectiveFrom && !isValidDateOnly(effectiveFrom)) || (effectiveTo && !isValidDateOnly(effectiveTo))) {
     return res.status(400).json({ error: 'Enter valid contract start and end dates.' });
-  }
-  if (effectiveTo && effectiveTo < effectiveFrom) {
-    return res.status(400).json({ error: 'The contract end date cannot be earlier than its start date.' });
   }
   const contractFeeAmount = Number(body.contract_fee_amount || 0);
   const hourlyRate = Number(body.hourly_rate || 0);
@@ -594,13 +595,35 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     inTransaction = true;
 
     const staffCheck = await client.query(
-      'SELECT id FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      'SELECT id, employment_date FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
       [req.params.id, req.user.school_id]
     );
     if (!staffCheck.rows[0]) {
       await client.query('ROLLBACK');
       inTransaction = false;
       return res.status(404).json({ error: 'Staff not found.' });
+    }
+
+    // A first contract defaults to the employee's recorded hire date, never
+    // the day the classification form happens to be completed.
+    if (!effectiveFrom && staffCheck.rows[0].employment_date) {
+      const employmentDate = staffCheck.rows[0].employment_date;
+      effectiveFrom = employmentDate instanceof Date
+        ? employmentDate.toISOString().slice(0, 10)
+        : String(employmentDate).slice(0, 10);
+    }
+    if (!effectiveFrom) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
+      return res.status(400).json({
+        error: 'Record the employee’s original employment date before saving the first contract classification.',
+        code: 'EMPLOYMENT_DATE_REQUIRED',
+      });
+    }
+    if (effectiveTo && effectiveTo < effectiveFrom) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
+      return res.status(400).json({ error: 'The contract end date cannot be earlier than its start date.' });
     }
 
     const lastApproved = await client.query(`

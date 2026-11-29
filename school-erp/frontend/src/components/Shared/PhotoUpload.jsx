@@ -26,7 +26,7 @@ export default function PhotoUpload({ value, onChange }) {
   return (
     <div className="form-group">
       <label className="form-label">Photo</label>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 photo-upload-row">
         <div style={{ width: 48, height: 48, borderRadius: '50%', overflow: 'hidden', background: '#F1F5F9', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
           {value ? <img src={resolveMediaUrl(value)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User size={20} strokeWidth={1.75} />}
         </div>

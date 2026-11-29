@@ -1,6 +1,9 @@
 const router = require('express').Router();
 const pool = require('../config/database');
 const { sendMail } = require('../utils/mailer');
+const multer = require('multer');
+const path = require('path');
+const { savePrivateFile, readPrivateFile } = require('../utils/storage');
 
 // Public visitor endpoints. They expose no school records or staff-only data.
 const verifyRateMap = new Map();
@@ -14,6 +17,41 @@ function checkRate(map, key, limit, windowMs = 60_000) {
 }
 const enquiryRates = new Map();
 const chatRates = new Map();
+const chatUploadRates = new Map();
+
+const CHAT_FILE_TYPES = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.pdf': 'application/pdf',
+};
+const chatUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const extension = path.extname(file.originalname || '').toLowerCase();
+    if (!CHAT_FILE_TYPES[extension] || file.mimetype !== CHAT_FILE_TYPES[extension]) {
+      return cb(new Error('Upload a JPG, PNG, WEBP, GIF or PDF file.'));
+    }
+    cb(null, true);
+  },
+});
+
+function safeFilename(value) {
+  return path.basename(String(value || 'attachment').replace(/\\/g, '/')).replace(/[\r\n"]/g, '_').slice(0, 180) || 'attachment';
+}
+function sendPrivateAttachment(res, file, filename, contentType) {
+  const safe = safeFilename(filename);
+  res.set({
+    'Cache-Control': 'private, no-store, max-age=0',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Type': contentType || 'application/octet-stream',
+    'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(safe),
+  });
+  return res.send(file);
+}
 
 function requestIp(req) { return req.ip || req.socket?.remoteAddress || 'unknown'; }
 function text(value, max = 4000) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
@@ -150,11 +188,21 @@ router.get('/chat/conversations/:token/messages', async (req, res) => {
     );
     if (!conversation.rows[0]) return res.status(404).json({ error: 'Conversation not found.' });
     const result = await pool.query(
-      'SELECT id,sender_type,sender_name,body,created_at FROM website_chat_messages WHERE conversation_id=$1 ORDER BY created_at ASC LIMIT 100',
+      'SELECT id,sender_type,sender_name,body,attachment_url,attachment_name,attachment_type,attachment_size,created_at FROM website_chat_messages WHERE conversation_id=$1 ORDER BY created_at ASC LIMIT 100',
       [conversation.rows[0].id]
     );
-    res.set('Cache-Control', 'no-store');
-    res.json({ status: conversation.rows[0].status, messages: result.rows });
+    res.set({
+      'Cache-Control': 'private, no-store, no-cache, max-age=0, must-revalidate',
+      Pragma: 'no-cache',
+      Expires: '0',
+    });
+    const messages = result.rows.map(message => ({
+      ...message,
+      attachment_url: message.attachment_url
+        ? '/api/public/chat/conversations/' + encodeURIComponent(token) + '/attachments/' + message.id
+        : null,
+    }));
+    res.json({ status: conversation.rows[0].status, messages });
   } catch (err) {
     console.error('[website chat GET]', err.message);
     res.status(500).json({ error: 'Could not load chat messages.' });
@@ -162,6 +210,64 @@ router.get('/chat/conversations/:token/messages', async (req, res) => {
 });
 
 // POST /api/public/chat/conversations/:token/messages — visitor reply.
+// POST /api/public/chat/conversations/:token/attachments — private visitor upload.
+router.post('/chat/conversations/:token/attachments', (req, res) => {
+  chatUpload.single('file')(req, res, async uploadError => {
+    if (uploadError) return res.status(400).json({ error: uploadError.message || 'Upload failed.' });
+    const token = req.params.token;
+    if (!validToken(token)) return res.status(404).json({ error: 'Conversation not found.' });
+    if (!checkRate(chatUploadRates, requestIp(req), 6, 10 * 60_000)) {
+      return res.status(429).json({ error: 'Please wait before uploading another file.' });
+    }
+    if (!req.file) return res.status(400).json({ error: 'Choose a JPG, PNG, WEBP, GIF or PDF file.' });
+    try {
+      const conversation = await pool.query(
+        'SELECT id,visitor_name,status FROM website_chat_conversations WHERE visitor_token=$1',
+        [token]
+      );
+      const row = conversation.rows[0];
+      if (!row || row.status === 'closed') return res.status(410).json({ error: 'This chat is closed.' });
+      const storageKey = await savePrivateFile(req.file, 'website-chat/' + row.id);
+      const filename = safeFilename(req.file.originalname);
+      const result = await pool.query(
+        "INSERT INTO website_chat_messages (conversation_id,sender_type,sender_name,body,attachment_url,attachment_name,attachment_type,attachment_size) VALUES ($1,'visitor',$2,NULL,$3,$4,$5,$6) RETURNING id,sender_type,sender_name,body,attachment_name,attachment_type,attachment_size,created_at",
+        [row.id, row.visitor_name, storageKey, filename, req.file.mimetype, req.file.size]
+      );
+      await pool.query('UPDATE website_chat_conversations SET last_message_at=NOW(),updated_at=NOW() WHERE id=$1', [row.id]);
+      res.set('Cache-Control', 'no-store');
+      res.status(201).json({
+        ...result.rows[0],
+        attachment_url: '/api/public/chat/conversations/' + encodeURIComponent(token) + '/attachments/' + result.rows[0].id,
+      });
+    } catch (err) {
+      console.error('[website chat attachment POST]', err.message);
+      res.status(500).json({ error: 'We could not upload that file. Please try again.' });
+    }
+  });
+});
+
+// GET /api/public/chat/conversations/:token/attachments/:messageId
+router.get('/chat/conversations/:token/attachments/:messageId', async (req, res) => {
+  const token = req.params.token;
+  if (!validToken(token)) return res.status(404).json({ error: 'Attachment not found.' });
+  try {
+    const result = await pool.query(
+      `SELECT m.attachment_url,m.attachment_name,m.attachment_type,c.id
+       FROM website_chat_messages m
+       JOIN website_chat_conversations c ON c.id=m.conversation_id
+       WHERE c.visitor_token=$1 AND m.id=$2 AND m.attachment_url IS NOT NULL`,
+      [token, req.params.messageId]
+    );
+    const row = result.rows[0];
+    if (!row) return res.status(404).json({ error: 'Attachment not found.' });
+    const file = await readPrivateFile(row.attachment_url);
+    return sendPrivateAttachment(res, file.buffer, row.attachment_name, row.attachment_type || file.contentType);
+  } catch (err) {
+    console.error('[website chat attachment GET]', err.message);
+    res.status(404).json({ error: 'Attachment is no longer available.' });
+  }
+});
+
 router.post('/chat/conversations/:token/messages', async (req, res) => {
   const token = req.params.token;
   if (!validToken(token)) return res.status(404).json({ error: 'Conversation not found.' });

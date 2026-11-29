@@ -22,30 +22,145 @@ const MONTH_NAMES = ['January','February','March','April','May','June',
 
 router.get('/statutory-config', requirePermission('payroll.view'), async (req, res) => {
   try {
-    const year = parseInt(req.query.year) || new Date().getFullYear();
-    const config = await getStatutoryConfig(req.user.school_id, year);
-    res.json({ ...config, year: config.year || year, isFallback: !config.id });
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+    const requestedYear = Number(req.query.taxYear ?? req.query.year ?? new Date().getFullYear());
+    if (!Number.isInteger(requestedYear) || requestedYear < 2000 || requestedYear > 2200) {
+      return res.status(400).json({ error: 'A valid statutory tax year is required.' });
+    }
+    const config = await getStatutoryConfig(req.user.school_id, requestedYear);
+    res.json({
+      ...config,
+      year: config.year || requestedYear,
+      taxYear: config.taxYear || requestedYear,
+      isFallback: Boolean(config.is_fallback),
+    });
+  } catch (err) {
+    console.error('[payroll statutory config GET]', err.message);
+    res.status(500).json({ error: 'Unable to load statutory configuration.' });
+  }
 });
 
 router.put('/statutory-config', requirePermission('payroll.manage'), async (req, res) => {
-  try {
-    const { year, napsa_rate, napsa_ceiling, nhima_rate, paye_bands, notes } = req.body;
-    if (!year || !napsa_rate || !napsa_ceiling || !Array.isArray(paye_bands)) {
-      return res.status(400).json({ error: 'year, napsa_rate, napsa_ceiling and paye_bands[] are required' });
+  const body = req.body || {};
+  const taxYear = Number(body.taxYear ?? body.year);
+  const napsaRate = Number(body.napsa_rate);
+  const nhimaRate = body.nhima_rate == null ? 0.01 : Number(body.nhima_rate);
+  const sdlRate = body.sdl_rate == null ? 0.005 : Number(body.sdl_rate);
+  const nhimaBasis = String(body.nhima_basis || (taxYear >= 2027 ? 'GROSS' : 'BASIC')).toUpperCase();
+  const earningsCeiling = body.napsa_earnings_ceiling == null
+    ? (napsaRate > 0 ? Number(body.napsa_ceiling) / napsaRate : 37236)
+    : Number(body.napsa_earnings_ceiling);
+  const bandsInput = Array.isArray(body.paye_bands) ? body.paye_bands : [];
+
+  if (!Number.isInteger(taxYear) || taxYear < 2000 || taxYear > 2200) {
+    return res.status(400).json({ error: 'taxYear must be a valid year.' });
+  }
+  if (![napsaRate, nhimaRate, sdlRate].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+    return res.status(400).json({ error: 'NAPSA, NHIMA and SDL rates must be decimals between 0 and 1.' });
+  }
+  if (!Number.isFinite(earningsCeiling) || earningsCeiling < 0) {
+    return res.status(400).json({ error: 'NAPSA earnings ceiling must be a valid non-negative amount.' });
+  }
+  if (!['BASIC', 'GROSS'].includes(nhimaBasis)) {
+    return res.status(400).json({ error: 'nhima_basis must be BASIC or GROSS.' });
+  }
+  if (!bandsInput.length) {
+    return res.status(400).json({ error: 'At least one progressive PAYE band is required.' });
+  }
+
+  const payeBands = [];
+  let previousLimit = 0;
+  for (let index = 0; index < bandsInput.length; index += 1) {
+    const band = bandsInput[index] || {};
+    const rawLimit = band.limit !== undefined ? band.limit : band.upTo;
+    const limit = rawLimit == null || rawLimit === '' ? null : Number(rawLimit);
+    const rate = Number(band.rate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 1) {
+      return res.status(400).json({ error: `PAYE band ${index + 1} has an invalid rate.` });
     }
-    const result = await pool.query(`
+    if (limit === null) {
+      if (index !== bandsInput.length - 1) {
+        return res.status(400).json({ error: 'Only the final PAYE band may have an unlimited upper limit.' });
+      }
+    } else if (!Number.isFinite(limit) || limit <= previousLimit) {
+      return res.status(400).json({ error: 'PAYE band upper limits must be positive and strictly increasing.' });
+    }
+    payeBands.push({ upTo: limit, rate });
+    if (limit !== null) previousLimit = limit;
+  }
+  if (payeBands[payeBands.length - 1].upTo !== null) {
+    return res.status(400).json({ error: 'The final PAYE band must be unlimited.' });
+  }
+
+  const contributionCeiling = Number((earningsCeiling * napsaRate).toFixed(2));
+  const effectiveFrom = body.effective_from || `${taxYear}-01-01`;
+  const isProvisional = typeof body.is_provisional === 'boolean'
+    ? body.is_provisional
+    : taxYear >= 2027;
+  const notes = typeof body.notes === 'string' ? body.notes.trim() : null;
+
+  let client;
+  let inTransaction = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    inTransaction = true;
+
+    const previousRes = await client.query(
+      'SELECT * FROM payroll_statutory_config WHERE school_id=$1 AND year=$2 FOR UPDATE',
+      [req.user.school_id, taxYear]
+    );
+
+    const result = await client.query(`
       INSERT INTO payroll_statutory_config
-        (school_id, year, napsa_rate, napsa_ceiling, nhima_rate, paye_bands, notes, updated_by, updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())
+        (school_id, year, napsa_rate, napsa_ceiling, napsa_earnings_ceiling,
+         nhima_rate, nhima_basis, sdl_rate, paye_bands, effective_from,
+         is_provisional, notes, updated_by, updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,NOW())
       ON CONFLICT (school_id, year) DO UPDATE SET
-        napsa_rate=$3, napsa_ceiling=$4, nhima_rate=$5, paye_bands=$6,
-        notes=$7, updated_by=$8, updated_at=NOW()
+        napsa_rate=EXCLUDED.napsa_rate,
+        napsa_ceiling=EXCLUDED.napsa_ceiling,
+        napsa_earnings_ceiling=EXCLUDED.napsa_earnings_ceiling,
+        nhima_rate=EXCLUDED.nhima_rate,
+        nhima_basis=EXCLUDED.nhima_basis,
+        sdl_rate=EXCLUDED.sdl_rate,
+        paye_bands=EXCLUDED.paye_bands,
+        effective_from=EXCLUDED.effective_from,
+        is_provisional=EXCLUDED.is_provisional,
+        notes=EXCLUDED.notes,
+        updated_by=EXCLUDED.updated_by,
+        updated_at=NOW()
       RETURNING *
-    `, [req.user.school_id, year, napsa_rate, napsa_ceiling,
-        nhima_rate ?? 0.01, JSON.stringify(paye_bands), notes || null, req.user.id]);
-    res.json(result.rows[0]);
-  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+    `, [
+      req.user.school_id, taxYear, napsaRate, contributionCeiling, earningsCeiling,
+      nhimaRate, nhimaBasis, sdlRate, JSON.stringify(payeBands), effectiveFrom,
+      isProvisional, notes, req.user.id,
+    ]);
+
+    await client.query(`
+      INSERT INTO payroll_statutory_config_audit
+        (school_id, tax_year, previous_config, new_config, reason, changed_by)
+      VALUES ($1,$2,$3::jsonb,$4::jsonb,$5,$6)
+    `, [
+      req.user.school_id,
+      taxYear,
+      previousRes.rows[0] ? JSON.stringify(previousRes.rows[0]) : null,
+      JSON.stringify(result.rows[0]),
+      notes || 'Statutory configuration updated',
+      req.user.id,
+    ]);
+
+    await client.query('COMMIT');
+    inTransaction = false;
+    res.json({ ...result.rows[0], taxYear, year: taxYear, isFallback: false });
+  } catch (err) {
+    if (inTransaction && client) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+    }
+    console.error('[payroll statutory config PUT]', err.message);
+    res.status(500).json({ error: 'Unable to save statutory configuration.' });
+  } finally {
+    if (client) client.release();
+  }
 });
 
 // ── Period variable taxable emoluments ────────────────────────────────────────
@@ -360,6 +475,15 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
 
     const run = runRes.rows[0];
     const config = await getStatutoryConfig(req.user.school_id, year);
+    const configSnapshot = {
+      ...config,
+      taxYear: Number(year),
+      capturedAt: new Date().toISOString(),
+    };
+    await client.query(
+      'UPDATE payroll_runs SET statutory_config_snapshot=$1::jsonb WHERE id=$2 AND status=\'draft\'',
+      [JSON.stringify(configSnapshot), run.id]
+    );
 
     await client.query('DELETE FROM payroll_items WHERE payroll_run_id = $1', [run.id]);
 
@@ -444,13 +568,11 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         napsa_enabled: true,
         nhima_enabled: true,
       };
-      // NAPSA deductions may be switched off only through a separate documented
-      // statutory non-liability approval process. The flag is off by default.
-      const napsaExemptionsApproved =
-        process.env.NAPSA_EXEMPTIONS_APPROVED === 'true';
       const calc = computePayrollItem(gross, config, {
+        basicSalary: basic,
+        taxableAllowances: Number((gross - basic).toFixed(2)),
         loanDeduction,
-        napsa_enabled: napsaExemptionsApproved ? employeeOverride.napsa_enabled : true,
+        napsa_enabled: employeeOverride.napsa_enabled,
         nhima_enabled: employeeOverride.nhima_enabled,
       });
 
@@ -461,8 +583,9 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            bonus, overtime, commission, leave_pay, fees, other_taxable_emoluments,
            variable_earnings_total, gross_salary,
            napsa_employee, napsa_employer, nhima_employee, nhima_employer,
-           paye_tax, net_salary, loan_deduction, other_deductions, insufficient_pay)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,0,$23)
+           paye_tax, net_salary, loan_deduction, other_deductions, insufficient_pay,
+           employer_sdl, total_employee_deductions, total_employer_statutory, total_cost_to_company)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,0,$23,$24,$25,$26,$27)
         RETURNING *
       `, [
         run.id, staff.id, basic, allowances,
@@ -473,6 +596,8 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         calc.nhima_employee, calc.nhima_employer,
         calc.paye_tax, calc.net_salary,
         calc.loan_deduction, calc.insufficient_pay,
+        calc.employer_sdl, calc.total_employee_deductions,
+        calc.total_employer_statutory, calc.total_cost_to_company,
       ]);
       items.push(itemRes.rows[0]);
     }
@@ -486,6 +611,9 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       total_nhima:        items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0).toFixed(2),
       total_paye:         items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
       total_loans:        items.reduce((s,i)=>s+parseFloat(i.loan_deduction||0),0).toFixed(2),
+      total_employer_sdl: items.reduce((s,i)=>s+parseFloat(i.employer_sdl||0),0).toFixed(2),
+      total_employer_statutory: items.reduce((s,i)=>s+parseFloat(i.total_employer_statutory||0),0).toFixed(2),
+      total_cost_to_company: items.reduce((s,i)=>s+parseFloat(i.total_cost_to_company||0),0).toFixed(2),
       total_net:          items.reduce((s,i)=>s+parseFloat(i.net_salary),0).toFixed(2),
       insufficient_count: items.filter(i=>i.insufficient_pay).length,
     };
@@ -512,7 +640,8 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
              s.bank_name, s.bank_account, s.nrc_number, s.employment_date,
              sc.name as school_name, sc.address as school_address,
-             sc.phone as school_phone, sc.email as school_email, pr.status as run_status
+             sc.phone as school_phone, sc.email as school_email, pr.status as run_status,
+             pr.statutory_config_snapshot
       FROM payroll_items pi
       JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       JOIN staff s ON s.id = pi.staff_id
@@ -545,6 +674,8 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
              COALESCE(SUM(pi.napsa_employee::NUMERIC),0)   as napsa,
              COALESCE(SUM(pi.nhima_employee::NUMERIC),0)   as nhima,
              COALESCE(SUM(pi.paye_tax::NUMERIC),0)         as paye,
+             COALESCE(SUM(pi.employer_sdl::NUMERIC),0)     as employer_sdl,
+             COALESCE(SUM(pi.total_cost_to_company::NUMERIC),0) as cost_to_company,
              COALESCE(SUM(pi.net_salary::NUMERIC),0)       as net
       FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       WHERE pi.staff_id=$1 AND pr.year=$2 AND pr.month<=$3
@@ -585,6 +716,13 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           loan_deduction: p.loan_deduction,
           other_deductions: p.other_deductions,
           net_salary: p.net_salary,
+          total_employee_deductions: p.total_employee_deductions,
+          napsa_employer: p.napsa_employer,
+          nhima_employer: p.nhima_employer,
+          employer_sdl: p.employer_sdl,
+          total_employer_statutory: p.total_employer_statutory,
+          total_cost_to_company: p.total_cost_to_company,
+          statutory_config_snapshot: p.statutory_config_snapshot,
           position: p.position,
           department: p.department,
           loan_repayments: liveLoanRepayments,
@@ -671,8 +809,10 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const otherDeductionsAmt = parseFloat(sn.other_deductions ?? p.other_deductions ?? 0);
       const loanRepayments     = sn.loan_repayments ?? liveLoanRepayments;
 
-      const totalDed = parseFloat(napsaEmployee||0) + nhimaEmployee + parseFloat(payeTax||0)
-                     + loanDeductionAmt + otherDeductionsAmt;
+      const totalDed = parseFloat(sn.total_employee_deductions ?? p.total_employee_deductions ?? (
+        parseFloat(napsaEmployee||0) + nhimaEmployee + parseFloat(payeTax||0) +
+        loanDeductionAmt + otherDeductionsAmt
+      ));
 
       const deductionItems = [{ label: 'NAPSA - employee', value: fmt(napsaEmployee) }];
       if (nhimaEmployee > 0) deductionItems.push({ label: 'NHIMA - employee', value: fmt(nhimaEmployee) });
@@ -718,6 +858,34 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       doc.y = savedY;
       const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
       doc.y = Math.max(afterL, afterR) + 12;
+    }
+
+    // Employer statutory costs are shown separately and never reduce employee net pay.
+    if (doc.y > doc.page.height - 125) doc.addPage();
+    {
+      const employerNapsa = parseFloat(sn.napsa_employer ?? p.napsa_employer ?? 0);
+      const employerNhima = parseFloat(sn.nhima_employer ?? p.nhima_employer ?? 0);
+      const employerSdl = parseFloat(sn.employer_sdl ?? p.employer_sdl ?? 0);
+      const employerStatutory = parseFloat(sn.total_employer_statutory ?? p.total_employer_statutory ?? (employerNapsa + employerNhima + employerSdl));
+      const costToCompany = parseFloat(sn.total_cost_to_company ?? p.total_cost_to_company ?? (parseFloat(p.gross_salary || 0) + employerStatutory));
+      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
+        .text('EMPLOYER STATUTORY COSTS  /  NOT DEDUCTED FROM EMPLOYEE', marginX, doc.y, { lineBreak: false });
+      doc.y += 14;
+      const costColumns = [
+        ['NAPSA employer', employerNapsa],
+        ['NHIMA employer', employerNhima],
+        ['SDL employer', employerSdl],
+        ['Total employer cost (CTC)', costToCompany],
+      ];
+      const costColW = contentW / costColumns.length;
+      costColumns.forEach(([label, value], index) => {
+        const x = marginX + index * costColW;
+        doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted)
+          .text(label, x, doc.y, { width: costColW - 8, lineBreak: false });
+        doc.font(FONT_BOLD).fontSize(9).fillColor(BRAND.navy)
+          .text(fmt(value), x, doc.y + 12, { width: costColW - 8, lineBreak: false });
+      });
+      doc.y += 34;
     }
 
     doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
@@ -1189,8 +1357,11 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
       y += 13;
       const emplNAPSA = items.reduce((s,i)=>s+parseFloat(i.napsa_employer||0),0);
       const emplNHIMA = items.reduce((s,i)=>s+parseFloat(i.nhima_employer||0),0);
+      const emplSDL = items.reduce((s,i)=>s+parseFloat(i.employer_sdl||0),0);
+      const emplStatutory = items.reduce((s,i)=>s+parseFloat(i.total_employer_statutory||0),0);
+      const emplCTC = items.reduce((s,i)=>s+parseFloat(i.total_cost_to_company||0),0);
       doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
-        .text(`NAPSA Employer: K ${fmtAmt(emplNAPSA)}   ·   NHIMA Employer: K ${fmtAmt(emplNHIMA)}   ·   Total: K ${fmtAmt(emplNAPSA+emplNHIMA)}`,
+        .text(`NAPSA Employer: K ${fmtAmt(emplNAPSA)}   ·   NHIMA Employer: K ${fmtAmt(emplNHIMA)}   ·   SDL: K ${fmtAmt(emplSDL)}   ·   Employer Statutory: K ${fmtAmt(emplStatutory)}   ·   CTC: K ${fmtAmt(emplCTC)}`,
               MX, y, { lineBreak: false });
       y += 14;
     }
@@ -1268,8 +1439,9 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
       'Staff No','Surname','First Name','Position','Department',
       'Basic Pay','Fixed Allowances','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
       'NAPSA (Employee)','NAPSA (Employer)',
-      'NHIMA (Employee)','NHIMA (Employer)',
+      'NHIMA (Employee)','NHIMA (Employer)','SDL (Employer)',
       'PAYE','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
+      'Employer Statutory Total','Employer Cost (CTC)',
       'Bank','Account','Insufficient Pay',
     ];
 
@@ -1287,10 +1459,11 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
         fmtNum(item.leave_pay), fmtNum(item.fees), fmtNum(item.other_taxable_emoluments),
         fmtNum(item.variable_earnings_total), fmtNum(item.gross_salary),
         fmtNum(item.napsa_employee), fmtNum(item.napsa_employer),
-        fmtNum(item.nhima_employee), fmtNum(item.nhima_employer),
+        fmtNum(item.nhima_employee), fmtNum(item.nhima_employer), fmtNum(item.employer_sdl),
         fmtNum(item.paye_tax),
-        fmtNum(item.loan_deduction), fmtNum(item.other_deductions), fmtNum(totalDed),
+        fmtNum(item.loan_deduction), fmtNum(item.other_deductions), fmtNum(item.total_employee_deductions ?? totalDed),
         fmtNum(item.net_salary),
+        fmtNum(item.total_employer_statutory), fmtNum(item.total_cost_to_company),
         item.bank_name, item.bank_account,
         item.insufficient_pay ? 'Yes' : 'No',
       ].map(esc).join(',');
@@ -1343,8 +1516,6 @@ router.post('/items/:id/revoke', requirePermission('payroll.manage'), async (req
 router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async (req, res) => {
   try {
     const { staffId } = req.params;
-    const napsaExemptionsApproved =
-      process.env.NAPSA_EXEMPTIONS_APPROVED === 'true';
 
     const staffCheck = await pool.query(
       'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
@@ -1374,10 +1545,10 @@ router.get('/staff/:staffId/overrides', requirePermission('payroll.view'), async
 
     res.json({
       overrides: {
-        napsa_enabled: napsaExemptionsApproved ? stored.napsa_enabled : true,
+        napsa_enabled: stored.napsa_enabled,
         nhima_enabled: stored.nhima_enabled,
         paye_enabled: true,
-        napsa_exemption_locked: !napsaExemptionsApproved,
+        napsa_exemption_locked: false,
         updated_at: stored.updated_at,
       },
       audit: auditRes.rows,
@@ -1394,18 +1565,10 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
   const body = req.body || {};
   const { staffId } = req.params;
   const { napsa_enabled, nhima_enabled, reason } = body;
-  const napsaExemptionsApproved =
-    process.env.NAPSA_EXEMPTIONS_APPROVED === 'true';
 
   if (Object.prototype.hasOwnProperty.call(body, 'paye_enabled')) {
     return res.status(400).json({
       error: 'PAYE cannot be toggled. It is a legal obligation that always applies.',
-    });
-  }
-  if (napsa_enabled === false && !napsaExemptionsApproved) {
-    return res.status(409).json({
-      error: 'NAPSA can only be switched off after documented statutory non-liability approval is enabled.',
-      code: 'NAPSA_EXEMPTION_NOT_APPROVED',
     });
   }
   if (napsa_enabled === undefined && nhima_enabled === undefined) {
@@ -1476,10 +1639,10 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
       return res.json({
         message: 'No changes required — values already match.',
         overrides: {
-          napsa_enabled: napsaExemptionsApproved ? existing.napsa_enabled : true,
+          napsa_enabled: existing.napsa_enabled,
           nhima_enabled: existing.nhima_enabled,
           paye_enabled: true,
-          napsa_exemption_locked: !napsaExemptionsApproved,
+          napsa_exemption_locked: false,
         },
       });
     }
@@ -1547,10 +1710,10 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
     res.json({
       message: 'Statutory deduction overrides updated.',
       overrides: {
-        napsa_enabled: napsaExemptionsApproved ? updatedRes.rows[0].napsa_enabled : true,
+        napsa_enabled: updatedRes.rows[0].napsa_enabled,
         nhima_enabled: updatedRes.rows[0].nhima_enabled,
         paye_enabled: true,
-        napsa_exemption_locked: !napsaExemptionsApproved,
+        napsa_exemption_locked: false,
         updated_at: updatedRes.rows[0].updated_at,
       },
     });

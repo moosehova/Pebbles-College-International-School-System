@@ -165,6 +165,7 @@ router.post('/chat/conversations', async (req, res) => {
     } catch (mailError) {
       console.error('[website chat notification]', mailError.message);
     }
+    res.set('Cache-Control', 'no-store');
     res.status(201).json({
       success: true,
       conversation_id: conversation.id,
@@ -307,6 +308,7 @@ router.post('/chat/conversations/:token/messages', async (req, res) => {
     } catch (mailError) {
       console.error('[website chat message notification]', mailError.message);
     }
+    res.set('Cache-Control', 'no-store');
     res.status(201).json(result.rows[0]);
   } catch (err) {
     console.error('[website chat message POST]', err.message);

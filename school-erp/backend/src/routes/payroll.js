@@ -191,6 +191,22 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
         COALESCE(s.housing_allowance, 0) AS housing_allowance,
         COALESCE(s.transport_allowance, 0) AS transport_allowance,
         COALESCE(s.responsibility_allowance, 0) AS responsibility_allowance,
+        COALESCE(sc.contract_type, 'PERMANENT') AS contract_type,
+        COALESCE(ss.code, 'STANDARD_EMPLOYEE') AS salary_structure_code,
+        COALESCE(sc.fee_basis, 'FLAT') AS fee_basis,
+        COALESCE(sc.contract_fee_amount, 0) AS contract_default_fee_amount,
+        COALESCE(sc.hourly_rate, 0) AS contract_default_hourly_rate,
+        COALESCE(sc.paye_enabled, true) AS paye_enabled,
+        COALESCE(sc.napsa_enabled, true) AS napsa_enabled,
+        COALESCE(sc.nhima_enabled, true) AS nhima_enabled,
+        COALESCE(sc.wht_rate, 0) AS wht_rate,
+        COALESCE(sc.wht_category, 'NONE') AS wht_category,
+        COALESCE(sc.tax_residency, 'RESIDENT') AS tax_residency,
+        COALESCE(NULLIF(v.contract_fee_amount,0), sc.contract_fee_amount, 0) AS contract_fee_amount,
+        COALESCE(v.contract_hours, 0) AS contract_hours,
+        COALESCE(NULLIF(v.contract_hourly_rate,0), sc.hourly_rate, 0) AS contract_hourly_rate,
+        COALESCE(v.contract_reimbursements, 0) AS contract_reimbursements,
+        COALESCE(NULLIF(v.stipend_amount,0), sc.contract_fee_amount, 0) AS stipend_amount,
         COALESCE(v.bonus, 0) AS bonus,
         COALESCE(v.overtime, 0) AS overtime,
         COALESCE(v.commission, 0) AS commission,
@@ -207,6 +223,16 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
       LEFT JOIN payroll_custom_deductions d
         ON d.staff_id=s.id AND d.school_id=s.school_id
        AND d.month=$2 AND d.year=$3
+      LEFT JOIN LATERAL (
+        SELECT sc.*
+        FROM staff_contracts sc
+        WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
+          AND sc.effective_from <= make_date($3,$2,1)
+          AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($3,$2,1))
+        ORDER BY sc.effective_from DESC
+        LIMIT 1
+      ) sc ON true
+      LEFT JOIN salary_structures ss ON ss.id=sc.salary_structure_id
       WHERE s.school_id=$1 AND s.is_active=true
       ORDER BY s.last_name, s.first_name
     `, [req.user.school_id, Number(month), Number(year)]);
@@ -247,6 +273,14 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       }
       values[field] = Number(raw.toFixed(2));
     }
+    const contractorFields = {};
+    for (const field of ['contract_fee_amount', 'contract_hours', 'contract_hourly_rate', 'contract_reimbursements', 'stipend_amount']) {
+      const raw = entry[field] === '' || entry[field] == null ? 0 : Number(entry[field]);
+      if (!Number.isFinite(raw) || raw < 0 || raw > 100000000) {
+        return res.status(400).json({ error: `${field} must be a non-negative amount.` });
+      }
+      contractorFields[field] = Number(raw.toFixed(2));
+    }
     const rawCustomDeduction = entry.custom_deduction === '' || entry.custom_deduction == null
       ? 0
       : Number(entry.custom_deduction);
@@ -258,7 +292,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
     if (notes.length > 500) {
       return res.status(400).json({ error: 'Employee earnings notes must be 500 characters or fewer.' });
     }
-    normalised.push({ staff_id: entry.staff_id, ...values, custom_deduction: customDeduction, notes });
+    normalised.push({ staff_id: entry.staff_id, ...values, ...contractorFields, custom_deduction: customDeduction, notes });
   }
 
   let client;
@@ -285,15 +319,27 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
     const staffIds = normalised.map(entry => entry.staff_id);
     if (staffIds.length) {
       const staffRes = await client.query(`
-        SELECT id,
-               COALESCE(basic_salary, 0)::NUMERIC AS basic_salary,
-               COALESCE(housing_allowance, 0)::NUMERIC AS housing_allowance,
-               COALESCE(transport_allowance, 0)::NUMERIC AS transport_allowance,
-               COALESCE(responsibility_allowance, 0)::NUMERIC AS responsibility_allowance
-        FROM staff
-        WHERE school_id=$1 AND is_active=true AND id=ANY($2::uuid[])
-        FOR UPDATE
-      `, [req.user.school_id, staffIds]);
+        SELECT s.id,
+               COALESCE(s.basic_salary, 0)::NUMERIC AS basic_salary,
+               COALESCE(s.housing_allowance, 0)::NUMERIC AS housing_allowance,
+               COALESCE(s.transport_allowance, 0)::NUMERIC AS transport_allowance,
+               COALESCE(s.responsibility_allowance, 0)::NUMERIC AS responsibility_allowance,
+               COALESCE(sc.contract_type, 'PERMANENT') AS contract_type,
+               COALESCE(sc.fee_basis, 'FLAT') AS fee_basis,
+               COALESCE(sc.contract_fee_amount, 0)::NUMERIC AS contract_default_fee,
+               COALESCE(sc.hourly_rate, 0)::NUMERIC AS contract_default_hourly_rate
+        FROM staff s
+        LEFT JOIN LATERAL (
+          SELECT *
+          FROM staff_contracts sc
+          WHERE sc.staff_id=s.id AND sc.school_id=s.school_id
+            AND sc.effective_from <= make_date($3,$4,1)
+            AND (sc.effective_to IS NULL OR sc.effective_to >= make_date($3,$4,1))
+          ORDER BY sc.effective_from DESC LIMIT 1
+        ) sc ON true
+        WHERE s.school_id=$1 AND s.is_active=true AND s.id=ANY($2::uuid[])
+        FOR UPDATE OF s
+      `, [req.user.school_id, staffIds, Number(year), Number(month)]);
       if (staffRes.rows.length !== staffIds.length) {
         await client.query('ROLLBACK');
         transactionStarted = false;
@@ -303,12 +349,21 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       const entryByStaff = new Map(normalised.map(entry => [entry.staff_id, entry]));
       for (const staff of staffRes.rows) {
         const entry = entryByStaff.get(staff.id);
+        const contractFee = staff.fee_basis === 'HOURLY'
+          ? entry.contract_hours * (entry.contract_hourly_rate || Number(staff.contract_default_hourly_rate))
+          : (entry.contract_fee_amount || Number(staff.contract_default_fee));
+        const contractorGross = contractFee + entry.contract_reimbursements;
+        const stipendGross = entry.stipend_amount || Number(staff.contract_default_fee);
         const fixedGross = Number(staff.basic_salary) +
           Number(staff.housing_allowance) +
           Number(staff.transport_allowance) +
           Number(staff.responsibility_allowance);
         const variableGross = VARIABLE_EARNING_FIELDS.reduce((sum, field) => sum + entry[field], 0);
-        const totalGross = Number((fixedGross + variableGross).toFixed(2));
+        const totalGross = Number((
+          staff.contract_type === 'CONTRACTOR' ? contractorGross
+            : staff.contract_type === 'STIPEND' ? stipendGross
+              : fixedGross + variableGross
+        ).toFixed(2));
         // payroll_items.gross_salary is DECIMAL(10,2), whose maximum is K99,999,999.99.
         if (!Number.isFinite(totalGross) || totalGross > 99999999.99) {
           await client.query('ROLLBACK');
@@ -324,7 +379,8 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
     for (const entry of normalised) {
       const existingRes = await client.query(`
         SELECT bonus, overtime, commission, leave_pay, fees,
-               other_taxable_emoluments, notes
+               other_taxable_emoluments, contract_fee_amount, contract_hours,
+               contract_hourly_rate, contract_reimbursements, stipend_amount, notes
         FROM payroll_variable_earnings
         WHERE school_id=$1 AND staff_id=$2 AND month=$3 AND year=$4
         FOR UPDATE
@@ -338,12 +394,20 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
         leave_pay: entry.leave_pay,
         fees: entry.fees,
         other_taxable_emoluments: entry.other_taxable_emoluments,
+        contract_fee_amount: entry.contract_fee_amount,
+        contract_hours: entry.contract_hours,
+        contract_hourly_rate: entry.contract_hourly_rate,
+        contract_reimbursements: entry.contract_reimbursements,
+        stipend_amount: entry.stipend_amount,
         notes: entry.notes || null,
       };
-      const hasAnyEarnings = VARIABLE_EARNING_FIELDS.some(field => nextValues[field] > 0);
+      const hasAnyEarnings = VARIABLE_EARNING_FIELDS.some(field => nextValues[field] > 0) ||
+        ['contract_fee_amount','contract_hours','contract_hourly_rate','contract_reimbursements','stipend_amount'].some(field => nextValues[field] > 0);
       const hasNotes = Boolean(nextValues.notes);
       const changed = previous
         ? VARIABLE_EARNING_FIELDS.some(field =>
+            Number(previous[field] || 0) !== nextValues[field]
+          ) || ['contract_fee_amount','contract_hours','contract_hourly_rate','contract_reimbursements','stipend_amount'].some(field =>
             Number(previous[field] || 0) !== nextValues[field]
           ) || (previous.notes || '') !== (nextValues.notes || '')
         : hasAnyEarnings || hasNotes;
@@ -354,8 +418,10 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
         await client.query(`
           INSERT INTO payroll_variable_earnings
             (school_id, staff_id, month, year, bonus, overtime, commission,
-             leave_pay, fees, other_taxable_emoluments, notes, created_by, updated_by, updated_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,NOW())
+             leave_pay, fees, other_taxable_emoluments, contract_fee_amount, contract_hours,
+             contract_hourly_rate, contract_reimbursements, stipend_amount,
+             notes, created_by, updated_by, updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,NOW())
           ON CONFLICT (school_id, staff_id, month, year) DO UPDATE SET
             bonus=EXCLUDED.bonus,
             overtime=EXCLUDED.overtime,
@@ -363,13 +429,20 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
             leave_pay=EXCLUDED.leave_pay,
             fees=EXCLUDED.fees,
             other_taxable_emoluments=EXCLUDED.other_taxable_emoluments,
+            contract_fee_amount=EXCLUDED.contract_fee_amount,
+            contract_hours=EXCLUDED.contract_hours,
+            contract_hourly_rate=EXCLUDED.contract_hourly_rate,
+            contract_reimbursements=EXCLUDED.contract_reimbursements,
+            stipend_amount=EXCLUDED.stipend_amount,
             notes=EXCLUDED.notes,
             updated_by=EXCLUDED.updated_by,
             updated_at=NOW()
         `, [
           req.user.school_id, entry.staff_id, Number(month), Number(year),
           entry.bonus, entry.overtime, entry.commission, entry.leave_pay,
-          entry.fees, entry.other_taxable_emoluments, nextValues.notes, req.user.id,
+          entry.fees, entry.other_taxable_emoluments, entry.contract_fee_amount,
+          entry.contract_hours, entry.contract_hourly_rate, entry.contract_reimbursements,
+          entry.stipend_amount, nextValues.notes, req.user.id,
         ]);
 
         await client.query(`

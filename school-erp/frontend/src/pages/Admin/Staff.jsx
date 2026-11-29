@@ -115,7 +115,7 @@ export default function Staff() {
                 <div className="form-group"><label className="form-label">ZRA TPIN</label><input className="form-control" value={form.tpin} onChange={e=>setForm({...form,tpin:e.target.value})} /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Employment Date</label><input className="form-control" type="date" value={form.employment_date} onChange={e=>setForm({...form,employment_date:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Employment Date *</label><input className="form-control" type="date" required value={form.employment_date} onChange={e=>setForm({...form,employment_date:e.target.value})} /></div>
                 <div className="form-group"><label className="form-label">Employment Type</label>
                   <select className="form-control" value={form.employment_type} onChange={e=>setForm({...form,employment_type:e.target.value})}>
                     <option value="permanent">Permanent</option><option value="contract">Contract</option><option value="part_time">Part-time</option>

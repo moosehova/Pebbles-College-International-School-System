@@ -69,18 +69,19 @@ router.get('/events', async (req, res) => {
     const count = Math.min(parseInt(req.query.count) || 6, 20);
     const today = new Date().toISOString().split('T')[0];
     const r = await pool.query(`
-      SELECT id, title, event_date, end_date, description, event_type, location
+      SELECT id, title, description, event_date, end_date, type
       FROM calendar_events
       WHERE school_id = $1
-        AND audience IN ('all', 'parents', 'students')
+        AND audience = 'all'
         AND COALESCE(end_date, event_date) >= $2
-      ORDER BY event_date
+      ORDER BY event_date, title
       LIMIT $3
     `, [school.id, today, count]);
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json(r.rows);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    console.error('[public school calendar]', err.message);
+    res.status(500).json({ error: 'Could not load public school calendar' });
   }
 });
 

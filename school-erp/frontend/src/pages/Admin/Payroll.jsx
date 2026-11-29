@@ -264,6 +264,14 @@ export default function Payroll() {
     }
   }
 
+  if (!canViewPayroll) {
+    return (
+      <main className="payroll-page">
+        <div className="alert alert-warn">Your account does not have permission to view payroll records.</div>
+      </main>
+    )
+  }
+
   return (
     <main className="payroll-page">
       <header className="page-header payroll-page-header">

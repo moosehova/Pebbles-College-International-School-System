@@ -289,7 +289,7 @@ function LoanDetail({ loanId, onClose, onRefresh }) {
       {/* Transaction ledger */}
       <h3 style={{ fontSize:11, fontWeight:600, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'.06em', marginBottom:8 }}>Transaction Ledger</h3>
       <div className="card" style={{ overflow:'hidden' }}>
-        <table>
+        <div className="table-wrap loans-table-wrap"><table>
           <thead>
             <tr>
               <th>Date</th>
@@ -312,7 +312,7 @@ function LoanDetail({ loanId, onClose, onRefresh }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       {/* Action sub-modals */}
@@ -482,7 +482,7 @@ export default function Loans() {
 
       {/* Table */}
       <div className="card" style={{ overflow:'hidden' }}>
-        <table>
+        <div className="table-wrap loans-table-wrap"><table>
           <thead>
             <tr>
               <th>Staff</th>
@@ -520,7 +520,7 @@ export default function Loans() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       {/* Modals */}

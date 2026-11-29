@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   calculateEmploymentProration,
+  calculateStaffPayrollProration,
   effectiveEmploymentStatus,
 } = require('../src/utils/employmentLifecycle');
 

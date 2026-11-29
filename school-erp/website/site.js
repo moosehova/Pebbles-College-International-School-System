@@ -215,6 +215,7 @@ chatWidget.innerHTML=
   '<div class="pebbles-chat-messages" aria-live="polite"><div class="pebbles-chat-welcome">Welcome! Leave us a message and our team will reply here.</div></div>'+
   '<form class="pebbles-chat-start"><label>Your name<input name="visitor_name" required maxlength="140" autocomplete="name" placeholder="Full name"></label><label>Email address<input name="visitor_email" type="email" required maxlength="255" autocomplete="email" placeholder="you@example.com"></label><label>How can we help?<textarea name="body" required maxlength="2000" rows="3" placeholder="Type your message…"></textarea></label><label class="pebbles-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><div class="pebbles-chat-error" role="status"></div><button type="submit">Start conversation →</button></form>'+
   '<form class="pebbles-chat-reply" hidden><textarea name="body" required maxlength="2000" rows="2" placeholder="Write a message…"></textarea><button type="submit" aria-label="Send message">➤</button></form>'+
+  '<div class="pebbles-chat-error" data-chat-status role="status" aria-live="polite"></div>'+
   '<div class="pebbles-chat-footnote">For a quicker response, you can also message us on WhatsApp.</div>'+
  '</section>';
 document.body.appendChild(chatWidget);
@@ -225,7 +226,7 @@ const chatClose=chatWidget.querySelector('.pebbles-chat-close');
 const chatStart=chatWidget.querySelector('.pebbles-chat-start');
 const chatReply=chatWidget.querySelector('.pebbles-chat-reply');
 const chatMessages=chatWidget.querySelector('.pebbles-chat-messages');
-const chatError=chatWidget.querySelector('.pebbles-chat-error');
+const chatError=chatWidget.querySelector('[data-chat-status]');
 let chatToken=localStorage.getItem(visitorChatKey)||'';
 let chatPoll=null;
 
@@ -246,7 +247,24 @@ const loadVisitorChat=async()=>{
   chatMessages.replaceChildren();
   (result.messages||[]).forEach(addChatMessage);
   if(result.status==='closed'){
-   chatError.textContent='This conversation has been closed by the school. Start a new chat to send another message.';
+   chatError.replaceChildren();
+   const closedText=document.createElement('span');
+   closedText.textContent='This conversation has been closed by the school. ';
+   const restart=document.createElement('button');
+   restart.type='button';
+   restart.className='pebbles-chat-restart';
+   restart.textContent='Start a new chat';
+   restart.addEventListener('click',()=>{
+    chatToken='';
+    localStorage.removeItem(visitorChatKey);
+    chatMessages.replaceChildren();
+    chatStart.reset();
+    chatReply.reset();
+    chatStart.hidden=false;
+    chatReply.hidden=true;
+    chatError.textContent='';
+   });
+   chatError.append(closedText,restart);
    chatReply.hidden=true;
   }
  }catch(err){chatError.textContent=err.message||'Could not refresh messages.';}

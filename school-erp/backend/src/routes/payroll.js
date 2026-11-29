@@ -3,7 +3,7 @@ const PDFDocument = require('pdfkit');
 const pool = require('../config/database');
 const { authenticate, requirePermission } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
-const { getStatutoryConfig, computePayrollItem } = require('../utils/payrollEngine');
+const { getStatutoryConfig, computePayrollItem, calculateChargeableGross } = require('../utils/payrollEngine');
 
 router.use(authenticate);
 
@@ -46,6 +46,202 @@ router.put('/statutory-config', requirePermission('payroll.manage'), async (req,
         nhima_rate ?? 0.01, JSON.stringify(paye_bands), notes || null, req.user.id]);
     res.json(result.rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── Period variable taxable emoluments ────────────────────────────────────────
+
+const VARIABLE_EARNING_FIELDS = [
+  'bonus', 'overtime', 'commission', 'leave_pay', 'fees', 'other_taxable_emoluments',
+];
+
+function validPayrollPeriod(month, year) {
+  return Number.isInteger(Number(month)) &&
+    Number(month) >= 1 && Number(month) <= 12 &&
+    Number.isInteger(Number(year)) &&
+    Number(year) >= 2000 && Number(year) <= 2200;
+}
+
+// Variable emoluments belong to a staff member and payroll period, not their
+// permanent salary profile.
+router.get('/variable-earnings', requirePermission('payroll.view'), async (req, res) => {
+  try {
+    const { month, year } = req.query;
+    if (!validPayrollPeriod(month, year)) {
+      return res.status(400).json({ error: 'A valid payroll month and year are required.' });
+    }
+    const result = await pool.query(`
+      SELECT
+        s.id AS staff_id, s.staff_number, s.first_name, s.last_name, s.position,
+        COALESCE(s.basic_salary, 0) AS basic_salary,
+        COALESCE(s.housing_allowance, 0) AS housing_allowance,
+        COALESCE(s.transport_allowance, 0) AS transport_allowance,
+        COALESCE(s.responsibility_allowance, 0) AS responsibility_allowance,
+        COALESCE(v.bonus, 0) AS bonus,
+        COALESCE(v.overtime, 0) AS overtime,
+        COALESCE(v.commission, 0) AS commission,
+        COALESCE(v.leave_pay, 0) AS leave_pay,
+        COALESCE(v.fees, 0) AS fees,
+        COALESCE(v.other_taxable_emoluments, 0) AS other_taxable_emoluments,
+        COALESCE(v.notes, '') AS notes,
+        v.updated_at
+      FROM staff s
+      LEFT JOIN payroll_variable_earnings v
+        ON v.staff_id=s.id AND v.school_id=s.school_id
+       AND v.month=$2 AND v.year=$3
+      WHERE s.school_id=$1 AND s.is_active=true
+      ORDER BY s.last_name, s.first_name
+    `, [req.user.school_id, Number(month), Number(year)]);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('[payroll variable earnings GET]', err.message);
+    res.status(500).json({ error: 'Unable to load variable earnings.' });
+  }
+});
+
+// Saved changes are auditable and locked after the payroll run is processed.
+router.put('/variable-earnings', requirePermission('payroll.manage'), async (req, res) => {
+  const { month, year, entries, reason } = req.body || {};
+  if (!validPayrollPeriod(month, year)) {
+    return res.status(400).json({ error: 'A valid payroll month and year are required.' });
+  }
+  if (!Array.isArray(entries) || entries.length > 1000) {
+    return res.status(400).json({ error: 'entries must be an array of no more than 1,000 employees.' });
+  }
+  const changeReason = typeof reason === 'string' ? reason.trim() : '';
+  if (changeReason.length < 5) {
+    return res.status(400).json({ error: 'Enter a reason of at least 5 characters for this payroll earnings update.' });
+  }
+
+  const seen = new Set();
+  const normalised = [];
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  for (const entry of entries) {
+    if (!entry || typeof entry.staff_id !== 'string' || !uuidPattern.test(entry.staff_id) || seen.has(entry.staff_id)) {
+      return res.status(400).json({ error: 'Each employee must have one valid, unique staff_id.' });
+    }
+    seen.add(entry.staff_id);
+    const values = {};
+    for (const field of VARIABLE_EARNING_FIELDS) {
+      const raw = entry[field] === '' || entry[field] == null ? 0 : Number(entry[field]);
+      if (!Number.isFinite(raw) || raw < 0 || raw > 100000000) {
+        return res.status(400).json({ error: `${field} must be a non-negative amount.` });
+      }
+      values[field] = Number(raw.toFixed(2));
+    }
+    const notes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
+    if (notes.length > 500) {
+      return res.status(400).json({ error: 'Employee earnings notes must be 500 characters or fewer.' });
+    }
+    normalised.push({ staff_id: entry.staff_id, ...values, notes });
+  }
+
+  let client;
+  let transactionStarted = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    transactionStarted = true;
+
+    const runRes = await client.query(
+      'SELECT id, status FROM payroll_runs WHERE school_id=$1 AND month=$2 AND year=$3 FOR UPDATE',
+      [req.user.school_id, Number(month), Number(year)]
+    );
+    if (runRes.rows[0]?.status === 'processed') {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({ error: 'This payroll period has already been approved. Reverse it before changing earnings.' });
+    }
+
+    const staffIds = normalised.map(entry => entry.staff_id);
+    if (staffIds.length) {
+      const staffRes = await client.query(
+        'SELECT id FROM staff WHERE school_id=$1 AND is_active=true AND id=ANY($2::uuid[])',
+        [req.user.school_id, staffIds]
+      );
+      if (staffRes.rows.length !== staffIds.length) {
+        await client.query('ROLLBACK');
+        transactionStarted = false;
+        return res.status(400).json({ error: 'One or more employees are not active in this school.' });
+      }
+    }
+
+    let changedCount = 0;
+    for (const entry of normalised) {
+      const existingRes = await client.query(`
+        SELECT bonus, overtime, commission, leave_pay, fees,
+               other_taxable_emoluments, notes
+        FROM payroll_variable_earnings
+        WHERE school_id=$1 AND staff_id=$2 AND month=$3 AND year=$4
+        FOR UPDATE
+      `, [req.user.school_id, entry.staff_id, Number(month), Number(year)]);
+
+      const previous = existingRes.rows[0] || null;
+      const nextValues = {
+        bonus: entry.bonus,
+        overtime: entry.overtime,
+        commission: entry.commission,
+        leave_pay: entry.leave_pay,
+        fees: entry.fees,
+        other_taxable_emoluments: entry.other_taxable_emoluments,
+        notes: entry.notes || null,
+      };
+      const changed = !previous || VARIABLE_EARNING_FIELDS.some(field =>
+        Number(previous[field] || 0) !== nextValues[field]
+      ) || (previous.notes || '') !== (nextValues.notes || '');
+
+      await client.query(`
+        INSERT INTO payroll_variable_earnings
+          (school_id, staff_id, month, year, bonus, overtime, commission,
+           leave_pay, fees, other_taxable_emoluments, notes, created_by, updated_by, updated_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,NOW())
+        ON CONFLICT (school_id, staff_id, month, year) DO UPDATE SET
+          bonus=EXCLUDED.bonus,
+          overtime=EXCLUDED.overtime,
+          commission=EXCLUDED.commission,
+          leave_pay=EXCLUDED.leave_pay,
+          fees=EXCLUDED.fees,
+          other_taxable_emoluments=EXCLUDED.other_taxable_emoluments,
+          notes=EXCLUDED.notes,
+          updated_by=EXCLUDED.updated_by,
+          updated_at=NOW()
+      `, [
+        req.user.school_id, entry.staff_id, Number(month), Number(year),
+        entry.bonus, entry.overtime, entry.commission, entry.leave_pay,
+        entry.fees, entry.other_taxable_emoluments, nextValues.notes, req.user.id,
+      ]);
+
+      if (changed) {
+        await client.query(`
+          INSERT INTO payroll_variable_earnings_audit
+            (school_id, staff_id, month, year, previous_values, new_values, reason, changed_by)
+          VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)
+        `, [
+          req.user.school_id, entry.staff_id, Number(month), Number(year),
+          previous ? JSON.stringify(previous) : null,
+          JSON.stringify(nextValues), changeReason, req.user.id,
+        ]);
+        changedCount += 1;
+      }
+    }
+
+    await client.query('COMMIT');
+    transactionStarted = false;
+    res.json({
+      saved: normalised.length,
+      changed: changedCount,
+      month: Number(month),
+      year: Number(year),
+      message: 'Variable earnings saved. Re-run the draft payroll to apply the changes.',
+    });
+  } catch (err) {
+    if (transactionStarted && client) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+    }
+    console.error('[payroll variable earnings PUT]', err.message);
+    res.status(500).json({ error: 'Unable to save variable earnings.' });
+  } finally {
+    if (client) client.release();
+  }
 });
 
 // ── List runs ─────────────────────────────────────────────────────────────────
@@ -132,6 +328,18 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       overrideRows.rows.map((row) => [row.staff_id, row])
     );
 
+    const variableRes = staffIds.length
+      ? await client.query(`
+          SELECT staff_id, bonus, overtime, commission, leave_pay, fees,
+                 other_taxable_emoluments
+          FROM payroll_variable_earnings
+          WHERE school_id=$1 AND staff_id=ANY($2::uuid[]) AND month=$3 AND year=$4
+        `, [req.user.school_id, staffIds, month, year])
+      : { rows: [] };
+    const variableByStaff = new Map(
+      variableRes.rows.map((row) => [row.staff_id, row])
+    );
+
     const items = [];
     for (const staff of staffRes.rows) {
       const basic   = parseFloat(staff.basic_salary || 0);
@@ -139,7 +347,26 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       const transp  = parseFloat(staff.transport_allowance || 0);
       const resp    = parseFloat(staff.responsibility_allowance || 0);
       const allowances = housing + transp + resp;
-      const gross      = basic + allowances;
+      const variable = variableByStaff.get(staff.id) || {};
+      const bonus = parseFloat(variable.bonus || 0);
+      const overtime = parseFloat(variable.overtime || 0);
+      const commission = parseFloat(variable.commission || 0);
+      const leavePay = parseFloat(variable.leave_pay || 0);
+      const fees = parseFloat(variable.fees || 0);
+      const otherTaxable = parseFloat(variable.other_taxable_emoluments || 0);
+      const variableEarningsTotal = bonus + overtime + commission + leavePay + fees + otherTaxable;
+      const gross = calculateChargeableGross({
+        basic_salary: basic,
+        housing_allowance: housing,
+        transport_allowance: transp,
+        responsibility_allowance: resp,
+        bonus,
+        overtime,
+        commission,
+        leave_pay: leavePay,
+        fees,
+        other_taxable_emoluments: otherTaxable,
+      });
 
       // Sum installments for active loans whose repayment period has started
       const loansRes = await client.query(`
@@ -178,15 +405,17 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         INSERT INTO payroll_items
           (payroll_run_id, staff_id, basic_salary, allowances,
            housing_allowance, transport_allowance, responsibility_allowance,
-           gross_salary, napsa_employee, napsa_employer,
-           nhima_employee, nhima_employer,
-           paye_tax, net_salary,
-           loan_deduction, other_deductions, insufficient_pay)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16)
+           bonus, overtime, commission, leave_pay, fees, other_taxable_emoluments,
+           variable_earnings_total, gross_salary,
+           napsa_employee, napsa_employer, nhima_employee, nhima_employer,
+           paye_tax, net_salary, loan_deduction, other_deductions, insufficient_pay)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,0,$23)
         RETURNING *
       `, [
         run.id, staff.id, basic, allowances,
-        housing, transp, resp, gross,
+        housing, transp, resp,
+        bonus, overtime, commission, leavePay, fees, otherTaxable, variableEarningsTotal,
+        gross,
         calc.napsa_employee, calc.napsa_employer,
         calc.nhima_employee, calc.nhima_employer,
         calc.paye_tax, calc.net_salary,
@@ -199,6 +428,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
     const summary = {
       staff_count:        items.length,
       total_gross:        items.reduce((s,i)=>s+parseFloat(i.gross_salary),0).toFixed(2),
+      total_variable_earnings: items.reduce((s,i)=>s+parseFloat(i.variable_earnings_total||0),0).toFixed(2),
       total_napsa:        items.reduce((s,i)=>s+parseFloat(i.napsa_employee||0),0).toFixed(2),
       total_nhima:        items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0).toFixed(2),
       total_paye:         items.reduce((s,i)=>s+parseFloat(i.paye_tax),0).toFixed(2),
@@ -288,6 +518,13 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           housing_allowance: p.housing_allowance,
           transport_allowance: p.transport_allowance,
           responsibility_allowance: p.responsibility_allowance,
+          bonus: p.bonus,
+          overtime: p.overtime,
+          commission: p.commission,
+          leave_pay: p.leave_pay,
+          fees: p.fees,
+          other_taxable_emoluments: p.other_taxable_emoluments,
+          variable_earnings_total: p.variable_earnings_total,
           gross_salary: p.gross_salary,
           napsa_employee: p.napsa_employee,
           nhima_employee: p.nhima_employee,
@@ -362,6 +599,17 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       if (housing > 0)        earningsItems.push({ label: 'Housing allowance',     value: fmt(housing) });
       if (transport > 0)      earningsItems.push({ label: 'Transport allowance',   value: fmt(transport) });
       if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
+      const variableEarningLines = [
+        ['Bonus', sn.bonus ?? p.bonus],
+        ['Overtime', sn.overtime ?? p.overtime],
+        ['Commission', sn.commission ?? p.commission],
+        ['Leave pay', sn.leave_pay ?? p.leave_pay],
+        ['Fees', sn.fees ?? p.fees],
+        ['Other taxable emoluments', sn.other_taxable_emoluments ?? p.other_taxable_emoluments],
+      ];
+      variableEarningLines.forEach(([label, amount]) => {
+        if (parseFloat(amount || 0) > 0) earningsItems.push({ label, value: fmt(amount) });
+      });
 
       const napsaEmployee      = sn.napsa_employee    ?? p.napsa_employee;
       const payeTax            = sn.paye_tax          ?? p.paye_tax;
@@ -700,18 +948,19 @@ router.post('/:id/reverse', requirePermission('payroll.manage'), async (req, res
 
 // Register columns: key from item row, header label, width fraction, alignment
 const REG_COLS = [
-  { key: 'staff_number',     hdr: 'EMP NO',    w: 0.07, align: 'left' },
-  { key: 'staff_name',       hdr: 'NAME',       w: 0.13, align: 'left', bold: true },
-  { key: 'basic_salary',     hdr: 'BASIC',      w: 0.08, align: 'right' },
-  { key: 'allowances',       hdr: 'ALLOW.',     w: 0.07, align: 'right' },
-  { key: 'gross_salary',     hdr: 'GROSS',      w: 0.08, align: 'right', bold: true },
-  { key: 'napsa_employee',   hdr: 'NAPSA',      w: 0.07, align: 'right' },
-  { key: 'nhima_employee',   hdr: 'NHIMA',      w: 0.06, align: 'right' },
-  { key: 'paye_tax',         hdr: 'PAYE',       w: 0.07, align: 'right' },
-  { key: 'loan_deduction',   hdr: 'LOANS',      w: 0.07, align: 'right' },
-  { key: 'other_deductions', hdr: 'OTHER',      w: 0.06, align: 'right' },
-  { key: '_total_ded',       hdr: 'TOTAL DED.', w: 0.10, align: 'right', bold: true },
-  { key: 'net_salary',       hdr: 'NET PAY',    w: 0.14, align: 'right', bold: true },
+  { key: 'staff_number',          hdr: 'EMP NO',    w: 0.06, align: 'left' },
+  { key: 'staff_name',            hdr: 'NAME',       w: 0.12, align: 'left', bold: true },
+  { key: 'basic_salary',          hdr: 'BASIC',      w: 0.07, align: 'right' },
+  { key: 'allowances',            hdr: 'ALLOW.',     w: 0.06, align: 'right' },
+  { key: 'variable_earnings_total',hdr: 'VARIABLE',  w: 0.08, align: 'right' },
+  { key: 'gross_salary',          hdr: 'GROSS',      w: 0.08, align: 'right', bold: true },
+  { key: 'napsa_employee',        hdr: 'NAPSA',      w: 0.06, align: 'right' },
+  { key: 'nhima_employee',        hdr: 'NHIMA',      w: 0.05, align: 'right' },
+  { key: 'paye_tax',              hdr: 'PAYE',       w: 0.06, align: 'right' },
+  { key: 'loan_deduction',        hdr: 'LOANS',      w: 0.06, align: 'right' },
+  { key: 'other_deductions',      hdr: 'OTHER',      w: 0.05, align: 'right' },
+  { key: '_total_ded',            hdr: 'TOTAL DED.', w: 0.10, align: 'right', bold: true },
+  { key: 'net_salary',            hdr: 'NET PAY',    w: 0.15, align: 'right', bold: true },
 ];
 
 const fmtAmt = (n) => {
@@ -834,6 +1083,7 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
       const totals = {
         basic_salary:     items.reduce((s,i)=>s+parseFloat(i.basic_salary||0),0),
         allowances:       items.reduce((s,i)=>s+parseFloat(i.allowances||0),0),
+        variable_earnings_total: items.reduce((s,i)=>s+parseFloat(i.variable_earnings_total||0),0),
         gross_salary:     items.reduce((s,i)=>s+parseFloat(i.gross_salary||0),0),
         napsa_employee:   items.reduce((s,i)=>s+parseFloat(i.napsa_employee||0),0),
         nhima_employee:   items.reduce((s,i)=>s+parseFloat(i.nhima_employee||0),0),
@@ -941,7 +1191,7 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
     const monthName = MONTH_NAMES[(run.month || 1) - 1];
     const headers = [
       'Staff No','Surname','First Name','Position','Department',
-      'Basic Pay','Allowances','Gross Pay',
+      'Basic Pay','Fixed Allowances','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
       'NAPSA (Employee)','NAPSA (Employer)',
       'NHIMA (Employee)','NHIMA (Employer)',
       'PAYE','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
@@ -957,7 +1207,10 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
         .reduce((s,v) => s + (parseFloat(v)||0), 0);
       return [
         item.staff_number, item.last_name, item.first_name, item.position, item.department,
-        fmtNum(item.basic_salary), fmtNum(item.allowances), fmtNum(item.gross_salary),
+        fmtNum(item.basic_salary), fmtNum(item.allowances),
+        fmtNum(item.bonus), fmtNum(item.overtime), fmtNum(item.commission),
+        fmtNum(item.leave_pay), fmtNum(item.fees), fmtNum(item.other_taxable_emoluments),
+        fmtNum(item.variable_earnings_total), fmtNum(item.gross_salary),
         fmtNum(item.napsa_employee), fmtNum(item.napsa_employer),
         fmtNum(item.nhima_employee), fmtNum(item.nhima_employer),
         fmtNum(item.paye_tax),

@@ -1035,8 +1035,6 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
              COALESCE(SUM(pi.napsa_employee::NUMERIC),0)   as napsa,
              COALESCE(SUM(pi.nhima_employee::NUMERIC),0)   as nhima,
              COALESCE(SUM(pi.paye_tax::NUMERIC),0)         as paye,
-             COALESCE(SUM(pi.employer_sdl::NUMERIC),0)     as employer_sdl,
-             COALESCE(SUM(pi.total_cost_to_company::NUMERIC),0) as cost_to_company,
              COALESCE(SUM(pi.withholding_tax::NUMERIC),0) as withholding_tax,
              COALESCE(SUM(pi.contract_fee_amount::NUMERIC),0) as contract_fees,
              COALESCE(SUM(pi.contract_reimbursements::NUMERIC),0) as reimbursements,
@@ -1171,7 +1169,6 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const lunch = parseFloat(sn.lunch_allowance ?? p.lunch_allowance ?? 0);
       const busCare = parseFloat(sn.children_bus_care_allowance ?? p.children_bus_care_allowance ?? 0);
       const gratuity = parseFloat(sn.gratuity ?? p.gratuity ?? 0);
-      const gratuityOpeningBalance = parseFloat(sn.gratuity_opening_balance ?? p.gratuity_opening_balance ?? 0);
       const contractUnits = parseFloat(sn.contract_units ?? p.contract_units ?? 0);
       const contractUnitRate = parseFloat(sn.contract_unit_rate ?? p.contract_unit_rate ?? 0);
       const contractUnitLabel = sn.contract_unit_label ?? p.contract_unit_label ?? 'session';

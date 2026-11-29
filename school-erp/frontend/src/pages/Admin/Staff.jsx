@@ -12,7 +12,7 @@ export default function Staff() {
   const [showForm, setShowForm] = useState(false)
   const [inviting, setInviting] = useState(null)
   const [portalRoles, setPortalRoles] = useState([])
-  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', nrc_number:'', bank_name:'', bank_account:'', email:'', photo_url:'', portal_role:'' })
+  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', email:'', photo_url:'', portal_role:'' })
 
   useEffect(() => {
     api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
@@ -38,7 +38,7 @@ export default function Staff() {
       return
     }
     setShowForm(false)
-    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', nrc_number:'', bank_name:'', bank_account:'', email:'', photo_url:'', portal_role:'' })
+    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', email:'', photo_url:'', portal_role:'' })
   }
 
   const handleResendInvite = async (s, e) => {
@@ -110,6 +110,11 @@ export default function Staff() {
                 <div className="form-group"><label className="form-label">NRC Number</label><input className="form-control" value={form.nrc_number} onChange={e=>setForm({...form,nrc_number:e.target.value})} placeholder="e.g. 123456/78/1" /></div>
               </div>
               <div className="form-row">
+                <div className="form-group"><label className="form-label">NAPSA / SSN Number</label><input className="form-control" value={form.ssn_number} onChange={e=>setForm({...form,ssn_number:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">NHIMA Number</label><input className="form-control" value={form.nhima_number} onChange={e=>setForm({...form,nhima_number:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">ZRA TPIN</label><input className="form-control" value={form.tpin} onChange={e=>setForm({...form,tpin:e.target.value})} /></div>
+              </div>
+              <div className="form-row">
                 <div className="form-group"><label className="form-label">Employment Date</label><input className="form-control" type="date" value={form.employment_date} onChange={e=>setForm({...form,employment_date:e.target.value})} /></div>
                 <div className="form-group"><label className="form-label">Employment Type</label>
                   <select className="form-control" value={form.employment_type} onChange={e=>setForm({...form,employment_type:e.target.value})}>
@@ -129,12 +134,21 @@ export default function Staff() {
                 <div className="form-group"><label className="form-label">Transport Allowance (ZMW)</label><input className="form-control" type="number" min="0" value={form.transport_allowance} onChange={e=>setForm({...form,transport_allowance:e.target.value})} /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Responsibility Allowance (ZMW)</label><input className="form-control" type="number" min="0" value={form.responsibility_allowance} onChange={e=>setForm({...form,responsibility_allowance:e.target.value})} /></div>
-                <div />
+                <div className="form-group"><label className="form-label">Responsibility Allowance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={form.responsibility_allowance} onChange={e=>setForm({...form,responsibility_allowance:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Lunch Allowance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={form.lunch_allowance} onChange={e=>setForm({...form,lunch_allowance:e.target.value})} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Children on Bus Care (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={form.children_bus_care_allowance} onChange={e=>setForm({...form,children_bus_care_allowance:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Gratuity opening balance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={form.gratuity_opening_balance} onChange={e=>setForm({...form,gratuity_opening_balance:e.target.value})} /></div>
               </div>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={form.bank_name} onChange={e=>setForm({...form,bank_name:e.target.value})} placeholder="e.g. Zanaco, Stanbic" /></div>
                 <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={form.bank_account} onChange={e=>setForm({...form,bank_account:e.target.value})} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={form.bank_branch} onChange={e=>setForm({...form,bank_branch:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Branch Code</label><input className="form-control" value={form.bank_branch_code} onChange={e=>setForm({...form,bank_branch_code:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Sort Code</label><input className="form-control" value={form.bank_sort_code} onChange={e=>setForm({...form,bank_sort_code:e.target.value})} /></div>
               </div>
               <div className="form-row">
                 <div className="form-group">

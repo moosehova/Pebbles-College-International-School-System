@@ -62,7 +62,7 @@ export default function StaffCheckIn() {
       <div className="card-header"><span className="card-title">Attendance Check-in</span></div>
       <div className="card-body">
         {!today ? (
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center staff-checkin-row">
             <div style={{ fontSize: 13, color: 'var(--muted)' }}>You haven't checked in today.</div>
             <button className="btn btn-primary" onClick={handleCheckIn} disabled={working}>{working ? 'Locating...' : <><MapPin size={14} strokeWidth={2} /> Check in</>}</button>
           </div>

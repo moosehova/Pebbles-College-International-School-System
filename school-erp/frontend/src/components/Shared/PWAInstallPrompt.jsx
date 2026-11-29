@@ -109,6 +109,7 @@ export default function PWAInstallPrompt() {
     <>
       {/* Backdrop */}
       <div
+        className="pwa-install-overlay"
         onClick={dismiss}
         style={{
           position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)',
@@ -119,7 +120,7 @@ export default function PWAInstallPrompt() {
       />
 
       {/* Bottom sheet */}
-      <div style={{
+      <div className="pwa-install-sheet" style={{
         position: 'fixed', left: 0, right: 0,
         bottom: animateIn ? 0 : '-100%',
         transition: 'bottom .35s cubic-bezier(.34,1.1,.64,1)',

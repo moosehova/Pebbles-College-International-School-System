@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {
   FALLBACK_CONFIG,
   calculatePAYE,
+  calculateChargeableGross,
   computePayrollItem,
 } = require('../src/utils/payrollEngine');
 
@@ -21,6 +22,22 @@ const CONFIG_2026 = {
     { upTo: null, rate: 0.37 },
   ],
 };
+
+test('chargeable gross includes fixed and variable taxable emoluments', () => {
+  const gross = calculateChargeableGross({
+    basic_salary: 10000,
+    housing_allowance: 500,
+    transport_allowance: 250,
+    responsibility_allowance: 250,
+    bonus: 1000,
+    overtime: 300,
+    commission: 200,
+    leave_pay: 150,
+    fees: 100,
+    other_taxable_emoluments: 50,
+  });
+  assert.equal(gross, 12800);
+});
 
 test('2026 ZRA example: PAYE on K15,000 gross is K3,176', () => {
   assert.equal(calculatePAYE(15000, CONFIG_2026.paye_bands), 3176);

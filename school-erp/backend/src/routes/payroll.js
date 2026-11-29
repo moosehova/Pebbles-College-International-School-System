@@ -169,6 +169,15 @@ const VARIABLE_EARNING_FIELDS = [
   'bonus', 'overtime', 'commission', 'leave_pay', 'fees', 'other_taxable_emoluments',
 ];
 
+function asIsoDateOnly(value) {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  const text = String(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : '';
+}
+
 function validPayrollPeriod(month, year) {
   return Number.isInteger(Number(month)) &&
     Number(month) >= 1 && Number(month) <= 12 &&
@@ -431,7 +440,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
             Number(previous[field] || 0) !== nextValues[field]
           ) || ['contract_fee_amount','contract_hours','contract_hourly_rate','contract_reimbursements','stipend_amount'].some(field =>
             Number(previous[field] || 0) !== nextValues[field]
-          ) || (previous.wht_tax_point_date ? String(previous.wht_tax_point_date).slice(0,10) : null) !== nextValues.wht_tax_point_date
+          ) || asIsoDateOnly(previous.wht_tax_point_date) !== (nextValues.wht_tax_point_date || '')
           || (previous.notes || '') !== (nextValues.notes || '')
         : hasAnyEarnings || hasNotes;
 
@@ -1174,7 +1183,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const afterR = drawCol(rightX, halfW, 'DEDUCTIONS', deductionItems, 'Total deductions', fmt(totalDed));
       doc.y = Math.max(afterL, afterR) + 12;
       if (isContractor && whtAmount > 0 && p.wht_tax_point_date) {
-        const taxPointDate = String(p.wht_tax_point_date).slice(0, 10);
+        const taxPointDate = asIsoDateOnly(p.wht_tax_point_date);
         const taxPoint = new Date(`${taxPointDate}T00:00:00.000Z`);
         const remittanceDue = Number.isNaN(taxPoint.getTime())
           ? ''
@@ -1979,7 +1988,7 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
         row.payee_name,row.staff_number,row.contract_type,
         row.contract_snapshot?.whtCategory || '',row.contract_snapshot?.taxResidency || '',
         row.contract_fee_amount,row.wht_rate,row.withholding_tax,row.contract_reimbursements,
-        row.wht_tax_point_date,row.remittance_due,`${row.month}/${row.year}`,
+        asIsoDateOnly(row.wht_tax_point_date),row.remittance_due,`${row.month}/${row.year}`,
       ],
     },
   };
@@ -2011,7 +2020,7 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
     const rows = result.rows.map(row => {
       let remittanceDue = '';
       if (kind === 'wht' && row.wht_tax_point_date) {
-        const taxPoint = new Date(`${String(row.wht_tax_point_date).slice(0,10)}T00:00:00.000Z`);
+        const taxPoint = new Date(`${asIsoDateOnly(row.wht_tax_point_date)}T00:00:00.000Z`);
         if (!Number.isNaN(taxPoint.getTime())) {
           remittanceDue = new Date(Date.UTC(taxPoint.getUTCFullYear(), taxPoint.getUTCMonth() + 1, 14))
             .toISOString().slice(0,10);

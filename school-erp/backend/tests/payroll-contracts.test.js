@@ -2,7 +2,7 @@ const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
 const pool = require('../src/config/database');
 
 const TEST_MONTH = 12;
-const TEST_YEAR = 2198;
+let TEST_YEAR = 2198;
 
 let agent;
 let csrfToken;
@@ -21,6 +21,18 @@ beforeAll(async () => {
   schoolId = school.rows[0]?.id;
   if (!schoolId) throw new Error('Contract payroll tests require a school record.');
 
+  // Choose a year beyond any already-approved payroll in this shared test
+  // database so contract changes are tested outside immutable payroll periods.
+  const latestApproved = await pool.query(`
+    SELECT MAX(year)::int AS latest_year
+    FROM payroll_runs
+    WHERE school_id=$1 AND status IN ('processed','paid')
+  `, [schoolId]);
+  TEST_YEAR = Math.max(2198, Number(latestApproved.rows[0]?.latest_year || 0) + 1);
+  if (TEST_YEAR > 2200) {
+    throw new Error('Contract payroll tests require an unused tax year at or before 2200.');
+  }
+
   const suffix = Date.now().toString().slice(-8);
   employeeNumber = `EMP-${suffix}`;
   contractorNumber = `CON-${suffix}`;
@@ -28,11 +40,11 @@ beforeAll(async () => {
   const employee = await pool.query(`
     INSERT INTO staff (
       school_id, first_name, last_name, staff_number, employment_type,
-      is_active, basic_salary, bank_name, bank_account
+      employment_date, is_active, basic_salary, bank_name, bank_account
     )
-    VALUES ($1,'Fixed','TermEmployee',$2,'contract',true,15000,'Zanaco','1234567890')
+    VALUES ($1,'Fixed','TermEmployee',$2,'contract',$3::date,true,15000,'Zanaco','1234567890')
     RETURNING id
-  `, [schoolId, employeeNumber]);
+  `, [schoolId, employeeNumber, `${TEST_YEAR}-01-01`]);
   employeeId = employee.rows[0].id;
 
   const contractor = await pool.query(`

@@ -1021,3 +1021,140 @@ img{height:auto}
   .home-quicklink-copy small { font-size: 9px; }
   .home-quicklink-arrow { display: none; }
 }
+
+
+/* ── CRM-synchronised public school calendar ──────────────────────────── */
+.calendar-sync-note,
+.calendar-side-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #42617f;
+  font-size: 11px;
+  font-weight: 700;
+}
+.calendar-live-dot {
+  width: 8px;
+  height: 8px;
+  display: inline-block;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: #1da36a;
+  box-shadow: 0 0 0 4px rgba(29,163,106,.12);
+}
+.calendar-feed-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e1e8f1;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(9,43,89,.055);
+}
+.calendar-feed-status {
+  padding: 17px 21px;
+  border-bottom: 1px solid #edf1f6;
+  color: #53708d;
+  background: #f6f9fd;
+  font-size: 11px;
+  font-weight: 700;
+}
+.calendar-feed-status:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  display: inline-block;
+  margin: 0 9px 1px 0;
+  border-radius: 50%;
+  background: #1da36a;
+}
+.calendar-feed-status.is-empty:before,
+.calendar-feed-status.is-error:before { background: #d6a018; }
+.calendar-events-list { padding: 0 21px; }
+.calendar-event-card {
+  display: grid;
+  grid-template-columns: 62px minmax(0,1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 18px 0;
+  border-bottom: 1px solid #edf1f6;
+}
+.calendar-event-card:last-child { border-bottom: 0; }
+.calendar-event-date {
+  width: 58px;
+  min-height: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border: 1px solid #e1eaf5;
+  border-radius: 11px;
+  background: #f2f6fc;
+}
+.calendar-event-month {
+  color: #47688d;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .9px;
+  text-transform: uppercase;
+}
+.calendar-event-day {
+  color: #092b59;
+  font: 800 25px/1.1 Manrope,sans-serif;
+}
+.calendar-event-copy { min-width: 0; }
+.calendar-event-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 11px;
+  margin-bottom: 4px;
+}
+.calendar-event-type {
+  color: #123d78;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .7px;
+  text-transform: uppercase;
+}
+.calendar-event-date-range {
+  color: #8a98a9;
+  font-size: 10px;
+  font-weight: 600;
+}
+.calendar-event-copy h3 {
+  margin: 0;
+  color: #092b59;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.calendar-event-copy p {
+  margin: 5px 0 0;
+  color: #68788c;
+  font-size: 11px;
+  line-height: 1.65;
+}
+.calendar-side-intro {
+  margin: 0 0 12px;
+  color: #68788c;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.calendar-side-note {
+  margin-top: 13px;
+  padding-top: 15px;
+  border-top: 1px solid #edf0f4;
+}
+.calendar-feed-fallback {
+  padding: 22px;
+  color: #68788c;
+  font-size: 12px;
+}
+@media(max-width:520px) {
+  .calendar-feed-status { padding: 14px 16px; line-height: 1.55; }
+  .calendar-events-list { padding: 0 15px; }
+  .calendar-event-card { grid-template-columns: 52px minmax(0,1fr); gap: 12px; padding: 15px 0; }
+  .calendar-event-date { width: 50px; min-height: 54px; }
+  .calendar-event-day { font-size: 22px; }
+  .calendar-event-copy h3 { font-size: 13px; }
+}

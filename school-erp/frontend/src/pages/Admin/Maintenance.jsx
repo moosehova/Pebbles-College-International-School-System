@@ -854,7 +854,7 @@ function PurchaseRequestsSection() {
                     <tr key={`${pr.id}-items`}>
                       <td colSpan={8} style={{ padding:0 }}>
                         <div style={{ background:'var(--bg)', padding:'12px 20px', borderBottom:'1px solid var(--border)' }}>
-                          <table style={{ width:'100%', fontSize:13 }}>
+                          <div className="table-wrap maintenance-expanded-table"><table style={{ width:'100%', fontSize:13 }}>
                             <thead><tr style={{ color:'var(--muted)' }}><th style={{ textAlign:'left', padding:'4px 8px' }}>Description</th><th style={{ textAlign:'right', padding:'4px 8px' }}>Qty</th><th style={{ textAlign:'left', padding:'4px 8px' }}>Unit</th><th style={{ textAlign:'right', padding:'4px 8px' }}>Unit Cost</th><th style={{ textAlign:'right', padding:'4px 8px' }}>Subtotal</th></tr></thead>
                             <tbody>
                               {(pr.items||[]).map(it => (
@@ -867,7 +867,7 @@ function PurchaseRequestsSection() {
                                 </tr>
                               ))}
                             </tbody>
-                          </table>
+                          </table></div>
                           {pr.notes && <div style={{ marginTop:8, fontSize:12, color:'var(--muted)' }}>Notes: {pr.notes}</div>}
                         </div>
                       </td>

@@ -338,7 +338,7 @@ test('paid gratuity is included in gross while employer gratuity accrual only in
     nhimaEnabled: true,
   }, CONFIG_2026);
 
-  assert.equal(afterPaidGratuity.gross - beforePaidGratuity.gross, 1132.41);
+  assert.equal(Number((afterPaidGratuity.gross - beforePaidGratuity.gross).toFixed(2)), 1132.41);
   assert.ok(afterPaidGratuity.paye > beforePaidGratuity.paye);
   assert.ok(afterPaidGratuity.netPay > beforePaidGratuity.netPay);
 

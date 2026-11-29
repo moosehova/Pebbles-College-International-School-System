@@ -611,7 +611,7 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
         (school_id, staff_id, staff_contract_id, previous_contract, new_contract, reason, changed_by)
       VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)
     `, [
-      req.user.school_id, req.params.id, inserted.rows[0].id,
+      req.user.school_id, req.params.id, savedContract.id,
       previous ? JSON.stringify(previous) : null,
       JSON.stringify(nextContract), classificationReason, req.user.id,
     ]);

@@ -47,6 +47,8 @@ function calculateEmploymentProration(year, month, employmentDate, lastWorkingDa
     periodDays,
     factor: Number((paidDays / periodDays).toFixed(6)),
     eligible: paidDays > 0,
+    eligibleStartDate: paidDays > 0 ? eligibleStart.toISOString().slice(0, 10) : null,
+    eligibleEndDate: paidDays > 0 ? eligibleEnd.toISOString().slice(0, 10) : null,
     method: 'CALENDAR_DAYS',
   };
 }

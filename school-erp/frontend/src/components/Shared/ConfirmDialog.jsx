@@ -5,6 +5,7 @@ export default function ConfirmDialog({ open, title, message, confirmLabel, canc
 
   return (
     <div
+      className="confirm-dialog-overlay"
       onClick={onCancel}
       style={{
         position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', zIndex: 1100,
@@ -12,6 +13,7 @@ export default function ConfirmDialog({ open, title, message, confirmLabel, canc
       }}
     >
       <div
+        className="confirm-dialog-card"
         onClick={e => e.stopPropagation()}
         style={{
           background: 'var(--card)', borderRadius: 12, width: '100%', maxWidth: 400,

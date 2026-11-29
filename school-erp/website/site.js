@@ -281,5 +281,5 @@ chatReply.addEventListener('submit',async e=>{
  }catch(err){chatError.textContent=err.message||'Could not send message.';}
  finally{button.disabled=false;}
 });
-\n})();
+
 })();

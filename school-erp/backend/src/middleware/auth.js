@@ -102,7 +102,16 @@ const authenticate = async (req, res, next) => {
     // (e.g. during a migration window or for legacy tokens).
     const result = await pool.query(`
       SELECT u.id, u.school_id, u.email, u.role, u.is_active, u.tokens_valid_after,
-        COALESCE(r.base_portal, u.role) AS base_portal
+        COALESCE(r.base_portal, u.role) AS base_portal,
+        EXISTS (
+          SELECT 1 FROM staff st
+          WHERE st.user_id = u.id
+            AND (
+              st.employment_status = 'SEPARATED'
+              OR (st.last_working_date IS NOT NULL AND st.last_working_date < CURRENT_DATE)
+              OR (st.employment_status = 'PENDING' AND st.employment_date > CURRENT_DATE)
+            )
+        ) AS staff_employment_access_blocked
       FROM users u
       LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
       WHERE u.id = $1
@@ -110,6 +119,7 @@ const authenticate = async (req, res, next) => {
 
     if (!result.rows[0]) return res.status(401).json({ error: 'User not found' });
     if (!result.rows[0].is_active) return res.status(401).json({ error: 'Account is inactive' });
+    if (result.rows[0].staff_employment_access_blocked) return res.status(401).json({ error: 'Staff portal access is unavailable before employment starts or after employment ends.' });
 
     // If a password reset has occurred after this token was issued, reject it.
     // decoded.iat is in epoch seconds; tokens_valid_after is a Date object.

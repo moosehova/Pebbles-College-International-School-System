@@ -51,6 +51,30 @@ function calculateEmploymentProration(year, month, employmentDate, lastWorkingDa
   };
 }
 
+function calculateStaffPayrollProration(staff, year, month) {
+  const starts = [
+    staff?.employment_date,
+    staff?.contract_effective_from,
+  ].map(value => parseDateOnly(value, null)).filter(Boolean);
+  const ends = [
+    staff?.last_working_date,
+    staff?.contract_end_date,
+    staff?.contract_effective_to,
+  ].map(value => parseDateOnly(value, null)).filter(Boolean);
+  const latestStart = starts.length
+    ? starts.reduce((latest, value) => value > latest ? value : latest)
+    : null;
+  const earliestEnd = ends.length
+    ? ends.reduce((earliest, value) => value < earliest ? value : earliest)
+    : null;
+  return calculateEmploymentProration(
+    year,
+    month,
+    latestStart ? latestStart.toISOString().slice(0, 10) : null,
+    earliestEnd ? earliestEnd.toISOString().slice(0, 10) : null
+  );
+}
+
 function effectiveEmploymentStatus(staff, today = new Date()) {
   const currentDate = parseDateOnly(today, new Date());
   const lastDay = parseDateOnly(staff?.last_working_date, null);
@@ -63,5 +87,6 @@ function effectiveEmploymentStatus(staff, today = new Date()) {
 
 module.exports = {
   calculateEmploymentProration,
+  calculateStaffPayrollProration,
   effectiveEmploymentStatus,
 };

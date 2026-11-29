@@ -401,7 +401,7 @@ async function readPrivateFile(storagePath) {
   }
   return {
     buffer: fs.readFileSync(target),
-    contentType: require('mime-types').lookup(target) || 'application/octet-stream',
+    contentType: 'application/octet-stream',
   };
 }
 

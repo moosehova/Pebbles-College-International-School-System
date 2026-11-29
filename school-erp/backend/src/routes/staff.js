@@ -451,7 +451,7 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
   const effectiveTo = body.effective_to || null;
   const isValidDateOnly = value => (
     typeof value === 'string'
-    && /^\\d{4}-\\d{2}-\\d{2}$/.test(value)
+    && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)
     && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))
     && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
   );

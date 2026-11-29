@@ -79,5 +79,207 @@
     calendarStatus.classList.add('is-error');
    });
  }
- const form=document.getElementById('schoolEnquiryForm');form?.addEventListener('submit',e=>{e.preventDefault();const d=new FormData(form),subject=encodeURIComponent('Website enquiry: '+d.get('topic')),body=encodeURIComponent('Name: '+d.get('name')+'\nEmail: '+d.get('email')+'\nPhone: '+(d.get('phone')||'Not provided')+'\nEnquiry type: '+d.get('topic')+'\n\nMessage:\n'+d.get('message'));window.location.href='mailto:Office.pebblescollege@gmail.com?subject='+subject+'&body='+body;});
+
+ // Public enquiry forms submit directly to the School CRM.
+ const enquiryEndpoint='/api/public/enquiries';
+ const openEnquiry=(topic)=>{
+  const modal=document.getElementById('pebblesEnquiryModal');
+  const select=modal?.querySelector('[name="topic"]');
+  if(select&&topic){
+   const match=[...select.options].find(o=>o.value.toLowerCase().includes(String(topic).toLowerCase())||String(topic).toLowerCase().includes(o.value.toLowerCase()));
+   if(match)select.value=match.value;
+  }
+  if(modal){modal.hidden=false;document.body.classList.add('has-contact-modal');modal.querySelector('[name="full_name"]')?.focus();}
+ };
+ const enquiryModal=document.createElement('div');
+ enquiryModal.id='pebblesEnquiryModal';
+ enquiryModal.className='pebbles-modal';
+ enquiryModal.hidden=true;
+ enquiryModal.innerHTML=
+  '<div class="pebbles-modal-backdrop" data-enquiry-close></div>'+
+  '<section class="pebbles-modal-card" role="dialog" aria-modal="true" aria-labelledby="pebblesEnquiryTitle">'+
+   '<button type="button" class="pebbles-modal-close" data-enquiry-close aria-label="Close enquiry form">×</button>'+
+   '<div class="pebbles-modal-eyebrow">PEBBLES COLLEGE · GET IN TOUCH</div>'+
+   '<h2 id="pebblesEnquiryTitle">How can we help your family?</h2>'+
+   '<p class="pebbles-modal-intro">Send a message to our school team. Your enquiry will be recorded securely and sent to the office.</p>'+
+   '<form id="pebblesQuickEnquiry" class="pebbles-contact-form">'+
+    '<div class="pebbles-contact-fields">'+
+     '<label>Full name<input name="full_name" autocomplete="name" maxlength="140" required placeholder="Your full name"></label>'+
+     '<label>Email address<input name="email" type="email" autocomplete="email" maxlength="255" required placeholder="you@example.com"></label>'+
+     '<label>Phone number <span>(optional)</span><input name="phone" type="tel" autocomplete="tel" maxlength="40" placeholder="+260"></label>'+
+     '<label>Enquiry topic<select name="topic" required><option value="General enquiry">General enquiry</option><option value="Admissions">Admissions</option><option value="Book a school visit">Book a school visit</option><option value="Outside School Hours Care">Outside School Hours Care</option><option value="Academic programmes">Academic programmes</option><option value="School events">School events</option></select></label>'+
+     '<label class="pebbles-contact-full">Your message<textarea name="message" rows="4" maxlength="4000" required placeholder="Tell us what you would like to know…"></textarea></label>'+
+     '<label class="pebbles-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>'+
+    '</div>'+
+    '<div class="pebbles-form-feedback" role="status" aria-live="polite"></div>'+
+    '<button class="pebbles-send-button" type="submit"><span>Send enquiry</span><span aria-hidden="true">→</span></button>'+
+    '<p class="pebbles-form-privacy">Your details are used by Pebbles College to respond to this enquiry.</p>'+
+   '</form>'+
+  '</section>';
+document.body.appendChild(enquiryModal);
+const closeEnquiry=()=>{
+ enquiryModal.hidden=true;
+ document.body.classList.remove('has-contact-modal');
+};
+enquiryModal.addEventListener('click',e=>{if(e.target.closest('[data-enquiry-close]'))closeEnquiry();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!enquiryModal.hidden)closeEnquiry();});
+enquiryModal.querySelector('form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const form=e.currentTarget,button=form.querySelector('button[type="submit"]'),feedback=form.querySelector('.pebbles-form-feedback');
+ const data=Object.fromEntries(new FormData(form).entries());
+ button.disabled=true;button.querySelector('span').textContent='Sending…';feedback.textContent='';
+ try{
+  const response=await fetch(enquiryEndpoint,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'We could not send your enquiry.');
+  form.reset();
+  feedback.textContent='Thank you. Your enquiry has been received by Pebbles College. Our team will be in touch.';
+  feedback.classList.add('is-success');
+  button.querySelector('span').textContent='Sent successfully';
+  window.setTimeout(closeEnquiry,2600);
+ }catch(err){
+  feedback.textContent=err.message||'Something went wrong. Please try again.';
+  feedback.classList.remove('is-success');
+  button.querySelector('span').textContent='Try again';
+ }finally{
+  button.disabled=false;
+  if(button.querySelector('span').textContent==='Sending…')button.querySelector('span').textContent='Send enquiry';
+ }
+});
+
+// Keep contact CTAs on the website. Email addresses in the header/footer remain normal mail links.
+document.addEventListener('click',e=>{
+ const link=e.target.closest('a[href^="mailto:Office.pebblescollege@gmail.com"]');
+ if(!link||link.closest('.topline,footer,.contactcard'))return;
+ const label=link.textContent.trim();
+ const subject=new URL(link.href).searchParams.get('subject')||'';
+ if(!subject&&!/enquir|talk to|contact the school|book a school visit|ask the school/i.test(label))return;
+ e.preventDefault();
+ const topic=/OSHC|outside school/i.test(subject+' '+label)?'Outside School Hours Care':
+  /visit/i.test(subject+' '+label)?'Book a school visit':
+  /admission/i.test(subject+' '+label)?'Admissions':
+  /academic/i.test(subject+' '+label)?'Academic programmes':'General enquiry';
+ openEnquiry(topic);
+});
+
+// Upgrade the existing Contact page form to use the same CRM submission endpoint.
+const contactForm=document.getElementById('schoolEnquiryForm');
+if(contactForm){
+ const helper=contactForm.querySelector('.form-heading .copy');
+ if(helper)helper.textContent='Send your message here. It goes directly to the Pebbles College school team.';
+ const button=contactForm.querySelector('button[type="submit"]');
+ if(button)button.textContent='Send enquiry →';
+ const disclaimer=contactForm.querySelector('.form-disclaimer');
+ if(disclaimer)disclaimer.textContent='Your enquiry is securely recorded by the school. We will use your contact details to reply.';
+ const feedback=document.createElement('div');
+ feedback.className='pebbles-form-feedback';
+ feedback.setAttribute('role','status');
+ feedback.setAttribute('aria-live','polite');
+ contactForm.insertBefore(feedback,contactForm.querySelector('.form-submit'));
+ contactForm.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(contactForm).entries());
+  data.full_name=data.name;data.topic=data.topic||'General enquiry';
+  const submit=contactForm.querySelector('[type="submit"]');
+  submit.disabled=true;submit.textContent='Sending…';feedback.textContent='';
+  try{
+   const response=await fetch(enquiryEndpoint,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
+   const result=await response.json();
+   if(!response.ok)throw new Error(result.error||'Could not send your enquiry.');
+   contactForm.reset();feedback.textContent='Thank you. Your enquiry has been received. The school team will be in touch.';
+   feedback.classList.add('is-success');
+  }catch(err){feedback.textContent=err.message;feedback.classList.remove('is-success');}
+  finally{submit.disabled=false;submit.textContent='Send enquiry →';}
+ });
+}
+
+// Persistent WhatsApp and live-chat controls on every public page.
+const visitorChatKey='pebbles_public_chat_token_v1';
+const chatWidget=document.createElement('div');
+chatWidget.className='pebbles-contact-widget';
+chatWidget.innerHTML=
+ '<a class="pebbles-whatsapp-button" href="https://wa.me/260770272008?text='+encodeURIComponent('Hello Pebbles College, I would like to make an enquiry.')+'" target="_blank" rel="noopener noreferrer" aria-label="Chat with Pebbles College on WhatsApp">'+
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16.05 3.2A12.7 12.7 0 0 0 5.14 22.4L3.4 28.8l6.55-1.72A12.8 12.8 0 1 0 16.05 3.2Zm0 23.1a10.2 10.2 0 0 1-5.2-1.42l-.37-.22-3.89 1.02 1.04-3.79-.24-.39a10.3 10.3 0 1 1 8.66 4.8Zm5.65-7.72c-.31-.16-1.84-.9-2.13-1s-.5-.16-.72.16-.82 1.01-1 1.22-.37.24-.68.08a8.45 8.45 0 0 1-2.5-1.55 9.3 9.3 0 0 1-1.72-2.15c-.18-.31-.02-.48.14-.64.14-.14.31-.37.47-.55.15-.18.2-.31.31-.52.1-.21.05-.39-.03-.55-.08-.16-.72-1.74-.98-2.38-.26-.62-.52-.53-.72-.54h-.61c-.21 0-.55.08-.84.39-.29.31-1.1 1.07-1.1 2.62s1.12 3.04 1.28 3.25c.16.21 2.2 3.36 5.33 4.71.75.32 1.33.51 1.79.65.75.24 1.43.2 1.97.12.6-.09 1.84-.76 2.1-1.5.26-.73.26-1.36.18-1.49-.08-.13-.29-.21-.6-.37Z"/></svg>'+
+  '<span>WhatsApp</span></a>'+
+ '<button class="pebbles-chat-launch" type="button" aria-expanded="false"><span class="pebbles-chat-bubble" aria-hidden="true">✦</span><span>Chat with us</span></button>'+
+ '<section class="pebbles-chat-panel" hidden aria-label="Pebbles College live chat">'+
+  '<header class="pebbles-chat-header"><div><strong>Talk to Pebbles College</strong><small>Send a message to our school team</small></div><button type="button" class="pebbles-chat-close" aria-label="Close chat">×</button></header>'+
+  '<div class="pebbles-chat-messages" aria-live="polite"><div class="pebbles-chat-welcome">Welcome! Leave us a message and our team will reply here.</div></div>'+
+  '<form class="pebbles-chat-start"><label>Your name<input name="visitor_name" required maxlength="140" autocomplete="name" placeholder="Full name"></label><label>Email address<input name="visitor_email" type="email" required maxlength="255" autocomplete="email" placeholder="you@example.com"></label><label>How can we help?<textarea name="body" required maxlength="2000" rows="3" placeholder="Type your message…"></textarea></label><label class="pebbles-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><div class="pebbles-chat-error" role="status"></div><button type="submit">Start conversation →</button></form>'+
+  '<form class="pebbles-chat-reply" hidden><textarea name="body" required maxlength="2000" rows="2" placeholder="Write a message…"></textarea><button type="submit" aria-label="Send message">➤</button></form>'+
+  '<div class="pebbles-chat-footnote">For a quicker response, you can also message us on WhatsApp.</div>'+
+ '</section>';
+document.body.appendChild(chatWidget);
+
+const chatLaunch=chatWidget.querySelector('.pebbles-chat-launch');
+const chatPanel=chatWidget.querySelector('.pebbles-chat-panel');
+const chatClose=chatWidget.querySelector('.pebbles-chat-close');
+const chatStart=chatWidget.querySelector('.pebbles-chat-start');
+const chatReply=chatWidget.querySelector('.pebbles-chat-reply');
+const chatMessages=chatWidget.querySelector('.pebbles-chat-messages');
+const chatError=chatWidget.querySelector('.pebbles-chat-error');
+let chatToken=localStorage.getItem(visitorChatKey)||'';
+let chatPoll=null;
+
+const addChatMessage=message=>{
+ const item=document.createElement('div');
+ item.className='pebbles-chat-message '+(message.sender_type==='visitor'?'from-visitor':'from-school');
+ const label=document.createElement('small');label.textContent=message.sender_type==='visitor'?'You':'Pebbles College';
+ const body=document.createElement('p');body.textContent=message.body||'';
+ item.append(label,body);chatMessages.appendChild(item);
+ chatMessages.scrollTop=chatMessages.scrollHeight;
+};
+const loadVisitorChat=async()=>{
+ if(!chatToken)return;
+ try{
+  const response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/messages',{headers:{Accept:'application/json'},cache:'no-store'});
+  if(!response.ok)throw new Error('Chat is temporarily unavailable.');
+  const result=await response.json();
+  chatMessages.replaceChildren();
+  (result.messages||[]).forEach(addChatMessage);
+  if(result.status==='closed'){
+   chatError.textContent='This conversation has been closed by the school. Start a new chat to send another message.';
+   chatReply.hidden=true;
+  }
+ }catch(err){chatError.textContent=err.message||'Could not refresh messages.';}
+};
+const openChat=()=>{
+ chatPanel.hidden=false;chatLaunch.setAttribute('aria-expanded','true');
+ if(chatToken){
+  chatStart.hidden=true;chatReply.hidden=false;loadVisitorChat();
+  if(!chatPoll)chatPoll=window.setInterval(loadVisitorChat,5000);
+ }else{chatStart.hidden=false;chatReply.hidden=true;}
+};
+const closeChat=()=>{
+ chatPanel.hidden=true;chatLaunch.setAttribute('aria-expanded','false');
+ if(chatPoll){window.clearInterval(chatPoll);chatPoll=null;}
+};
+chatLaunch.addEventListener('click',()=>chatPanel.hidden?openChat():closeChat());
+chatClose.addEventListener('click',closeChat);
+chatStart.addEventListener('submit',async e=>{
+ e.preventDefault();chatError.textContent='';
+ const button=chatStart.querySelector('button[type="submit"]');button.disabled=true;button.textContent='Starting…';
+ const data=Object.fromEntries(new FormData(chatStart).entries());
+ try{
+  const response=await fetch('/api/public/chat/conversations',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(data)});
+  const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not start chat.');
+  chatToken=result.visitor_token;localStorage.setItem(visitorChatKey,chatToken);
+  chatStart.hidden=true;chatReply.hidden=false;chatMessages.replaceChildren();loadVisitorChat();
+  if(!chatPoll)chatPoll=window.setInterval(loadVisitorChat,5000);
+ }catch(err){chatError.textContent=err.message||'Could not start chat.';}
+ finally{button.disabled=false;button.textContent='Start conversation →';}
+});
+chatReply.addEventListener('submit',async e=>{
+ e.preventDefault();
+ const field=chatReply.querySelector('textarea');
+ const body=field.value.trim();if(!body||!chatToken)return;
+ const button=chatReply.querySelector('button');button.disabled=true;
+ try{
+  const response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/messages',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({body})});
+  const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not send message.');
+  field.value='';chatError.textContent='';addChatMessage(result);
+ }catch(err){chatError.textContent=err.message||'Could not send message.';}
+ finally{button.disabled=false;}
+});
+\n})();
 })();

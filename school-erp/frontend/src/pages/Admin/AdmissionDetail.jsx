@@ -625,12 +625,19 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
     <>
       {/* Backdrop */}
       <div
+        className="admission-detail-backdrop"
         onClick={onClose}
+        aria-hidden="true"
         style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.3)', zIndex: 100 }}
       />
 
       {/* Panel */}
-      <div style={{
+      <div
+        className="admission-detail-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Admission application details"
+        style={{
         position: 'fixed', top: 0, right: 0, bottom: 0, zIndex: 101,
         width: 'min(560px, 100vw)',
         background: 'var(--surface)',
@@ -640,7 +647,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
       }}>
 
         {/* Header */}
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+        <div className="admission-detail-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
           {loading ? (
             <div style={{ color: 'var(--muted)', fontSize: 14 }}>Loading…</div>
           ) : adm ? (
@@ -676,7 +683,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
 
         {/* Tabs */}
         {adm && (
-          <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+          <div className="admission-detail-tabs" style={{ display: 'flex', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
             {[
               { key: 'info',      label: 'Application' },
               ...(adm.assessments?.length ? [{ key: 'assessment', label: 'Assessment' }] : []),
@@ -719,7 +726,7 @@ export default function AdmissionDetail({ admissionId, onClose, onUpdated, class
         )}
 
         {/* Body */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
+        <div className="admission-detail-body" style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
           {loading && <div style={{ color: 'var(--muted)', textAlign: 'center', paddingTop: 40 }}>Loading…</div>}
 
           {adm && activeTab === 'info' && (

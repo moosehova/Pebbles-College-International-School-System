@@ -148,9 +148,10 @@ router.post('/chats/:id/attachments', (req, res) => {
       const storageKey = await savePrivateFile(req.file, 'website-chat/' + conversation.id);
       const filename = safeFilename(req.file.originalname);
       const senderName = [req.user.first_name, req.user.last_name].filter(Boolean).join(' ') || 'Pebbles College';
+      const body = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 2000) || null : null;
       const result = await pool.query(
-        "INSERT INTO website_chat_messages (conversation_id,sender_type,sender_user_id,sender_name,body,attachment_url,attachment_name,attachment_type,attachment_size) VALUES ($1,'staff',$2,$3,NULL,$4,$5,$6,$7) RETURNING id,sender_type,sender_user_id,sender_name,body,attachment_name,attachment_type,attachment_size,created_at",
-        [conversation.id, req.user.id, senderName, storageKey, filename, req.file.mimetype, req.file.size]
+        "INSERT INTO website_chat_messages (conversation_id,sender_type,sender_user_id,sender_name,body,attachment_url,attachment_name,attachment_type,attachment_size) VALUES ($1,'staff',$2,$3,$4,$5,$6,$7,$8) RETURNING id,sender_type,sender_user_id,sender_name,body,attachment_name,attachment_type,attachment_size,created_at",
+        [conversation.id, req.user.id, senderName, body, storageKey, filename, req.file.mimetype, req.file.size]
       );
       await pool.query('UPDATE website_chat_conversations SET last_message_at=NOW(),updated_at=NOW(),assigned_to=$1 WHERE id=$2', [req.user.id, conversation.id]);
       res.set('Cache-Control', 'no-store');

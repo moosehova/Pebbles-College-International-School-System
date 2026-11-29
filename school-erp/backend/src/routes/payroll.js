@@ -534,12 +534,19 @@ router.get('/', requirePermission('payroll.view'), async (req, res) => {
       SELECT pr.*, u.email as processed_by_email,
              COUNT(pi.id) as staff_count,
              SUM(pi.net_salary::NUMERIC) as total_net,
-             SUM(pi.gross_salary::NUMERIC) as total_gross
+             SUM(pi.gross_salary::NUMERIC) as total_gross,
+             pb.id AS payment_batch_id,
+             pb.status AS payment_batch_status,
+             pb.currency AS payment_batch_currency,
+             pb.item_count AS payment_batch_item_count,
+             pb.total_net_pay AS payment_batch_total_net_pay,
+             pb.paid_at AS payment_batch_paid_at
       FROM payroll_runs pr
       LEFT JOIN users u ON u.id = pr.processed_by
       LEFT JOIN payroll_items pi ON pi.payroll_run_id = pr.id
+      LEFT JOIN payroll_payment_batches pb ON pb.payroll_run_id=pr.id
       WHERE pr.school_id = $1
-      GROUP BY pr.id, u.email
+      GROUP BY pr.id, u.email, pb.id
       ORDER BY pr.year DESC, pr.month DESC
     `, [req.user.school_id]);
     res.json(result.rows);
@@ -1805,6 +1812,48 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Mark an imported EFT batch as paid after the bank confirms the transfer.
+router.put('/:id/payment-batch/paid', requirePermission('payroll.manage'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(`
+      UPDATE payroll_payment_batches pb
+      SET status='PAID', paid_at=NOW()
+      FROM payroll_runs pr
+      WHERE pb.payroll_run_id=pr.id
+        AND pb.payroll_run_id=$1
+        AND pb.school_id=$2
+        AND pb.status='APPROVED'
+        AND pr.status='processed'
+      RETURNING pb.*
+    `, [req.params.id, req.user.school_id]);
+    if (!result.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Only an approved, processed payment batch can be marked as paid.' });
+    }
+    await client.query(
+      "UPDATE payroll_payment_batch_items SET status='PAID' WHERE batch_id=$1 AND status='APPROVED'",
+      [result.rows[0].id]
+    );
+    await client.query('COMMIT');
+    logAudit(req, {
+      action: 'mark_paid',
+      entityType: 'payroll_payment_batch',
+      entityId: result.rows[0].id,
+      entityLabel: `Payroll batch ${result.rows[0].payroll_run_id}`,
+      after: result.rows[0],
+    });
+    res.json(result.rows[0]);
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[payroll batch paid]', err.message);
+    res.status(500).json({ error: 'Unable to update payment batch status.' });
+  } finally {
+    client.release();
   }
 });
 

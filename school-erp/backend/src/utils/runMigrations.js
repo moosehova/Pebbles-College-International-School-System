@@ -61,6 +61,7 @@ const MIGRATION_FILES = [
   'add_year_versioned_statutory_config.sql',
   'add_staff_contracts_and_payment_batches.sql',
   'add_payroll_contractor_wht_tax_point.sql',
+  'add_october_payroll_complete_detail.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

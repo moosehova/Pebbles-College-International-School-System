@@ -61,7 +61,7 @@ export default function StaffProfile() {
           napsa_enabled: true,
           nhima_enabled: true,
           paye_enabled: true,
-          napsa_exemption_locked: true,
+          napsa_exemption_locked: false,
         },
         audit: [],
       }))
@@ -513,20 +513,14 @@ export default function StaffProfile() {
             ) : (
               <>
                 <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
-                  Employee contribution settings. PAYE remains compulsory and is never configurable here.
+                  Employee-side statutory contribution settings. PAYE is always calculated on gross emoluments. These switches affect employee deductions only; employer contributions remain calculated separately.
                 </p>
-                {overrides?.overrides?.napsa_exemption_locked && (
-                  <p style={{ fontSize: 12, color: 'var(--amber, #9A6700)', marginBottom: 12 }}>
-                    NAPSA remains ON until HR/Finance verifies and documents that this employee is not legally liable to contribute. Do not switch it off for an eligible employee.
-                  </p>
-                )}
                 {[
                   { key: 'napsa_enabled', label: 'NAPSA', desc: 'National Pension Scheme Authority contribution' },
                   { key: 'nhima_enabled', label: 'NHIMA', desc: 'National Health Insurance Management Authority contribution' },
                 ].map(({ key, label, desc }) => {
                   const enabled = overrides?.overrides?.[key] ?? true
                   const isSaving = savingOverride === key
-                  const isLocked = key === 'napsa_enabled' && overrides?.overrides?.napsa_exemption_locked
                   return (
                     <div key={key} className="flex items-center justify-between statutory-control-row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
                       <div>
@@ -538,8 +532,8 @@ export default function StaffProfile() {
                           className="btn btn-ghost btn-sm btn-icon statutory-control-button"
                           style={{ color: enabled ? 'var(--green)' : 'var(--muted)', padding: 0 }}
                           onClick={() => handleToggleOverride(key, enabled)}
-                          disabled={!!savingOverride || !!isLocked || !overrideReason.trim()}
-                          title={isLocked ? 'Locked pending documented NAPSA compliance approval' : enabled ? `Disable ${label}` : `Enable ${label}`}
+                          disabled={!!savingOverride || !overrideReason.trim()}
+                          title={enabled ? `Disable employee-side ${label}` : `Enable employee-side ${label}`}
                         >
                           {isSaving ? (
                             <span style={{ fontSize: 11, color: 'var(--muted)' }}>Saving…</span>
@@ -551,7 +545,7 @@ export default function StaffProfile() {
                         </button>
                       ) : (
                         <span className={`badge ${enabled ? 'badge-green' : 'badge-gray'}`}>
-                          {isLocked ? 'Locked ON' : enabled ? 'Enabled' : 'Disabled'}
+                          {enabled ? 'Enabled' : 'Disabled'}
                         </span>
                       )}
                     </div>

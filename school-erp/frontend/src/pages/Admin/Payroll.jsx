@@ -20,6 +20,7 @@ const VARIABLE_FIELDS = [
   { key: 'gratuity', label: 'Gratuity paid' },
 ]
 const amount = value => Number.parseFloat(value || 0) || 0
+const isTrueFlag = value => value === true || value === 'true'
 
 export default function Payroll() {
   const { previewPdf } = usePdfPreview()
@@ -148,7 +149,7 @@ export default function Payroll() {
     }
   }, { gross: 0, variable: 0, customDeductions: 0, withholdingTax: 0, contractors: 0, stipends: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
 
-  const insufficientCount = items.filter(item => item.insufficient_pay).length
+  const insufficientCount = items.filter(item => isTrueFlag(item.insufficient_pay)).length
   const fmtK = value => `K ${amount(value).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
   const updateVariableField = (staffId, field, value) => {
@@ -707,7 +708,7 @@ export default function Payroll() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.id}>
-                      <td><strong>{item.staff_name}</strong><small className="payroll-table-sub">{item.staff_number}</small>{item.insufficient_pay && <AlertTriangle size={12} color="var(--amber)"/>}</td>
+                      <td><strong>{item.staff_name}</strong><small className="payroll-table-sub">{item.staff_number}</small>{isTrueFlag(item.insufficient_pay) && <AlertTriangle size={12} color="var(--amber)"/>}</td>
                       <td>{fmtK(amount(item.basic_salary) + amount(item.allowances))}</td>
                       <td>{fmtK(item.variable_earnings_total)}</td>
                       <td><strong>{fmtK(item.gross_salary)}</strong></td>
@@ -726,7 +727,7 @@ export default function Payroll() {
                 <article className="payroll-result-card" key={item.id}>
                   <header>
                     <div><strong>{item.staff_name}</strong><span>{item.staff_number}</span></div>
-                    {item.insufficient_pay && <span className="badge badge-amber"><AlertTriangle size={12}/> Loan shortfall</span>}
+                    {isTrueFlag(item.insufficient_pay) && <span className="badge badge-amber"><AlertTriangle size={12}/> Loan shortfall</span>}
                   </header>
                   <div className="payroll-result-money">
                     <div><span>Gross pay</span><strong>{fmtK(item.gross_salary)}</strong></div>

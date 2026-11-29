@@ -1489,3 +1489,16 @@ img{height:auto}
   .pebbles-contact-fields { grid-template-columns: 1fr; gap: 10px; }
   .pebbles-contact-full { grid-column: auto; }
 }
+
+.pebbles-chat-restart {
+  margin-left: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #123d78;
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

@@ -2626,3 +2626,87 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   .auth-new-account { align-items: flex-start; flex-direction: column; }
   .auth-create-link { min-height: 34px; }
 }
+
+
+/* ── Pebbles College brand alignment: navy, blue and gold ─────────────── */
+:root {
+  --color-primary: #123d78;
+  --color-primary-light: #174b88;
+  --color-primary-dark: #092b59;
+  --color-lime: #f4c629;
+  --color-lime-dark: #e8b916;
+  --color-gold: #f4c629;
+  --color-gold-dark: #d9aa00;
+  --color-border-focus: #123d78;
+}
+.auth-brand {
+  background-color: #092b59;
+  background-image:
+    linear-gradient(132deg, rgba(9,43,89,.96) 0%, rgba(18,61,120,.86) 54%, rgba(9,43,89,.78) 100%),
+    url("https://pebbleseducation.com.au/assets/school-community.webp");
+  background-size: cover;
+  background-position: center 36%;
+}
+.auth-brand::before,
+.auth-brand::after {
+  border-color: rgba(244,198,41,.2);
+}
+.auth-brand-orbit-one { background: rgba(244,198,41,.08); }
+.auth-brand-orbit-two { background: rgba(255,255,255,.04); }
+.auth-brand-eyebrow { color: #f4c629; }
+.auth-brand-copy h2 em { color: #f4c629; }
+.auth-journey-card {
+  border-color: rgba(244,198,41,.24);
+  background: rgba(7,31,64,.52);
+  box-shadow: 0 18px 48px rgba(0,0,0,.22);
+}
+.auth-journey-step { border-left-color: rgba(244,198,41,.82); }
+.auth-journey-number { color: #f4c629; }
+.auth-brand-footer a { color: #f4c629; }
+.auth-brand-footer a:hover { color: #fff; }
+.auth-form-panel {
+  background:
+    radial-gradient(circle at 92% 9%, rgba(244,198,41,.16), transparent 18rem),
+    radial-gradient(circle at 0% 100%, rgba(18,61,120,.08), transparent 20rem),
+    #f7f8fa;
+}
+.auth-form-box {
+  border-color: #e3e9f1;
+  box-shadow: 0 22px 70px rgba(9,43,89,.09), 0 2px 8px rgba(9,43,89,.04);
+}
+.auth-form-eyebrow { color: #123d78; }
+.auth-form-box h1 { color: #092b59; }
+.auth-form-box .auth-subtitle { color: #68788c; }
+.auth-password-heading > a { color: #123d78; }
+.auth-form-box .form-label { color: #172b45; }
+.auth-form-box .form-input {
+  border-color: #dce5f0;
+  background: #fbfcfe;
+}
+.auth-form-box .form-input:focus {
+  border-color: #123d78;
+  box-shadow: 0 0 0 4px rgba(18,61,120,.11);
+}
+.auth-form-box .form-input::placeholder { color: #97a6b7; }
+.auth-form-box .pw-toggle { color: #53657a; }
+.auth-form-box .btn-primary {
+  background: #123d78;
+  box-shadow: 0 7px 16px rgba(18,61,120,.17);
+}
+.auth-form-box .btn-primary:hover:not(:disabled) { background: #092b59; }
+.auth-new-account {
+  border-color: #e1e8f1;
+  background: #f5f8fc;
+}
+.auth-new-account strong { color: #092b59; }
+.auth-new-account > div span { color: #68788c; }
+.auth-create-link { color: #123d78; }
+.auth-secure-note { color: #68788c; }
+.auth-secure-note svg { stroke: #123d78; }
+
+@media (max-width: 768px) {
+  .auth-brand {
+    background-position: center 42%;
+  }
+  .auth-brand-copy h2 { text-shadow: 0 2px 18px rgba(0,0,0,.2); }
+}

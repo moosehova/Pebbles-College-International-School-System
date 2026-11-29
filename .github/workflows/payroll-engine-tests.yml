@@ -14,6 +14,7 @@ on:
       - 'school-erp/backend/migrations/add_payroll_variable_earnings.sql'
       - 'school-erp/backend/schema.sql'
       - 'school-erp/backend/tests/payroll-variable-earnings.test.js'
+      - 'school-erp/backend/tests/globalSetup.js'
       - 'school-erp/frontend/src/pages/Admin/Payroll.jsx'
       - 'school-erp/frontend/src/pages/Admin/StaffProfile.jsx'
       - 'school-erp/frontend/src/index.css'
@@ -57,6 +58,9 @@ jobs:
 
       - name: Check variable earnings integration test syntax
         run: node --check tests/payroll-variable-earnings.test.js
+
+      - name: Check isolated test database reset syntax
+        run: node --check tests/globalSetup.js
 
       - name: Run payroll engine regression tests
         run: npm run test:payroll-engine

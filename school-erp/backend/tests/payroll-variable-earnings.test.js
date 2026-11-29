@@ -135,7 +135,7 @@ describe('period variable taxable emoluments', () => {
       [staffId, TEST_MONTH, TEST_YEAR]
     );
     expect(audit.rows).toHaveLength(1);
-    expect(audit.rows[0].reason).toBe('Approved monthly variable earnings schedule');
+    expect(audit.rows[0].reason).toBe('Approved monthly variable earnings and deductions');
     expect(Number(audit.rows[0].new_values.bonus)).toBe(1000);
     expect(Number(audit.rows[0].new_values.other_taxable_emoluments)).toBe(10);
 

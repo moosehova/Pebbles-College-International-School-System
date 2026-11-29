@@ -3,6 +3,10 @@
   "trailingSlash": false,
   "routes": [
     {
+      "src": "/api/(.*)",
+      "dest": "https://pebbles-college-international-schoo.vercel.app/api/$1"
+    },
+    {
       "src": "/about/?$",
       "dest": "/about.html"
     },

@@ -214,7 +214,8 @@ chatWidget.innerHTML=
   '<header class="pebbles-chat-header"><div><strong>Talk to Pebbles College</strong><small>Send a message to our school team</small></div><button type="button" class="pebbles-chat-close" aria-label="Close chat">×</button></header>'+
   '<div class="pebbles-chat-messages" aria-live="polite"><div class="pebbles-chat-welcome">Welcome! Leave us a message and our team will reply here.</div></div>'+
   '<form class="pebbles-chat-start"><label>Your name<input name="visitor_name" required maxlength="140" autocomplete="name" placeholder="Full name"></label><label>Email address<input name="visitor_email" type="email" required maxlength="255" autocomplete="email" placeholder="you@example.com"></label><label>How can we help?<textarea name="body" required maxlength="2000" rows="3" placeholder="Type your message…"></textarea></label><label class="pebbles-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><div class="pebbles-chat-error" role="status"></div><button type="submit">Start conversation →</button></form>'+
-  '<form class="pebbles-chat-reply" hidden><textarea name="body" required maxlength="2000" rows="2" placeholder="Write a message…"></textarea><button type="submit" aria-label="Send message">➤</button></form>'+
+  '<form class="pebbles-chat-reply" hidden><label class="pebbles-chat-attach" title="Attach a file"><input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,image/jpeg,image/png,image/webp,image/gif,application/pdf"><span aria-hidden="true">📎</span></label><textarea name="body" maxlength="2000" rows="2" placeholder="Write a message…"></textarea><button type="submit" aria-label="Send message">➤</button></form>'+
+  '<div class="pebbles-chat-file-pending" hidden></div>'+
   '<div class="pebbles-chat-error" data-chat-status role="status" aria-live="polite"></div>'+
   '<div class="pebbles-chat-footnote">For a quicker response, you can also message us on WhatsApp.</div>'+
  '</section>';
@@ -229,19 +230,58 @@ const chatMessages=chatWidget.querySelector('.pebbles-chat-messages');
 const chatError=chatWidget.querySelector('[data-chat-status]');
 let chatToken=localStorage.getItem(visitorChatKey)||'';
 let chatPoll=null;
+let chatLoadInFlight=false;
+let chatPendingFile=null;
+const chatFileInput=chatReply.querySelector('input[type="file"]');
+const chatFilePending=chatWidget.querySelector('.pebbles-chat-file-pending');
 
 const addChatMessage=message=>{
  const item=document.createElement('div');
  item.className='pebbles-chat-message '+(message.sender_type==='visitor'?'from-visitor':'from-school');
  const label=document.createElement('small');label.textContent=message.sender_type==='visitor'?'You':'Pebbles College';
- const body=document.createElement('p');body.textContent=message.body||'';
- item.append(label,body);chatMessages.appendChild(item);
+ item.append(label);
+ if(message.body){
+  const body=document.createElement('p');body.textContent=message.body;item.append(body);
+ }
+ if(message.attachment_url){
+  const attachment=document.createElement('a');
+  attachment.className='pebbles-chat-attachment';
+  attachment.href=message.attachment_url;
+  attachment.target='_blank';
+  attachment.rel='noopener noreferrer';
+  const symbol=document.createElement('span');symbol.textContent='📎';
+  const name=document.createElement('strong');name.textContent=message.attachment_name||'Download attachment';
+  attachment.append(symbol,name);
+  item.append(attachment);
+ }
+ chatMessages.appendChild(item);
  chatMessages.scrollTop=chatMessages.scrollHeight;
 };
+const showPendingFile=()=>{
+ if(!chatPendingFile){chatFilePending.hidden=true;chatFilePending.replaceChildren();return;}
+ chatFilePending.hidden=false;
+ chatFilePending.replaceChildren();
+ const name=document.createElement('span');name.textContent=chatPendingFile.name;
+ const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','Remove attachment');
+ remove.addEventListener('click',()=>{chatPendingFile=null;chatFileInput.value='';showPendingFile();});
+ chatFilePending.append(name,remove);
+};
+chatFileInput.addEventListener('change',()=>{
+ const file=chatFileInput.files?.[0]||null;
+ if(!file){chatPendingFile=null;showPendingFile();return;}
+ const allowed=['image/jpeg','image/png','image/webp','image/gif','application/pdf'];
+ if(!allowed.includes(file.type)){chatError.textContent='Please choose a JPG, PNG, WEBP, GIF or PDF file.';chatFileInput.value='';return;}
+ if(file.size>8*1024*1024){chatError.textContent='Files must be 8 MB or smaller.';chatFileInput.value='';return;}
+ chatError.textContent='';chatPendingFile=file;showPendingFile();
+});
 const loadVisitorChat=async()=>{
- if(!chatToken)return;
+ if(!chatToken||chatLoadInFlight)return;
+ chatLoadInFlight=true;
  try{
-  const response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/messages',{headers:{Accept:'application/json'},cache:'no-store'});
+  const response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/messages?_ts='+Date.now(),{
+   headers:{Accept:'application/json','Cache-Control':'no-cache','Pragma':'no-cache'},
+   cache:'no-store'
+  });
   if(!response.ok)throw new Error('Chat is temporarily unavailable.');
   const result=await response.json();
   chatMessages.replaceChildren();
@@ -268,12 +308,13 @@ const loadVisitorChat=async()=>{
    chatReply.hidden=true;
   }
  }catch(err){chatError.textContent=err.message||'Could not refresh messages.';}
+ finally{chatLoadInFlight=false;}
 };
 const openChat=()=>{
  chatPanel.hidden=false;chatLaunch.setAttribute('aria-expanded','true');
  if(chatToken){
   chatStart.hidden=true;chatReply.hidden=false;loadVisitorChat();
-  if(!chatPoll)chatPoll=window.setInterval(loadVisitorChat,5000);
+  if(!chatPoll)chatPoll=window.setInterval(loadVisitorChat,2500);
  }else{chatStart.hidden=false;chatReply.hidden=true;}
 };
 const closeChat=()=>{
@@ -298,12 +339,26 @@ chatStart.addEventListener('submit',async e=>{
 chatReply.addEventListener('submit',async e=>{
  e.preventDefault();
  const field=chatReply.querySelector('textarea');
- const body=field.value.trim();if(!body||!chatToken)return;
+ const body=field.value.trim();
+ if((!body&&!chatPendingFile)||!chatToken)return;
  const button=chatReply.querySelector('button');button.disabled=true;
  try{
-  const response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/messages',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({body})});
+  let response;
+  if(chatPendingFile){
+   const form=new FormData();
+   if(body)form.append('body',body);
+   form.append('file',chatPendingFile);
+   response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/attachments',{
+    method:'POST',headers:{Accept:'application/json'},body:form,cache:'no-store'
+   });
+  }else{
+   response=await fetch('/api/public/chat/conversations/'+encodeURIComponent(chatToken)+'/messages',{
+    method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json','Cache-Control':'no-cache'},
+    body:JSON.stringify({body}),cache:'no-store'
+   });
+  }
   const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not send message.');
-  field.value='';chatError.textContent='';addChatMessage(result);
+  field.value='';chatPendingFile=null;chatFileInput.value='';showPendingFile();chatError.textContent='';addChatMessage(result);
  }catch(err){chatError.textContent=err.message||'Could not send message.';}
  finally{button.disabled=false;}
 });

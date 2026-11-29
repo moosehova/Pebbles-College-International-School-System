@@ -204,20 +204,27 @@ describe('GET /api/payroll/staff/:id/overrides', () => {
 //   13. no-op timestamp check  → no state change (napsa=T, no-op)
 
 describe('PUT /api/payroll/staff/:id/overrides', () => {
-  test('blocks NAPSA OFF until the separate statutory-exception approval control is enabled', async () => {
+  test('NAPSA contract toggle works independently of the legacy global environment flag', async () => {
     delete process.env.NAPSA_EXEMPTIONS_APPROVED;
     try {
-      const res = await agent
-        .put(`/api/payroll/staff/${staffId1}/overrides`)
-        .set('x-csrf-token', csrfToken)
-        .send({ napsa_enabled: false, reason: 'Attempted without documented NAPSA non-liability' });
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe('NAPSA_EXEMPTION_NOT_APPROVED');
-
       const current = await agent.get(`/api/payroll/staff/${staffId1}/overrides`);
       expect(current.status).toBe(200);
       expect(current.body.overrides.napsa_enabled).toBe(true);
-      expect(current.body.overrides.napsa_exemption_locked).toBe(true);
+      expect(current.body.overrides.napsa_exemption_locked).toBe(false);
+
+      const disabled = await agent
+        .put(`/api/payroll/staff/${staffId1}/overrides`)
+        .set('x-csrf-token', csrfToken)
+        .send({ napsa_enabled: false, reason: 'Test contract-level employee NAPSA switch' });
+      expect(disabled.status).toBe(200);
+      expect(disabled.body.overrides.napsa_enabled).toBe(false);
+
+      const reenabled = await agent
+        .put(`/api/payroll/staff/${staffId1}/overrides`)
+        .set('x-csrf-token', csrfToken)
+        .send({ napsa_enabled: true, reason: 'Restore test employee NAPSA setting' });
+      expect(reenabled.status).toBe(200);
+      expect(reenabled.body.overrides.napsa_enabled).toBe(true);
     } finally {
       process.env.NAPSA_EXEMPTIONS_APPROVED = 'true';
     }

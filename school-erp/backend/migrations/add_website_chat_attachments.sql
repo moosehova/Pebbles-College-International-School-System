@@ -9,3 +9,6 @@ ALTER TABLE website_chat_messages
 CREATE INDEX IF NOT EXISTS idx_website_chat_messages_attachments
   ON website_chat_messages (conversation_id, created_at)
   WHERE attachment_url IS NOT NULL;
+
+-- Allow an attachment-only chat message without a text body.
+ALTER TABLE website_chat_messages ALTER COLUMN body DROP NOT NULL;

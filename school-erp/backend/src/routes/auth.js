@@ -638,12 +638,18 @@ router.post('/resend-verification', [
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   const { email } = req.body;
-  // Always return a generic message to prevent account enumeration
-  const genericMsg = { message: 'If your account is pending verification, a new link has been sent.' };
+  // Always return a generic message to prevent account enumeration. A 200 response
+  // does not prove that a message was sent: the address may not belong to a
+  // pending parent account, the resend may be rate-limited, or the provider may
+  // reject delivery.
+  const genericMsg = { message: 'If your account is pending verification, a verification link may be sent. Check your inbox and spam folder.' };
 
   try {
     const user = await findPendingParent(email);
-    if (!user) return res.json(genericMsg);
+    if (!user) {
+      console.info('[resend-verification] no eligible pending parent registration; no email attempted');
+      return res.json(genericMsg);
+    }
 
     // Rate limit: reject if a valid token was created in the last 60 seconds
     const recentRes = await pool.query(
@@ -651,9 +657,13 @@ router.post('/resend-verification', [
        WHERE user_id = $1 AND used_at IS NULL AND created_at > NOW() - INTERVAL '60 seconds'`,
       [user.id]
     );
-    if (recentRes.rows.length) return res.json(genericMsg);
+    if (recentRes.rows.length) {
+      console.info('[resend-verification] a valid verification link is already within the resend cooldown');
+      return res.json(genericMsg);
+    }
 
-    await issueAndSendVerification(user.id, email);
+    const sent = await issueAndSendVerification(user.id, email);
+    if (!sent) console.warn('[resend-verification] verification email was not accepted by the mail provider');
     res.json(genericMsg);
   } catch (err) {
     console.error('[resend-verification]', err);

@@ -2,6 +2,7 @@ const router = require('express').Router();
 const pool = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLog');
+const { effectiveEmploymentStatus } = require('../utils/employmentLifecycle');
 
 router.use(authenticate);
 
@@ -79,7 +80,7 @@ router.get('/', async (req, res) => {
     if (department) { params.push(department); query += ` AND s.department=$${params.length}`; }
     query += ' ORDER BY s.last_name';
     const result = await pool.query(query, params);
-    res.json(result.rows.map(stripStaffPayoutDetails));
+    res.json(result.rows.map(row => ({ ...stripStaffPayoutDetails(row), employment_status: effectiveEmploymentStatus(row) })));
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -87,7 +88,7 @@ router.get('/:id', async (req, res) => {
   try {
     const result = await pool.query(`SELECT s.*, u.email FROM staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.school_id=$2`, [req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
-    res.json(stripStaffPayoutDetails(result.rows[0]));
+    res.json({ ...stripStaffPayoutDetails(result.rows[0]), employment_status: effectiveEmploymentStatus(result.rows[0]) });
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -124,7 +125,7 @@ router.get('/:id/profile', authorize('admin', 'super_admin'), async (req, res) =
     ]);
 
     res.json({
-      staff,
+      staff: { ...staff, employment_status: effectiveEmploymentStatus(staff) },
       leave: { balance: leaveBalance.rows.map(r => ({ ...r, days_remaining: r.days_per_year - parseInt(r.days_used) })), requests: leaveRequests.rows },
       documents: documents.rows,
       records: records.rows,
@@ -143,7 +144,12 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance, nrc_number, ssn_number, nhima_number, tpin, bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, email, photo_url, portal_role } = req.body;
+    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, contract_end_date, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance, nrc_number, ssn_number, nhima_number, tpin, bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, email, photo_url, portal_role } = req.body;
+    const employmentStatus = employment_date && employment_date > new Date().toISOString().slice(0, 10) ? 'PENDING' : 'ACTIVE';
+    if (employment_date && contract_end_date && contract_end_date < employment_date) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Contract end date cannot be before the employment start date.' });
+    }
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
@@ -204,10 +210,11 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
         lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
         nrc_number, ssn_number, nhima_number, tpin,
         bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code,
-        payment_method, mobile_money_provider, mobile_money_provider_other, mobile_money_number, photo_url
+        payment_method, mobile_money_provider, mobile_money_provider_other, mobile_money_number, photo_url,
+        contract_end_date, employment_status
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-        $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34
+        $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36
       ) RETURNING *
     `, [
       user_id, req.user.school_id, staff_number, first_name, last_name, gender,
@@ -220,7 +227,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
       paymentDetails.bank_name, paymentDetails.bank_account, paymentDetails.bank_branch,
       paymentDetails.bank_branch_code, paymentDetails.bank_sort_code, paymentDetails.payment_method,
       paymentDetails.mobile_money_provider, paymentDetails.mobile_money_provider_other,
-      paymentDetails.mobile_money_number, photo_url || null,
+      paymentDetails.mobile_money_number, photo_url || null, contract_end_date || null, employmentStatus,
     ]);
     await client.query('COMMIT');
 
@@ -752,7 +759,7 @@ router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
 
   const {
     first_name, last_name, gender, date_of_birth, phone, address, department, position,
-    employment_date, employment_type, basic_salary, housing_allowance, transport_allowance,
+    employment_date, employment_type, contract_end_date, basic_salary, housing_allowance, transport_allowance,
     responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
     nrc_number, ssn_number, nhima_number, tpin, is_active, photo_url,
   } = body;
@@ -761,7 +768,7 @@ router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
     const result = await pool.query(
       `UPDATE staff SET
         first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, phone=$5, address=$6,
-        department=$7, position=$8, employment_date=$9, employment_type=$10,
+        department=$7, position=$8, employment_date=$9, employment_type=$10, contract_end_date=$35,
         basic_salary=$11, housing_allowance=$12, transport_allowance=$13, responsibility_allowance=$14,
         lunch_allowance=$15, children_bus_care_allowance=$16, gratuity_opening_balance=$17,
         nrc_number=$18, ssn_number=$19, nhima_number=$20, tpin=$21,
@@ -792,7 +799,7 @@ router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
         paymentDetails?.mobile_money_provider ?? body.mobile_money_provider ?? null,
         paymentDetails?.mobile_money_provider_other ?? body.mobile_money_provider_other ?? null,
         paymentDetails?.mobile_money_number ?? body.mobile_money_number ?? null,
-        is_active, photo_url, req.params.id, req.user.school_id,
+        is_active, photo_url, req.params.id, req.user.school_id, contract_end_date || null,
       ]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
@@ -803,28 +810,153 @@ router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
 });
 
 // PATCH /api/staff/:id/deactivate — soft-delete (keeps all payroll/leave history)
-router.patch('/:id/deactivate', authorize('admin','super_admin'), async (req, res) => {
+// PATCH /api/staff/:id/employment — record notice, separation or cancellation of notice.
+router.patch('/:id/employment', authorize('admin','super_admin'), async (req, res) => {
+  const {
+    employment_status, notice_date, last_working_date, separation_date,
+    separation_reason, rehire_eligible, contract_end_date,
+  } = req.body || {};
+  const allowed = ['PENDING','ACTIVE','NOTICE','SEPARATED'];
+  if (!allowed.includes(String(employment_status || '').toUpperCase())) {
+    return res.status(400).json({ error: 'Choose Pending, Active, Notice or Separated.' });
+  }
+  const status = String(employment_status).toUpperCase();
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const isDate = value => !value || (datePattern.test(String(value)) && !Number.isNaN(Date.parse(String(value) + 'T00:00:00Z')));
+  if (![notice_date,last_working_date,separation_date,contract_end_date].every(isDate)) {
+    return res.status(400).json({ error: 'Enter valid employment dates.' });
+  }
+  if (status === 'NOTICE' && !last_working_date) {
+    return res.status(400).json({ error: 'A last working date is required for the notice period.' });
+  }
+  if (status === 'SEPARATED' && !last_working_date) {
+    return res.status(400).json({ error: 'A last working date is required to complete separation.' });
+  }
+  if (status === 'SEPARATED' && String(last_working_date) > new Date().toISOString().slice(0,10)) {
+    return res.status(400).json({ error: 'A future final working date must be recorded as Notice, not Separated.' });
+  }
+  if (status === 'SEPARATED' && !separation_reason) {
+    return res.status(400).json({ error: 'Choose a reason for separation.' });
+  }
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
-      `UPDATE staff SET is_active = false WHERE id = $1 AND school_id = $2 RETURNING id, first_name, last_name`,
+    await client.query('BEGIN');
+    const existing = await client.query(
+      'SELECT id,user_id,employment_date,last_working_date,employment_status FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
       [req.params.id, req.user.school_id]
     );
-    if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
+    const staff = existing.rows[0];
+    if (!staff) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Staff member not found.' });
+    }
+    if (['ACTIVE','PENDING'].includes(status) && staff.last_working_date) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'A separated employee cannot be reactivated in place because that would erase the employment gap. Create a new staff record for a rehire.' });
+    }
+    if (last_working_date && staff.employment_date && last_working_date < String(staff.employment_date).slice(0,10)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Last working date cannot be before the employment start date.' });
+    }
+    if (contract_end_date && staff.employment_date && contract_end_date < String(staff.employment_date).slice(0,10)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Contract end date cannot be before the employment start date.' });
+    }
+
+    const isSeparated = status === 'SEPARATED';
+    const effectiveStatus = status === 'ACTIVE' && staff.employment_date &&
+      String(staff.employment_date).slice(0,10) > new Date().toISOString().slice(0,10) ? 'PENDING' : status;
+    const update = await client.query(
+      `UPDATE staff SET
+        employment_status=$1,
+        notice_date=$2,
+        last_working_date=$3,
+        separation_date=$4,
+        separation_reason=$5,
+        rehire_eligible=$6,
+        contract_end_date=$7,
+        is_active=$8
+       WHERE id=$9 AND school_id=$10
+       RETURNING *`,
+      [
+        effectiveStatus,
+        notice_date || null,
+        isSeparated || status === 'NOTICE' ? last_working_date : null,
+        isSeparated ? (separation_date || new Date().toISOString().slice(0,10)) : null,
+        isSeparated || status === 'NOTICE' ? (separation_reason || null) : null,
+        rehire_eligible !== false,
+        contract_end_date || null,
+        !isSeparated,
+        req.params.id,
+        req.user.school_id,
+      ]
+    );
+    if (staff.user_id) {
+      await client.query('UPDATE users SET is_active=$1 WHERE id=$2', [!isSeparated, staff.user_id]);
+    }
+    await client.query('COMMIT');
+    logAudit(req, {
+      action: 'employment_status_change',
+      entityType: 'staff',
+      entityId: req.params.id,
+      entityLabel: `${update.rows[0].first_name} ${update.rows[0].last_name}`,
+      after: {
+        employment_status: effectiveStatus,
+        notice_date: notice_date || null,
+        last_working_date: last_working_date || null,
+        separation_date: isSeparated ? (separation_date || new Date().toISOString().slice(0,10)) : null,
+        separation_reason: separation_reason || null,
+        rehire_eligible: rehire_eligible !== false,
+      },
+    });
+    res.json({ ...update.rows[0], employment_status: effectiveEmploymentStatus(update.rows[0]) });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[staff employment PATCH]', err.message);
+    res.status(500).json({ error: 'Unable to update employment status.' });
+  } finally { client.release(); }
+});
+
+// Legacy deactivate endpoint remains available, but new exits should use /employment
+// so the last working date is captured and final-month payroll can still be generated.
+router.patch('/:id/deactivate', authorize('admin','super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `UPDATE staff SET is_active=false, employment_status='SEPARATED'
+       WHERE id=$1 AND school_id=$2 RETURNING id,user_id,first_name,last_name`,
+      [req.params.id, req.user.school_id]
+    );
+    if (!result.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
+    if (result.rows[0].user_id) await client.query('UPDATE users SET is_active=false WHERE id=$1', [result.rows[0].user_id]);
+    await client.query('COMMIT');
     logAudit(req, { action: 'deactivate', entityType: 'staff', entityId: req.params.id, entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}` });
     res.json({ message: 'Staff member deactivated.' });
-  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+  } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ error: 'Server error' }); }
+  finally { client.release(); }
 });
 
 // PATCH /api/staff/:id/reactivate
 router.patch('/:id/reactivate', authorize('admin','super_admin'), async (req, res) => {
   try {
-    const result = await pool.query(
-      `UPDATE staff SET is_active = true WHERE id = $1 AND school_id = $2 RETURNING id, first_name, last_name`,
+    const existing = await pool.query(
+      'SELECT id,user_id,last_working_date,employment_date FROM staff WHERE id=$1 AND school_id=$2',
       [req.params.id, req.user.school_id]
     );
-    if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
+    if (!existing.rows[0]) return res.status(404).json({ error: 'Not found' });
+    if (existing.rows[0].last_working_date) {
+      return res.status(409).json({ error: 'A separated employee must be rehired with a new staff record so the employment gap and prior payroll remain accurate.' });
+    }
+    const nextStatus = existing.rows[0].employment_date &&
+      String(existing.rows[0].employment_date).slice(0,10) > new Date().toISOString().slice(0,10) ? 'PENDING' : 'ACTIVE';
+    const result = await pool.query(
+      'UPDATE staff SET is_active=true, employment_status=$1 WHERE id=$2 AND school_id=$3 RETURNING id,user_id,first_name,last_name',
+      [nextStatus, req.params.id, req.user.school_id]
+    );
+    if (result.rows[0].user_id) await pool.query('UPDATE users SET is_active=true WHERE id=$1', [result.rows[0].user_id]);
     logAudit(req, { action: 'reactivate', entityType: 'staff', entityId: req.params.id, entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}` });
-    res.json({ message: 'Staff member reactivated.' });
+    res.json({ message: 'Staff member reactivated.', employment_status: nextStatus });
   } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
 });
 

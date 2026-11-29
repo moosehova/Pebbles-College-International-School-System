@@ -1123,6 +1123,11 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           gratuity: p.gratuity,
           gratuity_accrual: p.gratuity_accrual,
           gratuity_opening_balance: p.gratuity_opening_balance,
+          employment_paid_days: p.employment_paid_days,
+          employment_period_days: p.employment_period_days,
+          employment_proration_factor: p.employment_proration_factor,
+          employment_proration_applied: p.employment_proration_applied,
+          employment_proration_method: p.employment_proration_method,
           contract_units: p.contract_units,
           contract_unit_rate: p.contract_unit_rate,
           contract_unit_label: p.contract_unit_label,
@@ -1190,7 +1195,22 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       drawLabelValue(doc, isPaymentVoucher ? 'Contract Type' : 'Department', isPaymentVoucher ? p.contract_type : (sn.department ?? p.department ?? '—'), metaR, metaY + rowPitch, metaRW);
       drawLabelValue(doc, isPaymentVoucher ? 'Payment Description' : 'Position', isPaymentVoucher ? p.salary_structure_code : (sn.position ?? p.position ?? '—'), marginX, metaY + rowPitch*2, metaLW);
       drawLabelValue(doc, 'Payment Method', p.bank_name ? 'Bank Transfer' : '—',      metaR,   metaY + rowPitch*2, metaRW);
-      doc.y = metaY + rowPitch * 3 + 8;
+      if (Number(sn.employment_period_days ?? p.employment_period_days) > 0) {
+        const paidDays = Number(sn.employment_paid_days ?? p.employment_paid_days ?? 0);
+        const periodDays = Number(sn.employment_period_days ?? p.employment_period_days ?? 0);
+        const isApplied = (sn.employment_proration_applied ?? p.employment_proration_applied) !== false;
+        drawLabelValue(
+          doc,
+          'Eligible employment days',
+          `${paidDays} of ${periodDays} calendar days${isApplied ? ' · prorated' : ' · contractor fee not prorated'}`,
+          marginX,
+          metaY + rowPitch*3,
+          contentW
+        );
+        doc.y = metaY + rowPitch * 4 + 8;
+      } else {
+        doc.y = metaY + rowPitch * 3 + 8;
+      }
     }
 
     drawKeyFigureBox(doc, {

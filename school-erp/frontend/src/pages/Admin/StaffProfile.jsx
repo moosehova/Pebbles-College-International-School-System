@@ -25,6 +25,9 @@ export default function StaffProfile() {
   const [actioning, setActioning] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [showEmploymentForm, setShowEmploymentForm] = useState(false)
+  const [savingEmployment, setSavingEmployment] = useState(false)
+  const [employmentForm, setEmploymentForm] = useState({ employment_status: 'ACTIVE', notice_date: '', last_working_date: '', separation_date: '', separation_reason: 'RESIGNATION', rehire_eligible: true, contract_end_date: '' })
   const [editForm, setEditForm] = useState({})
   const [uploading, setUploading] = useState(false)
   const [portalRoles, setPortalRoles] = useState([])
@@ -212,23 +215,61 @@ export default function StaffProfile() {
     }
   }
 
-  const handleDeactivate = async () => {
-    if (!window.confirm('Deactivate this staff member? They will no longer appear in active lists or payroll runs. You can reactivate them at any time.')) return
-    setActioning(true)
+  const openEmploymentManager = () => {
+    const s = profile.staff
+    setEmploymentForm({
+      employment_status: s.employment_status || (s.is_active ? 'ACTIVE' : 'SEPARATED'),
+      notice_date: s.notice_date ? String(s.notice_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      last_working_date: s.last_working_date ? String(s.last_working_date).slice(0, 10) : '',
+      separation_date: s.separation_date ? String(s.separation_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      separation_reason: s.separation_reason || 'RESIGNATION',
+      rehire_eligible: s.rehire_eligible !== false,
+      contract_end_date: s.contract_end_date ? String(s.contract_end_date).slice(0, 10) : '',
+    })
+    setShowEmploymentForm(true)
+  }
+
+  const handleSaveEmployment = async event => {
+    event.preventDefault()
+    if (savingEmployment) return
+    if (['NOTICE','SEPARATED'].includes(employmentForm.employment_status) && !employmentForm.last_working_date) {
+      toast.error('Enter the last working date.')
+      return
+    }
+    if (employmentForm.employment_status === 'SEPARATED' && !employmentForm.separation_reason) {
+      toast.error('Choose a separation reason.')
+      return
+    }
+    setSavingEmployment(true)
     try {
-      await api.patch(`/staff/${id}/deactivate`)
-      toast.success('Staff member deactivated')
-      setProfile(p => ({ ...p, staff: { ...p.staff, is_active: false } }))
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed') }
-    finally { setActioning(false) }
+      const payload = {
+        ...employmentForm,
+        separation_date: employmentForm.employment_status === 'SEPARATED'
+          ? (employmentForm.separation_date || new Date().toISOString().slice(0, 10))
+          : '',
+      }
+      const res = await api.patch(`/staff/${id}/employment`, payload)
+      setProfile(current => ({ ...current, staff: { ...current.staff, ...res.data } }))
+      setShowEmploymentForm(false)
+      toast.success(employmentForm.employment_status === 'NOTICE'
+        ? 'Notice period recorded. Payroll will include the employee through the last working date.'
+        : employmentForm.employment_status === 'SEPARATED'
+          ? 'Employment ended. The final payroll period remains eligible and the staff login has been disabled.'
+          : 'Employment status updated.')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to update employment status.')
+    } finally {
+      setSavingEmployment(false)
+    }
   }
 
   const handleReactivate = async () => {
     setActioning(true)
     try {
       await api.patch(`/staff/${id}/reactivate`)
+      const res = await api.get(`/staff/${id}/profile`)
+      setProfile(res.data)
       toast.success('Staff member reactivated')
-      setProfile(p => ({ ...p, staff: { ...p.staff, is_active: true } }))
     } catch (err) { toast.error(err.response?.data?.error || 'Failed') }
     finally { setActioning(false) }
   }
@@ -251,7 +292,7 @@ export default function StaffProfile() {
       date_of_birth: s.date_of_birth ? s.date_of_birth.slice(0, 10) : '',
       phone: s.phone || '', address: s.address || '', department: s.department || '',
       position: s.position || '', employment_date: s.employment_date ? s.employment_date.slice(0, 10) : '',
-      employment_type: s.employment_type || 'permanent',
+      employment_type: s.employment_type || 'permanent', contract_end_date: s.contract_end_date ? String(s.contract_end_date).slice(0,10) : '',
       basic_salary: s.basic_salary || '', housing_allowance: s.housing_allowance || '',
       transport_allowance: s.transport_allowance || '', responsibility_allowance: s.responsibility_allowance || '',
       lunch_allowance: s.lunch_allowance || '', children_bus_care_allowance: s.children_bus_care_allowance || '',
@@ -356,7 +397,7 @@ export default function StaffProfile() {
             <p className="page-subtitle">
               <span style={{ fontFamily: 'monospace', color: '#1C4ED8' }}>{staff.staff_number}</span>
               {' · '}{staff.position || 'No position'} {staff.department ? `(${staff.department})` : ''}
-              {' · '}<span className={`badge ${staff.is_active ? 'badge-green' : 'badge-gray'}`}>{staff.is_active ? 'Active' : 'Inactive'}</span>
+              {' · '}<span className={`badge ${({ PENDING: 'badge-amber', ACTIVE: 'badge-green', NOTICE: 'badge-blue', SEPARATED: 'badge-gray' })[staff.employment_status] || (staff.is_active ? 'badge-green' : 'badge-gray')}`}>{staff.employment_status || (staff.is_active ? 'ACTIVE' : 'SEPARATED')}</span>
             </p>
           </div>
         </div>
@@ -364,11 +405,10 @@ export default function StaffProfile() {
           <button className="btn btn-secondary btn-sm" onClick={openEdit}>
             <Pencil size={13} strokeWidth={2} /> Edit
           </button>
-          {staff.is_active ? (
-            <button className="btn btn-ghost btn-sm" onClick={handleDeactivate} disabled={actioning} style={{ color:'var(--amber)' }}>
-              <UserX size={14} strokeWidth={2} /> Deactivate
-            </button>
-          ) : (
+          <button className="btn btn-secondary btn-sm" onClick={openEmploymentManager} disabled={actioning}>
+            <UserX size={14} strokeWidth={2} /> Manage Employment
+          </button>
+          {!staff.is_active && !staff.last_working_date && (
             <button className="btn btn-ghost btn-sm" onClick={handleReactivate} disabled={actioning} style={{ color:'var(--green)' }}>
               <UserCheck size={14} strokeWidth={2} /> Reactivate
             </button>
@@ -380,6 +420,77 @@ export default function StaffProfile() {
           )}
         </div>
       </div>
+
+      <section className="card mb-4 employment-lifecycle-card">
+        <div className="card-header">
+          <div>
+            <div className="card-title">Employment lifecycle</div>
+            <p className="page-subtitle">Start date, contract dates and separation details used by payroll eligibility.</p>
+          </div>
+          <button className="btn btn-secondary btn-sm" onClick={openEmploymentManager}>Manage status</button>
+        </div>
+        <div className="card-body">
+          <div className="grid-3">
+            <div><div className="form-label">Employment start</div><strong>{staff.employment_date ? String(staff.employment_date).slice(0,10) : 'Not recorded'}</strong></div>
+            <div><div className="form-label">Contract end</div><strong>{staff.contract_end_date ? String(staff.contract_end_date).slice(0,10) : 'No end date'}</strong></div>
+            <div><div className="form-label">Last working day</div><strong>{staff.last_working_date ? String(staff.last_working_date).slice(0,10) : 'Not recorded'}</strong></div>
+            <div><div className="form-label">Notice date</div><strong>{staff.notice_date ? String(staff.notice_date).slice(0,10) : 'Not recorded'}</strong></div>
+            <div><div className="form-label">Separation date</div><strong>{staff.separation_date ? String(staff.separation_date).slice(0,10) : 'Not recorded'}</strong></div>
+            <div><div className="form-label">Rehire eligibility</div><strong>{staff.rehire_eligible === false ? 'Not eligible' : 'Eligible'}</strong></div>
+          </div>
+          {staff.separation_reason && <p className="mt-3"><span className="form-label">Separation reason: </span>{String(staff.separation_reason).replaceAll('_',' ').toLowerCase()}</p>}
+          {staff.employment_status === 'NOTICE' && <div className="alert alert-info mt-3">Employee remains active through the recorded last working date. Payroll stops after that date.</div>}
+          {staff.employment_status === 'PENDING' && <div className="alert alert-warn mt-3">Future starter. Payroll and portal access begin on the employment start date.</div>}
+          {staff.employment_status === 'SEPARATED' && <div className="alert alert-warn mt-3">Separated employee. Historical payroll is retained. Create a new staff record if this person is rehired.</div>}
+        </div>
+      </section>
+
+      {showEmploymentForm && (
+        <div className="card mb-4 employment-lifecycle-form">
+          <div className="card-header"><strong>Update employment status</strong><button className="btn btn-ghost btn-sm btn-icon" type="button" onClick={() => setShowEmploymentForm(false)}><X size={16}/></button></div>
+          <div className="card-body">
+            <form onSubmit={handleSaveEmployment}>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Employment status</label>
+                  <select className="form-control" value={employmentForm.employment_status} onChange={e => setEmploymentForm(v => ({ ...v, employment_status: e.target.value }))}>
+                    <option value="PENDING">Pending commencement</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="NOTICE">Notice period</option>
+                    <option value="SEPARATED">Separated</option>
+                  </select>
+                </div>
+                <div className="form-group"><label className="form-label">Contract end date</label><input className="form-control" type="date" value={employmentForm.contract_end_date} onChange={e => setEmploymentForm(v => ({ ...v, contract_end_date: e.target.value }))}/></div>
+              </div>
+              {employmentForm.employment_status === 'NOTICE' && (
+                <div className="form-row">
+                  <div className="form-group"><label className="form-label">Notice date</label><input className="form-control" type="date" value={employmentForm.notice_date} onChange={e => setEmploymentForm(v => ({ ...v, notice_date: e.target.value }))}/></div>
+                  <div className="form-group"><label className="form-label">Last working date</label><input className="form-control" type="date" required value={employmentForm.last_working_date} onChange={e => setEmploymentForm(v => ({ ...v, last_working_date: e.target.value }))}/></div>
+                </div>
+              )}
+              {employmentForm.employment_status === 'SEPARATED' && (
+                <>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Last working date</label><input className="form-control" type="date" required value={employmentForm.last_working_date} onChange={e => setEmploymentForm(v => ({ ...v, last_working_date: e.target.value, separation_date: e.target.value }))}/></div>
+                    <div className="form-group"><label className="form-label">Separation recorded date</label><input className="form-control" type="date" value={employmentForm.separation_date} onChange={e => setEmploymentForm(v => ({ ...v, separation_date: e.target.value }))}/></div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Separation reason</label>
+                      <select className="form-control" required value={employmentForm.separation_reason} onChange={e => setEmploymentForm(v => ({ ...v, separation_reason: e.target.value }))}>
+                        <option value="RESIGNATION">Resignation</option><option value="TERMINATION">Termination</option><option value="CONTRACT_EXPIRY">Contract expiry</option><option value="RETIREMENT">Retirement</option><option value="REDUNDANCY">Redundancy</option><option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                    <div className="form-group"><label className="form-label">Rehire eligibility</label><select className="form-control" value={employmentForm.rehire_eligible ? 'true' : 'false'} onChange={e => setEmploymentForm(v => ({ ...v, rehire_eligible: e.target.value === 'true' }))}><option value="true">Eligible for rehire</option><option value="false">Not eligible</option></select></div>
+                  </div>
+                </>
+              )}
+              <div className="flex gap-2" style={{ justifyContent:'flex-end', marginTop:14 }}>
+                <button type="button" className="btn btn-ghost" onClick={() => setShowEmploymentForm(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={savingEmployment}>{savingEmployment ? 'Saving…' : 'Save employment status'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ── Edit panel ─────────────────────────────────────────────────────── */}
       {showEdit && (
@@ -423,6 +534,9 @@ export default function StaffProfile() {
                     <option value="permanent">Permanent</option><option value="contract">Contract</option><option value="part_time">Part-time</option>
                   </select>
                 </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Contract End Date</label><input className="form-control" type="date" value={editForm.contract_end_date || ''} onChange={e => setEditForm(f => ({ ...f, contract_end_date: e.target.value }))} /><small className="form-hint">Optional. Use for a fixed-term contract or agreed end date.</small></div>
               </div>
               <div className="form-row">
                 <div className="form-group" style={{ gridColumn:'1/-1' }}><label className="form-label">Home Address</label><input className="form-control" value={editForm.address} onChange={e => setEditForm(f => ({ ...f, address: e.target.value }))} /></div>

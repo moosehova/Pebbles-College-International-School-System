@@ -121,6 +121,7 @@ export default function HelpGuide() {
 
       {open && (
         <div
+          className="help-guide-overlay"
           style={{
             position: 'fixed', inset: 0, zIndex: 200,
             background: 'rgba(15,23,42,.5)', backdropFilter: 'blur(4px)',
@@ -129,7 +130,7 @@ export default function HelpGuide() {
           }}
           onClick={e => { if (e.target === e.currentTarget) setOpen(false) }}
         >
-          <div style={{
+          <div className="help-guide-modal" style={{
             background: '#fff', borderRadius: 16, width: '100%', maxWidth: 580,
             maxHeight: '88vh', overflowY: 'auto',
             boxShadow: '0 24px 64px rgba(15,23,42,.22)',

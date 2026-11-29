@@ -56,6 +56,7 @@ const MIGRATION_FILES = [
   'add_academic_calendar_lifecycle.sql',
   'add_class_placement_pending_stage.sql',
   'add_employee_statutory_deduction_controls.sql',
+  'add_payroll_variable_earnings.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

@@ -1620,3 +1620,54 @@ body.website-inbox-chat-focused .staff-chat-fab {
     line-height: 1.2;
   }
 }
+
+
+/* Employee lifecycle and payroll proration */
+.employment-lifecycle-card .grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 16px;
+}
+.employment-lifecycle-card .grid-3 > div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.employment-lifecycle-card .grid-3 strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.employment-lifecycle-form {
+  border: 1px solid var(--accent);
+}
+.payroll-final-settlement-note {
+  margin: 0 14px 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(220,38,38,.2);
+  border-radius: 9px;
+  background: rgba(220,38,38,.045);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.payroll-result-status-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+@media (max-width: 768px) {
+  .employment-lifecycle-card .grid-3 { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .employment-lifecycle-card .card-header { align-items: flex-start; }
+  .employment-lifecycle-card .card-header > * { min-width: 0; }
+  .employment-lifecycle-form .form-row { grid-template-columns: minmax(0,1fr) !important; }
+  .employment-lifecycle-form .form-group { min-width: 0; }
+  .payroll-final-settlement-note { margin: 0 10px 10px; }
+}
+@media (max-width: 380px) {
+  .employment-lifecycle-card .grid-3 { grid-template-columns: minmax(0,1fr); }
+}

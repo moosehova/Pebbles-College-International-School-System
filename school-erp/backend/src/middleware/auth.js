@@ -104,6 +104,20 @@ const authenticate = async (req, res, next) => {
       SELECT u.id, u.school_id, u.email, u.role, u.is_active, u.tokens_valid_after,
         COALESCE(r.base_portal, u.role) AS base_portal,
         EXISTS (
+          SELECT 1 FROM parents p
+          WHERE p.school_id = u.school_id
+            AND (
+              p.user_id = u.id
+              OR (
+                LOWER(p.email) = LOWER(u.email)
+                AND (
+                  p.user_id IS NULL
+                  OR NOT EXISTS (SELECT 1 FROM users linked_user WHERE linked_user.id = p.user_id)
+                )
+              )
+            )
+        ) AS parent_access,
+        EXISTS (
           SELECT 1 FROM staff st
           WHERE st.user_id = u.id
             AND st.is_active = TRUE
@@ -121,7 +135,14 @@ const authenticate = async (req, res, next) => {
 
     if (!result.rows[0]) return res.status(401).json({ error: 'User not found' });
     if (!result.rows[0].is_active) return res.status(401).json({ error: 'Account is inactive' });
-    if (result.rows[0].staff_employment_access_blocked) return res.status(401).json({ error: 'Staff portal access is unavailable before employment starts or after employment ends.' });
+
+    const parentPortalSession = decoded.portal === 'parent';
+    if (parentPortalSession && !result.rows[0].parent_access) {
+      return res.status(401).json({ error: 'This account is no longer linked to a parent or guardian profile.' });
+    }
+    if (result.rows[0].staff_employment_access_blocked && !parentPortalSession) {
+      return res.status(401).json({ error: 'Staff portal access is unavailable before employment starts or after employment ends.' });
+    }
 
     // If a password reset has occurred after this token was issued, reject it.
     // decoded.iat is in epoch seconds; tokens_valid_after is a Date object.
@@ -144,7 +165,21 @@ const authenticate = async (req, res, next) => {
       }
     }
 
-    req.user = result.rows[0];
+    const sessionUser = {
+      ...result.rows[0],
+      portal: parentPortalSession ? 'parent' : null,
+    };
+    if (parentPortalSession) {
+      // The effective role is session-scoped. The persisted staff role is
+      // retained separately and remains untouched for CRM logins.
+      sessionUser.account_role = sessionUser.role;
+      sessionUser.role = 'parent';
+      sessionUser.base_portal = 'parent';
+      sessionUser.role_label = 'Parent / Guardian';
+      sessionUser.parent_access = true;
+    }
+
+    req.user = sessionUser;
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid token' });

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { Plus, Search, ChevronRight } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { useAuth } from '../../context/AuthContext'
@@ -167,8 +167,8 @@ export default function Admissions() {
       )}
 
       {/* Pipeline tabs + search */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 0 }}>
-        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+      <div className="admissions-filters" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 0 }}>
+        <div className="admissions-pipeline-scroll" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
           {PIPELINE.map(group => (
             <button
               key={group.key}
@@ -199,7 +199,7 @@ export default function Admissions() {
             </button>
           ))}
         </div>
-        <div style={{ position: 'relative' }}>
+        <div className="admissions-search" style={{ position: 'relative' }}>
           <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
           <input
             className="form-control"
@@ -212,7 +212,7 @@ export default function Admissions() {
       </div>
 
       {/* Table */}
-      <div className="card" style={{ marginTop: 12 }}>
+      <div className="admissions-desktop-table card" style={{ marginTop: 12 }}>
         <div className="table-wrap">
           <table style={{ minWidth: 680 }}>
             <thead>
@@ -274,6 +274,38 @@ export default function Admissions() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Mobile application cards: easier to open and scan than a wide table. */}
+      <div className="admissions-mobile-list" aria-label="Admission applications">
+        {loading ? (
+          <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--muted)' }}>Loading applications…</div>
+        ) : filtered.length === 0 ? (
+          <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--muted)' }}>No applications{search ? ` matching "${search}"` : ''}</div>
+        ) : filtered.map(a => (
+          <article key={a.id} className="admissions-mobile-card">
+            <button type="button" className="admissions-mobile-card-button" onClick={() => setDetailId(a.id)} aria-label={`Open application for ${a.first_name} ${a.last_name}`}>
+              <div className="admissions-mobile-card-top">
+                <div>
+                  <strong>{a.first_name} {a.last_name}</strong>
+                  <span>{a.application_reference || 'Application record'}</span>
+                </div>
+                <ChevronRight size={19} aria-hidden="true"/>
+              </div>
+              <div className="admissions-mobile-card-meta">
+                <span className={`badge ${STAGE_COLORS[STAGE_CONFIG[a.stage]?.variant] || 'badge-gray'}`}>{STAGE_CONFIG[a.stage]?.label || a.stage}</span>
+                <span>{a.grade_applied || 'Grade not selected'}</span>
+                <span>{fmt(a.applied_at)}</span>
+              </div>
+              <div className="admissions-mobile-card-parent">
+                <span>Parent / Guardian</span>
+                <strong>{a.parent_name || 'Not provided'}</strong>
+                {a.parent_phone && <span>{a.parent_phone}</span>}
+              </div>
+              <span className="admissions-mobile-open-label">Tap to open application details</span>
+            </button>
+          </article>
+        ))}
       </div>
 
       {/* Detail panel */}

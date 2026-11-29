@@ -86,6 +86,16 @@ afterAll(async () => {
     await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [runId]);
     await pool.query('DELETE FROM payroll_runs WHERE id=$1', [runId]);
   }
+  if (schoolId) {
+    await pool.query(
+      'DELETE FROM payroll_statutory_config_audit WHERE school_id=$1 AND tax_year=$2',
+      [schoolId, 2099]
+    );
+    await pool.query(
+      'DELETE FROM payroll_statutory_config WHERE school_id=$1 AND year=$2',
+      [schoolId, 2099]
+    );
+  }
   if (staffId1)      await pool.query('DELETE FROM staff WHERE id=$1',  [staffId1]);
   if (staffId2)      await pool.query('DELETE FROM staff WHERE id=$1',  [staffId2]);
   if (teacherUserId) await pool.query('DELETE FROM users WHERE id=$1',  [teacherUserId]);
@@ -189,6 +199,78 @@ describe('GET /api/payroll/statutory-config — exact tax-year versions', () => 
     expect(config2027.body.paye_bands).toHaveLength(5);
     expect(Number(config2027.body.paye_bands[3].upTo)).toBe(37000);
     expect(Number(config2027.body.paye_bands[4].rate)).toBe(0.395);
+  });
+});
+
+// ─── API: update a future statutory configuration ─────────────────────────────
+
+describe('PUT /api/payroll/statutory-config', () => {
+  test('saves editable future-year bands, NAPSA ceiling, NHIMA basis and SDL with an audit record', async () => {
+    const payload = {
+      taxYear: 2099,
+      napsa_rate: 0.05,
+      napsa_earnings_ceiling: 36000,
+      nhima_rate: 0.01,
+      nhima_basis: 'GROSS',
+      sdl_rate: 0.005,
+      effective_from: '2099-01-01',
+      is_provisional: true,
+      paye_bands: [
+        { upTo: 5100, rate: 0 },
+        { upTo: 7100, rate: 0.20 },
+        { upTo: 9200, rate: 0.30 },
+        { upTo: 37000, rate: 0.37 },
+        { upTo: null, rate: 0.395 },
+      ],
+      notes: 'Integration test: future year statutory rates',
+    };
+
+    const saved = await agent
+      .put('/api/payroll/statutory-config')
+      .set('x-csrf-token', csrfToken)
+      .send(payload);
+
+    expect(saved.status).toBe(200);
+    expect(Number(saved.body.napsa_earnings_ceiling)).toBe(36000);
+    expect(Number(saved.body.napsa_ceiling)).toBe(1800);
+    expect(saved.body.nhima_basis).toBe('GROSS');
+    expect(Number(saved.body.sdl_rate)).toBe(0.005);
+    expect(saved.body.paye_bands).toHaveLength(5);
+    expect(saved.body.is_provisional).toBe(true);
+
+    const loaded = await agent.get('/api/payroll/statutory-config').query({ taxYear: 2099 });
+    expect(loaded.status).toBe(200);
+    expect(loaded.body.taxYear).toBe(2099);
+    expect(loaded.body.nhima_basis).toBe('GROSS');
+    expect(loaded.body.isFallback).toBe(false);
+
+    const audit = await pool.query(
+      'SELECT previous_config, new_config, reason FROM payroll_statutory_config_audit WHERE school_id=$1 AND tax_year=$2 ORDER BY changed_at DESC LIMIT 1',
+      [schoolId, 2099]
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0].previous_config).toBeNull();
+    expect(audit.rows[0].new_config.nhima_basis).toBe('GROSS');
+    expect(audit.rows[0].reason).toBe(payload.notes);
+  });
+
+  test('rejects malformed progressive PAYE band thresholds', async () => {
+    const response = await agent
+      .put('/api/payroll/statutory-config')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        taxYear: 2099,
+        napsa_rate: 0.05,
+        napsa_earnings_ceiling: 36000,
+        paye_bands: [
+          { upTo: 7100, rate: 0.20 },
+          { upTo: 5100, rate: 0 },
+          { upTo: null, rate: 0.395 },
+        ],
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toMatch(/upper limits/i);
   });
 });
 

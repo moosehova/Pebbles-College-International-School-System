@@ -455,8 +455,8 @@ export default function StaffProfile() {
               {editForm.payment_method === 'BANK' ? (
                 <>
                   <div className="form-row">
-                    <div className="form-group"><label className="form-label">Bank Name *</label><input className="form-control" value={editForm.bank_name} onChange={e => setEditForm(f => ({ ...f, bank_name: e.target.value }))} placeholder="Zanaco, Stanbic…" /></div>
-                    <div className="form-group"><label className="form-label">Bank Account Number *</label><input className="form-control" value={editForm.bank_account} onChange={e => setEditForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
+                    <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={editForm.bank_name} onChange={e => setEditForm(f => ({ ...f, bank_name: e.target.value }))} placeholder="Zanaco, Stanbic…" /></div>
+                    <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={editForm.bank_account} onChange={e => setEditForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
                   </div>
                   <div className="form-row">
                     <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={editForm.bank_branch} onChange={e => setEditForm(f => ({ ...f, bank_branch: e.target.value }))} /></div>

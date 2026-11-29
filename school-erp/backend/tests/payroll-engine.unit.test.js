@@ -7,14 +7,18 @@ const {
   FALLBACK_CONFIG,
   calculatePAYE,
   calculateChargeableGross,
+  computePayslip,
   computePayrollItem,
 } = require('../src/utils/payrollEngine');
 
 const CONFIG_2026 = {
   ...FALLBACK_CONFIG,
+  taxYear: 2026,
   napsa_rate: 0.05,
-  napsa_ceiling: 1861.80,
+  napsa_earnings_ceiling: 37236,
   nhima_rate: 0.01,
+  nhima_basis: 'BASIC',
+  sdl_rate: 0.005,
   paye_bands: [
     { upTo: 5100, rate: 0 },
     { upTo: 7100, rate: 0.20 },
@@ -23,7 +27,21 @@ const CONFIG_2026 = {
   ],
 };
 
-test('chargeable gross includes fixed and variable taxable emoluments', () => {
+const CONFIG_2027 = {
+  ...CONFIG_2026,
+  taxYear: 2027,
+  nhima_basis: 'GROSS',
+  is_provisional: true,
+  paye_bands: [
+    { upTo: 5100, rate: 0 },
+    { upTo: 7100, rate: 0.20 },
+    { upTo: 9200, rate: 0.30 },
+    { upTo: 37000, rate: 0.37 },
+    { upTo: null, rate: 0.395 },
+  ],
+};
+
+test('chargeable gross includes basic salary, all fixed cash allowances and variable taxable emoluments', () => {
   const gross = calculateChargeableGross({
     basic_salary: 10000,
     housing_allowance: 500,
@@ -39,60 +57,156 @@ test('chargeable gross includes fixed and variable taxable emoluments', () => {
   assert.equal(gross, 12800);
 });
 
-test('2026 ZRA example: PAYE on K15,000 gross is K3,176', () => {
-  assert.equal(calculatePAYE(15000, CONFIG_2026.paye_bands), 3176);
+test('2026 matrix case 1: NAPSA ON, BASIC NHIMA, PAYE and net pay match the statutory schedule', () => {
+  const result = computePayslip({
+    basicSalary: 15000,
+    taxableAllowances: 0,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2026);
+
+  assert.equal(result.gross, 15000);
+  assert.equal(result.paye, 3176);
+  assert.equal(result.employeeNapsa, 750);
+  assert.equal(result.employeeNhima, 150);
+  assert.equal(result.netPay, 10924);
+  assert.equal(result.employerNapsa, 750);
+  assert.equal(result.employerNhima, 150);
+  assert.equal(result.employerSdl, 75);
+  assert.equal(result.totalEmployeeDeductions, 4076);
+  assert.equal(result.totalEmployerStatutory, 975);
+  assert.equal(result.totalCostToCompany, 15975);
 });
 
-test('PAYE is calculated on full gross and is identical with NAPSA ON or OFF', () => {
-  const gross = 15000;
-  const withNapsa = computePayrollItem(gross, CONFIG_2026, {
+test('2026 matrix case 2: NAPSA OFF changes employee net pay only, not PAYE or employer NAPSA', () => {
+  const result = computePayslip({
+    basicSalary: 15000,
+    taxableAllowances: 0,
+    napsaEnabled: false,
+    nhimaEnabled: true,
+  }, CONFIG_2026);
+
+  assert.equal(result.paye, 3176);
+  assert.equal(result.employeeNapsa, 0);
+  assert.equal(result.employeeNhima, 150);
+  assert.equal(result.netPay, 11674);
+  assert.equal(result.employerNapsa, 750);
+  assert.equal(result.totalCostToCompany, 15975);
+});
+
+test('2027 matrix case 3: split earnings, GROSS NHIMA basis and NAPSA earnings ceiling', () => {
+  const result = computePayslip({
+    basicSalary: 35000,
+    taxableAllowances: 15000,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2027);
+
+  assert.equal(result.gross, 50000);
+  assert.equal(result.paye, 16451);
+  assert.equal(result.employeeNapsa, 1861.80);
+  assert.equal(result.employeeNhima, 500);
+  assert.equal(result.netPay, 31187.20);
+  assert.equal(result.employerSdl, 250);
+  assert.equal(result.totalEmployerStatutory, 2611.80);
+  assert.equal(result.totalCostToCompany, 52611.80);
+});
+
+test('2027 matrix case 4: BASIC NHIMA basis changes NHIMA only, not PAYE or NAPSA', () => {
+  const result = computePayslip({
+    basicSalary: 35000,
+    taxableAllowances: 15000,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, { ...CONFIG_2027, nhima_basis: 'BASIC' });
+
+  assert.equal(result.gross, 50000);
+  assert.equal(result.paye, 16451);
+  assert.equal(result.employeeNapsa, 1861.80);
+  assert.equal(result.employeeNhima, 350);
+  assert.equal(result.netPay, 31337.20);
+});
+
+test('2027 matrix case 5: crossing K37,000 activates the 39.5% top band', () => {
+  const result = computePayslip({
+    basicSalary: 32000,
+    taxableAllowances: 6000,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2027);
+
+  assert.equal(result.gross, 38000);
+  assert.equal(calculatePAYE(37000, CONFIG_2027.paye_bands), 11316);
+  assert.equal(result.paye, 11711);
+  assert.equal(result.employeeNapsa, 1861.80);
+  assert.equal(result.employeeNhima, 380);
+  assert.equal(result.netPay, 24047.20);
+  assert.equal(result.employerSdl, 190);
+  assert.equal(result.totalCostToCompany, 40431.80);
+});
+
+test('PAYE is progressively calculated and rounded to two decimals', () => {
+  assert.equal(calculatePAYE(15000, CONFIG_2026.paye_bands), 3176);
+  assert.equal(calculatePAYE(50000, CONFIG_2027.paye_bands), 16451);
+});
+
+test('NAPSA employee toggle never changes PAYE or the employer contribution', () => {
+  const on = computePayrollItem(15000, CONFIG_2026, {
     napsa_enabled: true,
     nhima_enabled: true,
   });
-  const withoutNapsa = computePayrollItem(gross, CONFIG_2026, {
+  const off = computePayrollItem(15000, CONFIG_2026, {
     napsa_enabled: false,
     nhima_enabled: true,
   });
 
-  const expectedPaye = calculatePAYE(gross, CONFIG_2026.paye_bands);
-  assert.equal(withNapsa.paye_tax, expectedPaye);
-  assert.equal(withoutNapsa.paye_tax, expectedPaye);
-  assert.equal(withNapsa.paye_tax, withoutNapsa.paye_tax);
-  assert.equal(withNapsa.napsa_employee, 750);
-  assert.equal(withoutNapsa.napsa_employee, 0);
-  assert.equal(withoutNapsa.napsa_employer, withNapsa.napsa_employer);
-  assert.equal(
-    Number((withoutNapsa.net_salary - withNapsa.net_salary).toFixed(2)),
-    750
-  );
+  assert.equal(on.paye_tax, off.paye_tax);
+  assert.equal(off.napsa_employee, 0);
+  assert.equal(off.napsa_employer, on.napsa_employer);
+  assert.equal(Number((off.net_salary - on.net_salary).toFixed(2)), on.napsa_employee);
 });
 
-test('NAPSA employee and employer contributions each respect the K1,861.80 2026 ceiling', () => {
+test('NAPSA employee and employer contributions each respect the earnings ceiling', () => {
   const result = computePayrollItem(50000, CONFIG_2026);
   assert.equal(result.napsa_employee, 1861.80);
   assert.equal(result.napsa_employer, 1861.80);
 });
 
-test('PAYE remains on full gross when both employee NAPSA and NHIMA are OFF', () => {
-  const gross = 10000;
-  const allOn = computePayrollItem(gross, CONFIG_2026, {
-    napsa_enabled: true,
-    nhima_enabled: true,
-  });
-  const allOff = computePayrollItem(gross, CONFIG_2026, {
-    napsa_enabled: false,
-    nhima_enabled: false,
-  });
+test('NHIMA basis is configurable and employee exemptions do not remove employer NHIMA', () => {
+  const basic = computePayslip({
+    basicSalary: 35000,
+    taxableAllowances: 15000,
+    napsaEnabled: false,
+    nhimaEnabled: false,
+  }, { ...CONFIG_2027, nhima_basis: 'BASIC' });
 
-  assert.equal(allOn.paye_tax, calculatePAYE(gross, CONFIG_2026.paye_bands));
-  assert.equal(allOff.paye_tax, allOn.paye_tax);
-  assert.equal(allOff.napsa_employee, 0);
-  assert.equal(allOff.nhima_employee, 0);
-  assert.equal(allOff.napsa_employer, allOn.napsa_employer);
-  assert.equal(allOff.nhima_employer, allOn.nhima_employer);
+  const gross = computePayslip({
+    basicSalary: 35000,
+    taxableAllowances: 15000,
+    napsaEnabled: false,
+    nhimaEnabled: false,
+  }, CONFIG_2027);
+
+  assert.equal(basic.employeeNhima, 0);
+  assert.equal(basic.employerNhima, 350);
+  assert.equal(gross.employeeNhima, 0);
+  assert.equal(gross.employerNhima, 500);
+  assert.equal(basic.paye, gross.paye);
 });
 
-test('loan deduction is capped after PAYE and statutory deductions, never making net pay negative', () => {
+test('SDL is employer-only and included in cost to company, never employee deductions', () => {
+  const result = computePayslip({
+    basicSalary: 15000,
+    taxableAllowances: 0,
+  }, CONFIG_2026);
+
+  assert.equal(result.employerSdl, 75);
+  assert.equal(result.totalEmployeeDeductions, 4076);
+  assert.equal(result.netPay, 10924);
+  assert.equal(result.totalCostToCompany, 15975);
+});
+
+test('loan deductions are capped after statutory deductions and never make net pay negative', () => {
   const result = computePayrollItem(10000, CONFIG_2026, {
     napsa_enabled: true,
     nhima_enabled: true,

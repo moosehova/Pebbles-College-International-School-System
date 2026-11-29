@@ -120,7 +120,7 @@ export default function LivePayPreviewCard({
             </div>
           ))}
           <div className="live-preview-row is-total">
-            <span>Total deductions</span>
+            <span>Total Statutory Deductions</span>
             <strong>−{fmtZmw(result.totalDeductions)}</strong>
           </div>
         </div>

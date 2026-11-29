@@ -264,6 +264,19 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(adminProfile.body.staff.mobile_money_number).toBe(mobileMoneyNumber);
   });
 
+  test('admin cannot permanently delete a staff record and erase payroll history', async () => {
+    const response = await agent.delete(`/api/staff/${mobileMoneyId}`)
+      .set('x-csrf-token', csrfToken);
+
+    expect(response.status).toBe(403);
+
+    const retained = await pool.query(
+      'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
+      [mobileMoneyId, schoolId]
+    );
+    expect(retained.rows).toHaveLength(1);
+  });
+
   test('mobile money wallet details require a supported provider and a valid number', async () => {
     const rejected = await agent.post('/api/staff')
       .set('x-csrf-token', csrfToken)

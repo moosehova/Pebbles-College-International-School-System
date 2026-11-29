@@ -1,90 +1,274 @@
-import { useState, useEffect } from 'react'
-import { Info, Eye, CheckCircle2, Settings2, FileDown, FileText, AlertTriangle } from 'lucide-react'
+import { useState, useEffect, useMemo } from 'react'
+import {
+  Info, Eye, CheckCircle2, Settings2, FileDown, FileText, AlertTriangle,
+  Save, Lock, Calculator, Wallet, ReceiptText,
+} from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
+import { usePermissions } from '../../context/PermissionsContext'
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December']
 const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+const VARIABLE_FIELDS = [
+  { key: 'bonus', label: 'Bonus' },
+  { key: 'overtime', label: 'Overtime' },
+  { key: 'commission', label: 'Commission' },
+  { key: 'leave_pay', label: 'Leave pay' },
+  { key: 'fees', label: 'Employment fees' },
+  { key: 'other_taxable_emoluments', label: 'Other taxable' },
+]
+const amount = value => Number.parseFloat(value || 0) || 0
 
 export default function Payroll() {
   const { previewPdf } = usePdfPreview()
+  const { canFinance } = usePermissions()
+  const canViewPayroll = canFinance('payroll.view')
+  const canManagePayroll = canFinance('payroll.manage')
+
   const [items, setItems] = useState([])
   const [run, setRun] = useState(null)
-  const [month, setMonth] = useState(new Date().getMonth() + 1)
-  const [year, setYear] = useState(new Date().getFullYear())
+  const [variableRows, setVariableRows] = useState([])
+  const [variableDirty, setVariableDirty] = useState(false)
+  const [earningsReason, setEarningsReason] = useState('')
   const [loading, setLoading] = useState(false)
   const [loadingItems, setLoadingItems] = useState(true)
+  const [savingEarnings, setSavingEarnings] = useState(false)
+  const [variableError, setVariableError] = useState('')
+  const [month, setMonth] = useState(new Date().getMonth() + 1)
+  const [year, setYear] = useState(new Date().getFullYear())
   const [showRates, setShowRates] = useState(false)
   const [statConfig, setStatConfig] = useState(null)
   const [savingRates, setSavingRates] = useState(false)
   const [exportingPdf, setExportingPdf] = useState(false)
   const [exportingCsv, setExportingCsv] = useState(false)
 
-  const loadStatConfig = (y) => {
-    api.get('/payroll/statutory-config', { params: { year: y } }).then(r => setStatConfig(r.data)).catch(() => setStatConfig(null))
+  const periodLabel = `${MONTH_NAMES[month]} ${year}`
+  const periodProcessed = run?.status === 'processed'
+
+  const loadStatConfig = async currentYear => {
+    try {
+      const res = await api.get('/payroll/statutory-config', { params: { year: currentYear } })
+      setStatConfig(res.data)
+    } catch {
+      setStatConfig(null)
+    }
   }
+
   useEffect(() => { loadStatConfig(year) }, [year])
 
-  const handleSaveRates = async (e) => {
-    e.preventDefault()
-    setSavingRates(true)
-    try {
-      const res = await api.put('/payroll/statutory-config', {
-        year, napsa_rate: statConfig.napsa_rate, napsa_ceiling: statConfig.napsa_ceiling,
-        nhima_rate: statConfig.nhima_rate,
-        paye_bands: statConfig.paye_bands, notes: statConfig.notes,
-      })
-      setStatConfig(res.data)
-      toast.success('Statutory rates saved')
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to save rates') }
-    finally { setSavingRates(false) }
-  }
-
-  const updateBand = (idx, field, value) => {
-    const bands = statConfig.paye_bands.map((b, i) => i === idx ? { ...b, [field]: value === '' ? null : parseFloat(value) } : b)
-    setStatConfig({ ...statConfig, paye_bands: bands })
-  }
-
-  const loadForPeriod = (m, y) => {
+  const loadForPeriod = async (currentMonth, currentYear) => {
     setLoadingItems(true)
-    api.get('/payroll').then(r => {
-      const found = r.data.find(pr => pr.month === parseInt(m) && pr.year === parseInt(y))
+    setVariableError('')
+    try {
+      const [runsRes, earningsRes] = await Promise.all([
+        api.get('/payroll'),
+        api.get('/payroll/variable-earnings', { params: { month: currentMonth, year: currentYear } }),
+      ])
+      const found = runsRes.data.find(pr => Number(pr.month) === Number(currentMonth) && Number(pr.year) === Number(currentYear))
       setRun(found || null)
+      setVariableRows(earningsRes.data.map(row => ({
+        ...row,
+        bonus: String(amount(row.bonus)),
+        overtime: String(amount(row.overtime)),
+        commission: String(amount(row.commission)),
+        leave_pay: String(amount(row.leave_pay)),
+        fees: String(amount(row.fees)),
+        other_taxable_emoluments: String(amount(row.other_taxable_emoluments)),
+        custom_deduction: String(amount(row.custom_deduction)),
+        contract_fee_amount: String(amount(row.contract_fee_amount || row.contract_default_fee_amount)),
+        contract_hours: String(amount(row.contract_hours)),
+        contract_hourly_rate: String(amount(row.contract_hourly_rate || row.contract_default_hourly_rate)),
+        contract_reimbursements: String(amount(row.contract_reimbursements)),
+        stipend_amount: String(amount(row.stipend_amount || row.contract_default_fee_amount)),
+        contract_type: row.contract_type || 'PERMANENT',
+        salary_structure_code: row.salary_structure_code || 'STANDARD_EMPLOYEE',
+        fee_basis: row.fee_basis || 'FLAT',
+        wht_rate: amount(row.wht_rate),
+        wht_category: row.wht_category || 'NONE',
+        paye_enabled: row.paye_enabled !== false,
+        napsa_enabled: row.napsa_enabled !== false,
+        nhima_enabled: row.nhima_enabled !== false,
+        wht_tax_point_date: row.wht_tax_point_date || '',
+      })))
+      setVariableDirty(false)
+      setEarningsReason('')
       if (found) {
-        return api.get(`/payroll/${found.id}/items`).then(res => setItems(res.data))
+        const itemsRes = await api.get(`/payroll/${found.id}/items`)
+        setItems(itemsRes.data)
+      } else {
+        setItems([])
       }
+    } catch (err) {
+      setRun(null)
       setItems([])
-    }).catch(() => { setRun(null); setItems([]) }).finally(() => setLoadingItems(false))
+      setVariableRows([])
+      setVariableError(err.response?.data?.error || 'Unable to load this payroll period. Check the payroll database migration and your access.')
+    } finally {
+      setLoadingItems(false)
+    }
   }
 
   useEffect(() => { loadForPeriod(month, year) }, [month, year])
 
-  const totals = items.reduce((acc, i) => ({
-    gross: acc.gross + parseFloat(i.gross_salary || 0),
-    napsa: acc.napsa + parseFloat(i.napsa_employee || 0),
-    nhima: acc.nhima + parseFloat(i.nhima_employee || 0),
-    paye: acc.paye + parseFloat(i.paye_tax || 0),
-    loans: acc.loans + parseFloat(i.loan_deduction || 0),
-    net: acc.net + parseFloat(i.net_salary || 0),
-  }), { gross: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0 })
+  const variableTotals = useMemo(() => variableRows.reduce((sum, row) => {
+    return sum + VARIABLE_FIELDS.reduce((rowSum, field) => rowSum + amount(row[field.key]), 0)
+  }, 0), [variableRows])
+  const customDeductionTotals = useMemo(() => variableRows.reduce(
+    (sum, row) => sum + amount(row.custom_deduction), 0
+  ), [variableRows])
 
-  const insufficientCount = items.filter(i => i.insufficient_pay).length
+  const totals = useMemo(() => items.reduce((acc, item) => {
+    const employerNapsa = amount(item.napsa_employer)
+    const employerNhima = amount(item.nhima_employer)
+    const employerSdl = amount(item.employer_sdl)
+    const employerStatutory = amount(item.total_employer_statutory || employerNapsa + employerNhima + employerSdl)
+    const gross = amount(item.gross_salary)
+    return {
+      gross: acc.gross + gross,
+      variable: acc.variable + amount(item.variable_earnings_total),
+      customDeductions: acc.customDeductions + amount(item.other_deductions),
+      withholdingTax: acc.withholdingTax + amount(item.withholding_tax),
+      contractors: acc.contractors + (item.contract_type === 'CONTRACTOR' ? 1 : 0),
+      stipends: acc.stipends + (item.contract_type === 'STIPEND' ? 1 : 0),
+      napsa: acc.napsa + amount(item.napsa_employee),
+      nhima: acc.nhima + amount(item.nhima_employee),
+      paye: acc.paye + amount(item.paye_tax),
+      loans: acc.loans + amount(item.loan_deduction),
+      net: acc.net + amount(item.net_salary),
+      employerSdl: acc.employerSdl + employerSdl,
+      employerStatutory: acc.employerStatutory + employerStatutory,
+      employerCost: acc.employerCost + amount(item.total_cost_to_company || gross + employerStatutory),
+    }
+  }, { gross: 0, variable: 0, customDeductions: 0, withholdingTax: 0, contractors: 0, stipends: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
+
+  const insufficientCount = items.filter(item => item.insufficient_pay).length
+  const fmtK = value => `K ${amount(value).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+  const updateVariableField = (staffId, field, value) => {
+    setVariableRows(current => current.map(row =>
+      row.staff_id === staffId ? { ...row, [field]: value } : row
+    ))
+    setVariableDirty(true)
+  }
+
+  const rowVariableTotal = row => VARIABLE_FIELDS.reduce((sum, field) => sum + amount(row[field.key]), 0)
+  const rowFixedGross = row => amount(row.basic_salary) + amount(row.housing_allowance) +
+    amount(row.transport_allowance) + amount(row.responsibility_allowance)
+  const rowContractFee = row => row.fee_basis === 'HOURLY'
+    ? amount(row.contract_hours) * amount(row.contract_hourly_rate)
+    : amount(row.contract_fee_amount)
+  const rowEstimatedGross = row => row.contract_type === 'CONTRACTOR'
+    ? rowContractFee(row) + amount(row.contract_reimbursements)
+    : row.contract_type === 'STIPEND'
+      ? amount(row.stipend_amount)
+      : rowFixedGross(row) + rowVariableTotal(row)
+  const rowEstimatedWht = row => row.contract_type === 'CONTRACTOR'
+    ? rowContractFee(row) * amount(row.wht_rate)
+    : 0
+
+  const handleSaveVariableEarnings = async () => {
+    if (!canManagePayroll || periodProcessed || savingEarnings) return false
+    if (!variableDirty) {
+      toast('No unsaved earnings changes.')
+      return true
+    }
+    if (earningsReason.trim().length < 5) {
+      toast.error('Please enter a reason for this payroll update.')
+      return false
+    }
+
+    setSavingEarnings(true)
+    try {
+      const payload = {
+        month,
+        year,
+        reason: earningsReason.trim(),
+        entries: variableRows.map(row => ({
+          staff_id: row.staff_id,
+          ...Object.fromEntries(VARIABLE_FIELDS.map(field => [field.key, amount(row[field.key])])),
+          custom_deduction: amount(row.custom_deduction),
+          contract_fee_amount: amount(row.contract_fee_amount),
+          contract_hours: amount(row.contract_hours),
+          contract_hourly_rate: amount(row.contract_hourly_rate),
+          contract_reimbursements: amount(row.contract_reimbursements),
+          stipend_amount: amount(row.stipend_amount),
+          wht_tax_point_date: row.wht_tax_point_date || '',
+          notes: row.notes || '',
+        })),
+      }
+      const res = await api.put('/payroll/variable-earnings', payload)
+      setVariableDirty(false)
+      setEarningsReason('')
+      if (res.data.requires_recalculation) setItems([])
+      toast.success(res.data.requires_recalculation
+        ? 'Earnings saved. Recalculate payroll before approval.'
+        : `Saved earnings for ${res.data.saved} employees.`)
+      return true
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to save variable earnings.')
+      return false
+    } finally {
+      setSavingEarnings(false)
+    }
+  }
+
+  const updateBand = (idx, field, value) => {
+    const bands = statConfig.paye_bands.map((band, index) =>
+      index === idx ? { ...band, [field]: value === '' ? null : parseFloat(value) } : band
+    )
+    setStatConfig({ ...statConfig, paye_bands: bands })
+  }
+
+  const handleSaveRates = async event => {
+    event.preventDefault()
+    setSavingRates(true)
+    try {
+      const res = await api.put('/payroll/statutory-config', {
+        taxYear: year,
+        napsa_rate: statConfig.napsa_rate,
+        napsa_earnings_ceiling: statConfig.napsa_earnings_ceiling,
+        nhima_rate: statConfig.nhima_rate,
+        nhima_basis: statConfig.nhima_basis,
+        sdl_rate: statConfig.sdl_rate,
+        paye_bands: statConfig.paye_bands,
+        effective_from: statConfig.effective_from || `${year}-01-01`,
+        is_provisional: Boolean(statConfig.is_provisional),
+        notes: statConfig.notes,
+      })
+      setStatConfig(res.data)
+      toast.success('Statutory rates saved')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to save rates')
+    } finally {
+      setSavingRates(false)
+    }
+  }
 
   const handleGenerate = async () => {
+    if (!canManagePayroll || periodProcessed || loading) return
+    if (variableDirty) {
+      const saved = await handleSaveVariableEarnings()
+      if (!saved) return
+    }
     setLoading(true)
     try {
       const res = await api.post('/payroll/generate', { month, year })
       setRun(res.data.run)
       setItems(res.data.items)
-      toast.success('Payroll generated')
+      toast.success('Payroll calculated using full gross chargeable emoluments.')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to generate payroll')
-    } finally { setLoading(false) }
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleApprove = async () => {
-    if (!run) return
+    if (!run || !canManagePayroll || run.status === 'processed' || variableDirty || items.length === 0) {
+      if (variableDirty || items.length === 0) toast.error('Recalculate payroll after saving earnings before approval.')
+      return
+    }
     try {
       const res = await api.put(`/payroll/${run.id}/approve`)
       setRun(res.data)
@@ -95,19 +279,33 @@ export default function Payroll() {
     }
   }
 
-  const handlePayslip = (i) => previewPdf(`/payroll/items/${i.id}/payslip.pdf`, `payslip-${i.staff_number}-${month}-${year}.pdf`)
+  const handlePayslip = item => previewPdf(
+    `/payroll/items/${item.id}/payslip.pdf`,
+    `payslip-${item.staff_number}-${month}-${year}.pdf`
+  )
+
+  const downloadBlob = (blob, filename) => {
+    const url = window.URL.createObjectURL(new Blob([blob]))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.URL.revokeObjectURL(url)
+  }
 
   const handleRegisterPdf = async () => {
     if (!run) return
     setExportingPdf(true)
     try {
       const res = await api.get(`/payroll/${run.id}/register.pdf`, { responseType: 'blob' })
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const a = document.createElement('a'); a.href = url
-      a.download = `payroll-register-${year}-${String(month).padStart(2,'0')}.pdf`
-      a.click(); window.URL.revokeObjectURL(url)
-    } catch { toast.error('Failed to generate register PDF') }
-    finally { setExportingPdf(false) }
+      downloadBlob(res.data, `payroll-register-${year}-${String(month).padStart(2, '0')}.pdf`)
+    } catch {
+      toast.error('Failed to generate register PDF')
+    } finally {
+      setExportingPdf(false)
+    }
   }
 
   const handleRegisterCsv = async () => {
@@ -115,189 +313,411 @@ export default function Payroll() {
     setExportingCsv(true)
     try {
       const res = await api.get(`/payroll/${run.id}/register.csv`, { responseType: 'blob' })
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }))
-      const a = document.createElement('a'); a.href = url
-      a.download = `payroll-register-${year}-${String(month).padStart(2,'0')}.csv`
-      a.click(); window.URL.revokeObjectURL(url)
-    } catch { toast.error('Failed to generate register CSV') }
-    finally { setExportingCsv(false) }
+      downloadBlob(res.data, `payroll-register-${year}-${String(month).padStart(2, '0')}.csv`)
+    } catch {
+      toast.error('Failed to generate register CSV')
+    } finally {
+      setExportingCsv(false)
+    }
   }
 
-  const fmtK = n => `K ${parseFloat(n||0).toLocaleString('en', { minimumFractionDigits: 2 })}`
+  const handleDownloadExport = async (path, filename) => {
+    if (!run || run.status !== 'processed') return
+    try {
+      const response = await api.get(`/payroll/${run.id}/${path}`, { responseType: 'blob' })
+      downloadBlob(response.data, filename)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to download this payroll export.')
+    }
+  }
+
+  const handleMarkPaymentBatchPaid = async () => {
+    if (!run || !canManagePayroll || run.payment_batch_status !== 'APPROVED') return
+    try {
+      const response = await api.put(`/payroll/${run.id}/payment-batch/paid`)
+      setRun(current => ({
+        ...current,
+        payment_batch_status: response.data.status,
+        payment_batch_paid_at: response.data.paid_at,
+      }))
+      toast.success('Bank payment batch marked as paid.')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to update payment batch status.')
+    }
+  }
+
+  if (!canViewPayroll) {
+    return (
+      <main className="payroll-page">
+        <div className="alert alert-warn">Your account does not have permission to view payroll records.</div>
+      </main>
+    )
+  }
 
   return (
-    <div>
-      <div className="page-header flex justify-between items-center">
+    <main className="payroll-page">
+      <header className="page-header payroll-page-header">
         <div>
           <h1 className="page-title">Payroll Management</h1>
-          <p className="page-subtitle">NAPSA, NHIMA, and PAYE calculated automatically</p>
+          <p className="page-subtitle">Monthly earnings, statutory deductions and payslips</p>
         </div>
-        <div className="flex gap-2 items-center">
-          <select className="form-control" style={{ minWidth: 80 }} value={month} onChange={e => setMonth(parseInt(e.target.value))}>
-            {MONTH_SHORT.map((m,i) => <option key={m} value={i+1}>{m}</option>)}
-          </select>
-          <select className="form-control" style={{ minWidth: 80 }} value={year} onChange={e => setYear(parseInt(e.target.value))}>
-            {[2025,2026,2027].map(y => <option key={y}>{y}</option>)}
-          </select>
-          <button className="btn btn-ghost" onClick={() => setShowRates(!showRates)}><Settings2 size={15} strokeWidth={2} /> Rates</button>
-          <button className="btn btn-primary" onClick={handleGenerate} disabled={loading}>{loading ? 'Running...' : run ? 'Re-run Payroll' : 'Run Payroll'}</button>
+        <div className="payroll-period-controls">
+          <label>
+            <span>Payroll month</span>
+            <select className="form-control" value={month} onChange={event => setMonth(parseInt(event.target.value, 10))}>
+              {MONTH_SHORT.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Year</span>
+            <select className="form-control" value={year} onChange={event => setYear(parseInt(event.target.value, 10))}>
+              {[2025, 2026, 2027, 2028].map(value => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <button className="btn btn-secondary payroll-rates-button" onClick={() => setShowRates(value => !value)}>
+            <Settings2 size={16} /> Rates
+          </button>
+          {canManagePayroll && (
+            <button className="btn btn-primary payroll-run-button" onClick={handleGenerate} disabled={loading || savingEarnings || loadingItems || periodProcessed || !variableRows.length}>
+              <Calculator size={16} /> {loading ? 'Calculating…' : run ? 'Recalculate payroll' : 'Calculate payroll'}
+            </button>
+          )}
         </div>
-      </div>
+      </header>
+
+      {variableError && <div className="alert alert-warn"><AlertTriangle size={16}/><span>{variableError}</span></div>}
 
       {showRates && statConfig && (
-        <div className="card mb-4">
-          <div className="card-header"><span className="card-title">Statutory Rates — {year}</span></div>
+        <section className="card mb-4">
+          <div className="card-header">
+            <span className="card-title">Statutory rates · {year}</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => setShowRates(false)}>Close</button>
+          </div>
           <div className="card-body">
             {statConfig.isFallback && (
               <div className="alert alert-info mb-4">
-                <Info size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
-                <span>No saved rates for {year} yet — showing built-in defaults. Save once to lock them in for this year.</span>
+                <Info size={16} />
+                <span>No saved rates for {year}. Review the year-specific defaults and save the approved rates for this tax year.</span>
               </div>
             )}
-            <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 16 }}>
-              Verify against current ZRA PAYE gazette, NAPSA notice, and NHIMA regulations before use.
-              {statConfig.notes ? ` ${statConfig.notes}` : ''}
-            </p>
-            <form onSubmit={handleSaveRates}>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">NAPSA Employee Rate</label>
-                  <input className="form-control" type="number" step="0.0001" value={statConfig.napsa_rate}
-                    onChange={e => setStatConfig({ ...statConfig, napsa_rate: e.target.value })} />
-                </div>
-                <div className="form-group"><label className="form-label">NAPSA Monthly Ceiling (ZMW)</label>
-                  <input className="form-control" type="number" step="0.01" value={statConfig.napsa_ceiling}
-                    onChange={e => setStatConfig({ ...statConfig, napsa_ceiling: e.target.value })} />
-                </div>
-                <div className="form-group"><label className="form-label">NHIMA Employee Rate</label>
-                  <input className="form-control" type="number" step="0.0001" value={statConfig.nhima_rate ?? 0.01}
-                    onChange={e => setStatConfig({ ...statConfig, nhima_rate: e.target.value })} />
-                </div>
+            {statConfig.is_provisional && (
+              <div className="alert alert-warn mb-4">
+                <AlertTriangle size={16} />
+                <span>Provisional {year} configuration. The NAPSA earnings ceiling and NHIMA basis must be reviewed when the final statutory notices are issued.</span>
               </div>
-
-              <label className="form-label" style={{ marginTop: 8, display: 'block' }}>PAYE Bands (taxable income, applied progressively)</label>
-              {(statConfig.paye_bands || []).map((b, i) => (
-                <div className="form-row" key={i} style={{ alignItems: 'center' }}>
-                  <div className="form-group">
-                    <input className="form-control" type="number" placeholder="No upper limit" value={b.upTo ?? ''}
-                      onChange={e => updateBand(i, 'upTo', e.target.value)} />
+            )}
+            <div className="alert alert-info">
+              PAYE is calculated on full chargeable gross emoluments. NAPSA, NHIMA and other employee deductions are not subtracted from the PAYE tax base.
+            </div>
+            <form onSubmit={handleSaveRates}>
+              <div className="payroll-rates-grid">
+                <label className="payroll-rate-field"><span>NAPSA rate</span><input className="form-control" type="number" min="0" max="1" step="0.0001" value={statConfig.napsa_rate} onChange={event => setStatConfig({ ...statConfig, napsa_rate: event.target.value })}/></label>
+                <label className="payroll-rate-field"><span>NAPSA monthly earnings ceiling (K)</span><input className="form-control" type="number" min="0" step="0.01" value={statConfig.napsa_earnings_ceiling ?? 37236} onChange={event => setStatConfig({ ...statConfig, napsa_earnings_ceiling: event.target.value })}/></label>
+                <label className="payroll-rate-field"><span>NHIMA rate</span><input className="form-control" type="number" min="0" max="1" step="0.0001" value={statConfig.nhima_rate ?? 0.01} onChange={event => setStatConfig({ ...statConfig, nhima_rate: event.target.value })}/></label>
+                <label className="payroll-rate-field"><span>NHIMA calculation basis</span><select className="form-control" value={statConfig.nhima_basis || (year >= 2027 ? 'GROSS' : 'BASIC')} onChange={event => setStatConfig({ ...statConfig, nhima_basis: event.target.value })}><option value="BASIC">Basic salary</option><option value="GROSS">Gross emoluments</option></select></label>
+                <label className="payroll-rate-field"><span>SDL employer rate</span><input className="form-control" type="number" min="0" max="1" step="0.0001" value={statConfig.sdl_rate ?? 0.005} onChange={event => setStatConfig({ ...statConfig, sdl_rate: event.target.value })}/></label>
+              </div>
+              <h3 className="payroll-section-label">PAYE bands · applied progressively to gross chargeable emoluments</h3>
+              <div className="payroll-band-list">
+                {(statConfig.paye_bands || []).map((band, index) => (
+                  <div className="payroll-band-row" key={index}>
+                    <label><span>Upper limit (K)</span><input className="form-control" type="number" min="0" placeholder="No upper limit" value={band.upTo ?? ''} onChange={event => updateBand(index, 'upTo', event.target.value)}/></label>
+                    <label><span>Rate (%)</span><input className="form-control" type="number" min="0" max="100" step="0.01" value={amount(band.rate) * 100} onChange={event => updateBand(index, 'rate', event.target.value === '' ? '' : Number(event.target.value) / 100)}/></label>
                   </div>
-                  <div className="form-group">
-                    <input className="form-control" type="number" step="0.01" value={b.rate}
-                      onChange={e => updateBand(i, 'rate', e.target.value)} />
-                  </div>
-                </div>
-              ))}
-
-              <button type="submit" className="btn btn-primary btn-sm" disabled={savingRates}>{savingRates ? 'Saving...' : 'Save rates'}</button>
+                ))}
+              </div>
+              <label className="payroll-rate-field"><span>Notes</span><textarea className="form-control" rows={2} value={statConfig.notes || ''} onChange={event => setStatConfig({ ...statConfig, notes: event.target.value })}/></label>
+              <button type="submit" className="btn btn-primary" disabled={savingRates}>{savingRates ? 'Saving rates…' : 'Save statutory rates'}</button>
             </form>
           </div>
-        </div>
+        </section>
       )}
 
-      <div className="stat-grid">
-        <div className="stat-card"><div className="stat-label">Total Gross</div><div className="stat-value">{fmtK(totals.gross)}</div></div>
-        <div className="stat-card"><div className="stat-label">NAPSA (5%)</div><div className="stat-value">{fmtK(totals.napsa)}</div></div>
-        <div className="stat-card"><div className="stat-label">NHIMA (1%)</div><div className="stat-value">{fmtK(totals.nhima)}</div></div>
-        <div className="stat-card"><div className="stat-label">PAYE Tax</div><div className="stat-value">{fmtK(totals.paye)}</div></div>
-        <div className="stat-card"><div className="stat-label">Loan Repayments</div><div className="stat-value" style={{ color: 'var(--amber)' }}>{fmtK(totals.loans)}</div></div>
-        <div className="stat-card"><div className="stat-label">Total Net Pay</div><div className="stat-value" style={{ color: 'var(--green)' }}>{fmtK(totals.net)}</div></div>
-      </div>
+      <section className="payroll-summary-grid">
+        <div className="stat-card"><div className="stat-label">Gross chargeable pay</div><div className="stat-value">{fmtK(totals.gross)}</div></div>
+        <div className="stat-card"><div className="stat-label">Variable emoluments</div><div className="stat-value">{fmtK(totals.variable)}</div></div>
+        <div className="stat-card"><div className="stat-label">NAPSA employee</div><div className="stat-value">{fmtK(totals.napsa)}</div></div>
+        <div className="stat-card"><div className="stat-label">NHIMA employee</div><div className="stat-value">{fmtK(totals.nhima)}</div></div>
+        <div className="stat-card"><div className="stat-label">PAYE</div><div className="stat-value">{fmtK(totals.paye)}</div></div>
+        <div className="stat-card"><div className="stat-label">Loan repayments</div><div className="stat-value">{fmtK(totals.loans)}</div></div>
+        <div className="stat-card"><div className="stat-label">Custom deductions</div><div className="stat-value">{fmtK(totals.customDeductions)}</div></div>
+        <div className="stat-card"><div className="stat-label">Contractor WHT</div><div className="stat-value">{fmtK(totals.withholdingTax)}</div></div>
+        <div className="stat-card"><div className="stat-label">Contractors / stipends</div><div className="stat-value">{totals.contractors} / {totals.stipends}</div></div>
+        <div className="stat-card"><div className="stat-label">SDL employer</div><div className="stat-value">{fmtK(totals.employerSdl)}</div></div>
+        <div className="stat-card"><div className="stat-label">Employer statutory</div><div className="stat-value">{fmtK(totals.employerStatutory)}</div></div>
+        <div className="stat-card"><div className="stat-label">Employer cost (CTC)</div><div className="stat-value">{fmtK(totals.employerCost)}</div></div>
+        <div className="stat-card payroll-net-summary"><div className="stat-label">Total net pay</div><div className="stat-value">{fmtK(totals.net)}</div></div>
+      </section>
 
       {insufficientCount > 0 && (
-        <div className="alert alert-warning mb-4">
-          <AlertTriangle size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
-          <span>{insufficientCount} employee{insufficientCount !== 1 ? 's' : ''} flagged for insufficient pay — loan repayment could not be fully deducted. Review before approving.</span>
+        <div className="alert alert-warn mb-4">
+          <AlertTriangle size={16} />
+          <span>{insufficientCount} employee(s) have insufficient net pay for the full loan repayment. Review before approving.</span>
         </div>
       )}
 
       {run && (
-        <div className={`alert ${run.status === 'processed' ? 'alert-success' : 'alert-info'} mb-4`}>
-          <Info size={16} strokeWidth={2} style={{ flexShrink: 0 }} />
-          <span>
-            Payroll for {MONTH_NAMES[month]} {year} is {run.status === 'processed' ? 'approved and payslips have been sent.' : 'ready. Review and approve to send payslips.'}
-          </span>
+        <div className={`alert ${periodProcessed ? 'alert-success' : 'alert-info'} mb-4`}>
+          <Info size={16} />
+          <span>Payroll for {periodLabel} is {periodProcessed ? 'approved and locked.' : 'a draft. Save any earnings changes, recalculate, then approve.'}</span>
         </div>
       )}
 
-      <div className="card">
-        <div className="card-header">
-          <span className="card-title">Staff Payroll — {items.length} employees</span>
-          <div className="flex gap-2">
+      <section className="card payroll-earnings-panel mb-4">
+        <div className="card-header payroll-panel-header">
+          <div>
+            <div className="card-title">Payroll earnings & deductions</div>
+            <p className="payroll-card-description">Enter period-specific taxable earnings and custom deductions. Earnings are included in gross before PAYE; custom deductions reduce net pay after statutory deductions.</p>
+          </div>
+          <span className={`badge ${periodProcessed ? 'badge-gray' : 'badge-blue'}`}>{periodProcessed ? 'Period locked' : periodLabel}</span>
+        </div>
+        <div className="card-body">
+          {periodProcessed && (
+            <div className="alert alert-warn"><Lock size={16}/><span>This payroll period is approved. Earnings are read-only. Reverse the run before making a correction.</span></div>
+          )}
+          {loadingItems ? (
+            <div className="loading">Loading employee earnings…</div>
+          ) : variableRows.length === 0 ? (
+            <div className="empty">
+              <Wallet size={28}/>
+              <div className="empty-title">No active employees found</div>
+              <p>Add active staff profiles before preparing payroll.</p>
+            </div>
+          ) : (
+            <>
+              <div className="payroll-earnings-intro">
+                <div>
+                  <strong>{variableRows.length} employees</strong>
+                  <span> · Variable earnings: {fmtK(variableTotals)} · Custom deductions: {fmtK(customDeductionTotals)}</span>
+                </div>
+                {variableDirty && <span className="badge badge-amber">Unsaved changes</span>}
+              </div>
+              <div className="payroll-employee-earnings-grid">
+                {variableRows.map(row => {
+                  const fixedGross = rowFixedGross(row)
+                  const variableTotal = rowVariableTotal(row)
+                  return (
+                    <article className="payroll-employee-earnings-card" key={row.staff_id}>
+                      <header className="payroll-employee-card-header">
+                        <div>
+                          <strong>{row.first_name} {row.last_name}</strong>
+                          <span>{row.staff_number || 'No staff number'}{row.position ? ` · ${row.position}` : ''}</span>
+                          <span className="badge badge-gray">{row.contract_type === 'CONTRACTOR' ? 'Independent contractor' : row.contract_type === 'STIPEND' ? 'Stipend' : row.contract_type === 'FIXED_TERM' ? 'Fixed-term employee' : 'Permanent employee'}</span>
+                        </div>
+                        <div className="payroll-fixed-pay">
+                          <small>Fixed gross</small>
+                          <strong>{fmtK(fixedGross)}</strong>
+                        </div>
+                      </header>
+                      <div className="payroll-earning-fields">
+                        {row.contract_type === 'CONTRACTOR' ? (
+                          <>
+                            {row.fee_basis === 'HOURLY' ? (
+                              <>
+                                <label className="payroll-earning-field"><span>Contract hours</span><input className="form-control" type="number" min="0" step="0.01" value={row.contract_hours} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_hours', event.target.value)} /></label>
+                                <label className="payroll-earning-field"><span>Hourly rate (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_hourly_rate} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_hourly_rate', event.target.value)} /></div></label>
+                              </>
+                            ) : (
+                              <label className="payroll-earning-field"><span>Flat contract fee (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_fee_amount} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_fee_amount', event.target.value)} /></div></label>
+                            )}
+                            <label className="payroll-earning-field"><span>Agreed reimbursements (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_reimbursements} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_reimbursements', event.target.value)} /></div></label>
+                            <div className="payroll-earning-field"><span>Withholding tax ({Math.round(amount(row.wht_rate)*100)}%)</span><strong>{fmtK(rowEstimatedWht(row))}</strong></div>
+                            {amount(row.wht_rate) > 0 && (
+                              <label className="payroll-earning-field">
+                                <span>WHT tax point date</span>
+                                <input className="form-control" type="date" value={row.wht_tax_point_date || ''} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'wht_tax_point_date', event.target.value)} />
+                                <small>Earliest of payment, accrual or when the fee becomes due.</small>
+                              </label>
+                            )}
+                          </>
+                        ) : row.contract_type === 'STIPEND' ? (
+                          <label className="payroll-earning-field"><span>Stipend amount (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.stipend_amount} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'stipend_amount', event.target.value)} /></div></label>
+                        ) : VARIABLE_FIELDS.map(field => (
+                          <label className="payroll-earning-field" key={field.key}>
+                            <span>{field.label}</span>
+                            <div className="payroll-amount-input">
+                              <b>K</b>
+                              <input
+                                aria-label={`${field.label} for ${row.first_name} ${row.last_name}`}
+                                inputMode="decimal"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={row[field.key]}
+                                disabled={!canManagePayroll || periodProcessed}
+                                onChange={event => updateVariableField(row.staff_id, field.key, event.target.value)}
+                              />
+                            </div>
+                          </label>
+                        ))}
+                        <label className="payroll-earning-field payroll-custom-deduction-field">
+                          <span>Custom deduction</span>
+                          <div className="payroll-amount-input">
+                            <b>K</b>
+                            <input
+                              aria-label={`Custom deduction for ${row.first_name} ${row.last_name}`}
+                              inputMode="decimal"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={row.custom_deduction}
+                              disabled={!canManagePayroll || periodProcessed}
+                              onChange={event => updateVariableField(row.staff_id, 'custom_deduction', event.target.value)}
+                            />
+                          </div>
+                        </label>
+                      </div>
+                      <label className="payroll-employee-notes">
+                        <span>Optional note</span>
+                        <input
+                          className="form-control"
+                          value={row.notes || ''}
+                          maxLength={500}
+                          placeholder="Reason/details for this employee"
+                          disabled={!canManagePayroll || periodProcessed}
+                          onChange={event => updateVariableField(row.staff_id, 'notes', event.target.value)}
+                        />
+                      </label>
+                      <footer className="payroll-employee-card-total">
+                        <span>Variable earnings <strong>{fmtK(variableTotal)}</strong></span>
+                        <span>Custom deduction <strong>{fmtK(row.custom_deduction)}</strong></span>
+                        <span>Estimated payment <strong>{fmtK(rowEstimatedGross(row))}</strong></span>
+                      </footer>
+                    </article>
+                  )
+                })}
+              </div>
+              {canManagePayroll && !periodProcessed && (
+                <div className="payroll-save-earnings">
+                  <label className="payroll-reason-field">
+                    <span>Reason for payroll changes <em>Required for audit</em></span>
+                    <input
+                      className="form-control"
+                      value={earningsReason}
+                      minLength={5}
+                      placeholder="e.g. November overtime and bonus schedule approved by Finance"
+                      onChange={event => setEarningsReason(event.target.value)}
+                    />
+                  </label>
+                  <div className="payroll-save-actions">
+                    <span>{variableDirty ? 'Save changes before approval.' : 'Changes are saved for this payroll period.'}</span>
+                    <button className="btn btn-secondary" onClick={handleSaveVariableEarnings} disabled={!variableDirty || savingEarnings || earningsReason.trim().length < 5}>
+                      <Save size={16}/>{savingEarnings ? 'Saving…' : 'Save earnings & deductions'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+
+      <section className="card payroll-results-panel">
+        <div className="card-header payroll-results-header">
+          <div>
+            <div className="card-title">Payroll calculation</div>
+            <p className="payroll-card-description">{items.length} employee payslip(s) · {periodLabel}</p>
+          </div>
+          <div className="payroll-result-actions">
             {run && (
               <>
-                <button className="btn btn-ghost btn-sm" onClick={handleRegisterPdf} disabled={exportingPdf}>
-                  <FileText size={13} strokeWidth={2} /> {exportingPdf ? '…' : 'Register PDF'}
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={handleRegisterCsv} disabled={exportingCsv}>
-                  <FileDown size={13} strokeWidth={2} /> {exportingCsv ? '…' : 'Export CSV'}
-                </button>
+                <button className="btn btn-ghost btn-sm" onClick={handleRegisterPdf} disabled={exportingPdf}><FileText size={15}/>{exportingPdf ? 'Preparing…' : 'PDF'}</button>
+                <button className="btn btn-ghost btn-sm" onClick={handleRegisterCsv} disabled={exportingCsv}><FileDown size={15}/>{exportingCsv ? 'Preparing…' : 'Register CSV'}</button>
+                {run.status === 'processed' && (
+                  <>
+                    {run.payment_batch_status === 'APPROVED' && (
+                      <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT</button>
+                    )}
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/paye.csv', 'zra-paye-return.csv')}>PAYE</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/nhima.csv', 'nhima-return.csv')}>NHIMA</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/wht.csv', 'zra-wht-schedule.csv')}>WHT</button>
+                    {run.payment_batch_status === 'APPROVED' && canManagePayroll && (
+                      <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark EFT paid</button>
+                    )}
+                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Bank batch {run.payment_batch_status}</span>}
+                  </>
+                )}
               </>
             )}
-            <button className="btn btn-primary btn-sm" onClick={handleApprove} disabled={!run || run.status === 'processed'}>
-              <CheckCircle2 size={13} strokeWidth={2} /> {run?.status === 'processed' ? 'Approved' : 'Approve & Send'}
-            </button>
+            {canManagePayroll && (
+              <button className="btn btn-primary btn-sm" onClick={handleApprove} disabled={!run || items.length === 0 || periodProcessed || variableDirty || loading}>
+                <CheckCircle2 size={15}/>{periodProcessed ? 'Approved' : 'Approve & send'}
+              </button>
+            )}
           </div>
         </div>
-        <div className="table-wrap">
-          <table style={{ minWidth: 1050 }}>
-            <thead>
-              <tr>
-                <th>Staff No.</th>
-                <th>Name</th>
-                <th>Basic</th>
-                <th>Allow.</th>
-                <th>Gross</th>
-                <th>NAPSA</th>
-                <th>NHIMA</th>
-                <th>PAYE</th>
-                <th>Loan Dedn.</th>
-                <th>Net Pay</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {loadingItems ? (
-                <tr><td colSpan={11} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>Loading...</td></tr>
-              ) : items.length === 0 ? (
-                <tr><td colSpan={11} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>No payroll run for this period yet — click "Run Payroll" to generate one</td></tr>
-              ) : items.map(i => (
-                <tr key={i.id} style={{ background: i.insufficient_pay ? 'rgba(245, 158, 11, 0.05)' : '' }}>
-                  <td style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{i.staff_number}</td>
-                  <td style={{ fontWeight: 600, color: 'var(--ink)' }}>
-                    {i.staff_name}
-                    {i.insufficient_pay && <span title="Insufficient pay for loan deduction" style={{ marginLeft: 4 }}><AlertTriangle size={11} color="var(--amber)" /></span>}
-                  </td>
-                  <td>{fmtK(i.basic_salary)}</td>
-                  <td>{parseFloat(i.allowances||0) > 0 ? fmtK(i.allowances) : '—'}</td>
-                  <td style={{ fontWeight: 600 }}>{fmtK(i.gross_salary)}</td>
-                  <td style={{ color: 'var(--amber)' }}>{fmtK(i.napsa_employee)}</td>
-                  <td style={{ color: 'var(--amber)' }}>{fmtK(i.nhima_employee || 0)}</td>
-                  <td style={{ color: 'var(--red)' }}>{fmtK(i.paye_tax)}</td>
-                  <td style={{ color: 'var(--blue)' }}>
-                    {parseFloat(i.loan_deduction||0) > 0 ? fmtK(i.loan_deduction) : '—'}
-                  </td>
-                  <td style={{ fontWeight: 700, color: 'var(--green)' }}>{fmtK(i.net_salary)}</td>
-                  <td><button className="btn btn-ghost btn-sm" onClick={() => handlePayslip(i)}><Eye size={13} strokeWidth={2} /> Slip</button></td>
-                </tr>
+
+        {loadingItems ? (
+          <div className="loading">Loading payroll calculation…</div>
+        ) : items.length === 0 ? (
+          <div className="empty">
+            <Calculator size={28}/>
+            <div className="empty-title">Payroll has not been calculated</div>
+            <p>Enter any variable earnings or custom deductions above, save them, then calculate payroll for {periodLabel}.</p>
+            {canManagePayroll && <button className="btn btn-primary" onClick={handleGenerate} disabled={loading || !variableRows.length || variableDirty && earningsReason.trim().length < 5}>{loading ? 'Calculating…' : 'Calculate payroll'}</button>}
+          </div>
+        ) : (
+          <>
+            <div className="payroll-desktop-table table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Staff</th><th>Basic + fixed</th><th>Variable</th><th>Gross</th>
+                    <th>Type</th><th>NAPSA</th><th>NHIMA</th><th>PAYE</th><th>WHT</th><th>Loans</th><th>Custom</th><th>Net pay</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map(item => (
+                    <tr key={item.id}>
+                      <td><strong>{item.staff_name}</strong><small className="payroll-table-sub">{item.staff_number}</small>{item.insufficient_pay && <AlertTriangle size={12} color="var(--amber)"/>}</td>
+                      <td>{fmtK(amount(item.basic_salary) + amount(item.allowances))}</td>
+                      <td>{fmtK(item.variable_earnings_total)}</td>
+                      <td><strong>{fmtK(item.gross_salary)}</strong></td>
+                      <td>{item.contract_type}</td>
+                      <td>{fmtK(item.napsa_employee)}</td><td>{fmtK(item.nhima_employee)}</td>
+                      <td>{fmtK(item.paye_tax)}</td><td>{fmtK(item.withholding_tax)}</td><td>{fmtK(item.loan_deduction)}</td><td>{fmtK(item.other_deductions)}</td>
+                      <td><strong className="payroll-net-text">{fmtK(item.net_salary)}</strong></td>
+                      <td><button className="btn btn-ghost btn-sm" onClick={() => handlePayslip(item)}><Eye size={14}/> Slip</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="payroll-mobile-results">
+              {items.map(item => (
+                <article className="payroll-result-card" key={item.id}>
+                  <header>
+                    <div><strong>{item.staff_name}</strong><span>{item.staff_number}</span></div>
+                    {item.insufficient_pay && <span className="badge badge-amber"><AlertTriangle size={12}/> Loan shortfall</span>}
+                  </header>
+                  <div className="payroll-result-money">
+                    <div><span>Gross pay</span><strong>{fmtK(item.gross_salary)}</strong></div>
+                    <div><span>Net pay</span><strong className="payroll-net-text">{fmtK(item.net_salary)}</strong></div>
+                  </div>
+                  <div className="payroll-result-breakdown">
+                    <span>Type <b>{item.contract_type}</b></span>
+                    <span>PAYE <b>{fmtK(item.paye_tax)}</b></span>
+                    <span>WHT <b>{fmtK(item.withholding_tax)}</b></span>
+                    <span>NAPSA <b>{fmtK(item.napsa_employee)}</b></span>
+                    <span>NHIMA <b>{fmtK(item.nhima_employee)}</b></span>
+                    <span>Variable <b>{fmtK(item.variable_earnings_total)}</b></span>
+                    <span>Loans <b>{fmtK(item.loan_deduction)}</b></span>
+                    <span>Custom deductions <b>{fmtK(item.other_deductions)}</b></span>
+                  </div>
+                  <button className="btn btn-secondary payroll-slip-button" onClick={() => handlePayslip(item)}><Eye size={15}/> View payslip</button>
+                </article>
               ))}
-            </tbody>
-            {items.length > 0 && (
-              <tfoot>
-                <tr style={{ background: '#F8FAFC' }}>
-                  <td colSpan={4} style={{ fontWeight: 700, color: 'var(--ink)', padding: '12px 14px' }}>TOTALS</td>
-                  <td style={{ fontWeight: 700 }}>{fmtK(totals.gross)}</td>
-                  <td style={{ fontWeight: 700, color: 'var(--amber)' }}>{fmtK(totals.napsa)}</td>
-                  <td style={{ fontWeight: 700, color: 'var(--amber)' }}>{fmtK(totals.nhima)}</td>
-                  <td style={{ fontWeight: 700, color: 'var(--red)' }}>{fmtK(totals.paye)}</td>
-                  <td style={{ fontWeight: 700, color: 'var(--blue)' }}>{fmtK(totals.loans)}</td>
-                  <td style={{ fontWeight: 700, color: 'var(--green)' }}>{fmtK(totals.net)}</td>
-                  <td></td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </div>
-    </div>
+            </div>
+            <div className="payroll-grand-total">
+              <span>Payroll totals</span>
+              <strong>Gross {fmtK(totals.gross)}</strong>
+              <strong>PAYE {fmtK(totals.paye)}</strong>
+              <strong>Net {fmtK(totals.net)}</strong>
+            </div>
+          </>
+        )}
+      </section>
+    </main>
   )
 }

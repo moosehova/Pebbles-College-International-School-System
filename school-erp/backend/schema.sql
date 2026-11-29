@@ -485,6 +485,12 @@ CREATE TABLE payroll_statutory_config (
   year INTEGER NOT NULL,
   napsa_rate DECIMAL(5,4) NOT NULL DEFAULT 0.05,
   napsa_ceiling DECIMAL(10,2) NOT NULL,
+  napsa_earnings_ceiling DECIMAL(10,2) NOT NULL DEFAULT 37236.00,
+  nhima_rate DECIMAL(5,4) NOT NULL DEFAULT 0.01,
+  nhima_basis VARCHAR(10) NOT NULL DEFAULT 'BASIC' CHECK (nhima_basis IN ('BASIC', 'GROSS')),
+  sdl_rate DECIMAL(5,4) NOT NULL DEFAULT 0.0050,
+  effective_from DATE,
+  is_provisional BOOLEAN NOT NULL DEFAULT FALSE,
   paye_bands JSONB NOT NULL,
   notes TEXT,
   updated_by UUID REFERENCES users(id),
@@ -500,6 +506,7 @@ CREATE TABLE payroll_runs (
   status VARCHAR(20) DEFAULT 'draft' CHECK (status IN ('draft','processed','paid')),
   processed_by UUID REFERENCES users(id),
   processed_at TIMESTAMP,
+  statutory_config_snapshot JSONB,
   created_at TIMESTAMP DEFAULT NOW(),
   UNIQUE(school_id, month, year)
 );
@@ -511,13 +518,99 @@ CREATE TABLE payroll_items (
   basic_salary DECIMAL(10,2) NOT NULL,
   allowances DECIMAL(10,2) DEFAULT 0,
   gross_salary DECIMAL(10,2) NOT NULL,
+  bonus DECIMAL(12,2) NOT NULL DEFAULT 0,
+  overtime DECIMAL(12,2) NOT NULL DEFAULT 0,
+  commission DECIMAL(12,2) NOT NULL DEFAULT 0,
+  leave_pay DECIMAL(12,2) NOT NULL DEFAULT 0,
+  fees DECIMAL(12,2) NOT NULL DEFAULT 0,
+  other_taxable_emoluments DECIMAL(12,2) NOT NULL DEFAULT 0,
+  variable_earnings_total DECIMAL(12,2) NOT NULL DEFAULT 0,
   napsa_employee DECIMAL(10,2) DEFAULT 0,
   napsa_employer DECIMAL(10,2) DEFAULT 0,
+  nhima_employee DECIMAL(10,2) NOT NULL DEFAULT 0,
+  nhima_employer DECIMAL(10,2) NOT NULL DEFAULT 0,
   paye_tax DECIMAL(10,2) DEFAULT 0,
+  employer_sdl DECIMAL(10,2) NOT NULL DEFAULT 0,
+  total_employee_deductions DECIMAL(10,2) NOT NULL DEFAULT 0,
+  total_employer_statutory DECIMAL(10,2) NOT NULL DEFAULT 0,
+  total_cost_to_company DECIMAL(12,2) NOT NULL DEFAULT 0,
   other_deductions DECIMAL(10,2) DEFAULT 0,
   net_salary DECIMAL(10,2) NOT NULL,
   status VARCHAR(20) DEFAULT 'pending'
 );
+
+CREATE TABLE payroll_variable_earnings (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  month SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
+  year SMALLINT NOT NULL CHECK (year BETWEEN 2000 AND 2200),
+  bonus DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (bonus >= 0),
+  overtime DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (overtime >= 0),
+  commission DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (commission >= 0),
+  leave_pay DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (leave_pay >= 0),
+  fees DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (fees >= 0),
+  other_taxable_emoluments DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (other_taxable_emoluments >= 0),
+  notes VARCHAR(500),
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_payroll_variable_earnings_period UNIQUE (school_id, staff_id, month, year)
+);
+
+CREATE INDEX idx_payroll_variable_earnings_period
+  ON payroll_variable_earnings (school_id, year, month);
+
+
+CREATE TABLE payroll_custom_deductions (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  month SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
+  year SMALLINT NOT NULL CHECK (year BETWEEN 2000 AND 2200),
+  amount DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_payroll_custom_deductions_period UNIQUE (school_id, staff_id, month, year)
+);
+
+CREATE INDEX idx_payroll_custom_deductions_period
+  ON payroll_custom_deductions (school_id, year, month);
+
+CREATE TABLE payroll_custom_deductions_audit (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  month SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
+  year SMALLINT NOT NULL CHECK (year BETWEEN 2000 AND 2200),
+  previous_amount DECIMAL(12,2),
+  new_amount DECIMAL(12,2) NOT NULL CHECK (new_amount >= 0),
+  reason TEXT NOT NULL,
+  changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_payroll_custom_deductions_audit_period
+  ON payroll_custom_deductions_audit (school_id, staff_id, year, month, changed_at DESC);
+
+CREATE TABLE payroll_variable_earnings_audit (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  month SMALLINT NOT NULL,
+  year SMALLINT NOT NULL,
+  previous_values JSONB,
+  new_values JSONB NOT NULL,
+  reason TEXT NOT NULL,
+  changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_payroll_variable_earnings_audit_period
+  ON payroll_variable_earnings_audit (school_id, year, month, staff_id, changed_at DESC);
 
 -- ── ADMISSIONS ──────────────────────────────────────
 CREATE TABLE admissions (
@@ -676,6 +769,17 @@ CREATE TABLE audit_logs (
 );
 CREATE INDEX idx_audit_logs_school_date ON audit_logs(school_id, created_at DESC);
 CREATE INDEX idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
+
+-- Fine-grained financial permission overrides. Missing rows fall back to
+-- the built-in role defaults in middleware/auth.js.
+CREATE TABLE IF NOT EXISTS role_permissions (
+  id         UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id  UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  role       VARCHAR(30) NOT NULL,
+  config     JSONB NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMP DEFAULT NOW(),
+  CONSTRAINT uq_role_permissions_school_role UNIQUE (school_id, role)
+);
 
 -- ── SEED: Demo school & super admin ──────────────────
 INSERT INTO schools (id, name, address, phone, email, latitude, longitude, geofence_radius_m)

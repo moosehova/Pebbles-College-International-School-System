@@ -55,6 +55,12 @@ const MIGRATION_FILES = [
   'add_assessment_delivery_mode.sql',
   'add_academic_calendar_lifecycle.sql',
   'add_class_placement_pending_stage.sql',
+  'add_employee_statutory_deduction_controls.sql',
+  'add_payroll_variable_earnings.sql',
+  'add_payroll_custom_deductions.sql',
+  'add_year_versioned_statutory_config.sql',
+  'add_staff_contracts_and_payment_batches.sql',
+  'add_payroll_contractor_wht_tax_point.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

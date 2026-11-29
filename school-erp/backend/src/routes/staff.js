@@ -321,6 +321,254 @@ router.post('/:id/invite', authorize('admin','super_admin'), async (req, res) =>
   }
 });
 
+// GET /api/staff/:id/contract — current dated contract and available salary structures.
+router.get('/:id/contract', authorize('admin', 'super_admin'), async (req, res) => {
+  try {
+    const staffCheck = await pool.query(
+      'SELECT id FROM staff WHERE id=$1 AND school_id=$2',
+      [req.params.id, req.user.school_id]
+    );
+    if (!staffCheck.rows[0]) return res.status(404).json({ error: 'Staff not found.' });
+
+    const [contractRes, structuresRes] = await Promise.all([
+      pool.query(`
+        SELECT sc.*, ss.code AS salary_structure_code, ss.name AS salary_structure_name,
+               u.email AS reviewed_by_email
+        FROM staff_contracts sc
+        JOIN salary_structures ss ON ss.id=sc.salary_structure_id
+        LEFT JOIN users u ON u.id=sc.classification_reviewed_by
+        WHERE sc.staff_id=$1 AND sc.school_id=$2 AND sc.is_current=true
+        LIMIT 1
+      `, [req.params.id, req.user.school_id]),
+      pool.query(
+        'SELECT id, code, name, pay_basis, description FROM salary_structures WHERE school_id=$1 AND is_active=true ORDER BY code',
+        [req.user.school_id]
+      ),
+    ]);
+
+    res.json({ contract: contractRes.rows[0] || null, salary_structures: structuresRes.rows });
+  } catch (err) {
+    console.error('[staff contract GET]', err.message);
+    res.status(500).json({ error: 'Unable to load staff contract.' });
+  }
+});
+
+// PUT /api/staff/:id/contract — create a new dated contract version. Previous
+// contracts remain in history so already approved payroll is never reclassified.
+router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) => {
+  const body = req.body || {};
+  const contractType = String(body.contract_type || '').toUpperCase();
+  const feeBasis = String(body.fee_basis || 'FLAT').toUpperCase();
+  const structureByType = {
+    PERMANENT: 'STANDARD_EMPLOYEE',
+    FIXED_TERM: 'STANDARD_EMPLOYEE',
+    CONTRACTOR: 'CONTRACTOR_FLAT_FEE',
+    STIPEND: 'STIPEND',
+  };
+  if (!structureByType[contractType]) {
+    return res.status(400).json({ error: 'Select a valid contract classification.' });
+  }
+  if (!['FLAT', 'HOURLY'].includes(feeBasis)) {
+    return res.status(400).json({ error: 'fee_basis must be FLAT or HOURLY.' });
+  }
+
+  const payeEnabled = body.paye_enabled;
+  const napsaEnabled = body.napsa_enabled;
+  const nhimaEnabled = body.nhima_enabled;
+  if ([payeEnabled, napsaEnabled, nhimaEnabled].some(value => typeof value !== 'boolean')) {
+    return res.status(400).json({ error: 'Set all three statutory flags explicitly for this contract.' });
+  }
+
+  const independentContractorVerified = body.independent_contractor_verified === true;
+  const classificationReason = typeof body.classification_reason === 'string'
+    ? body.classification_reason.trim()
+    : '';
+  if (classificationReason.length < 10) {
+    return res.status(400).json({ error: 'Provide a classification review reason of at least 10 characters.' });
+  }
+  if (contractType === 'CONTRACTOR' && (
+    !independentContractorVerified || payeEnabled || napsaEnabled || nhimaEnabled
+  )) {
+    return res.status(400).json({
+      error: 'A contractor classification requires a reviewed genuine independent-contractor relationship and PAYE, NAPSA and NHIMA set to OFF. Fixed-term employees must remain on employee payroll.',
+      code: 'CONTRACTOR_CLASSIFICATION_REVIEW_REQUIRED',
+    });
+  }
+
+  if (['PERMANENT', 'FIXED_TERM'].includes(contractType) && payeEnabled !== true) {
+    return res.status(400).json({
+      error: 'Permanent and fixed-term employment contracts must remain PAYE-enabled. A fixed-term contract is still employment.',
+      code: 'EMPLOYEE_PAYE_REQUIRED',
+    });
+  }
+  if (contractType === 'STIPEND' && (payeEnabled || napsaEnabled || nhimaEnabled)) {
+    return res.status(400).json({
+      error: 'A stipend payment structure must have PAYE, NAPSA and NHIMA set to OFF. Review the underlying arrangement before using the stipend classification.',
+      code: 'STIPEND_CLASSIFICATION_REVIEW_REQUIRED',
+    });
+  }
+
+  const taxResidency = String(body.tax_residency || 'RESIDENT').toUpperCase();
+  const whtCategory = String(body.wht_category || 'NONE').toUpperCase();
+  const whtRate = body.wht_rate == null ? 0 : Number(body.wht_rate);
+  const whtScopeConfirmed = body.wht_scope_confirmed === true;
+  const whtExemptionReference = typeof body.wht_exemption_reference === 'string'
+    ? body.wht_exemption_reference.trim()
+    : '';
+  const whtExemptionValidUntil = body.wht_exemption_valid_until || null;
+
+  if (!['RESIDENT', 'NON_RESIDENT'].includes(taxResidency)) {
+    return res.status(400).json({ error: 'Select the payee tax residency.' });
+  }
+  if (!['NONE', 'MANAGEMENT_CONSULTANCY', 'COMMISSION', 'NON_RESIDENT_CONTRACTOR'].includes(whtCategory)) {
+    return res.status(400).json({ error: 'Select a supported WHT payment category.' });
+  }
+  if (![0, 0.15, 0.20].includes(whtRate)) {
+    return res.status(400).json({ error: 'WHT rate must be 0%, 15% or 20%.' });
+  }
+  if (whtRate > 0 && (
+    contractType !== 'CONTRACTOR' || !whtScopeConfirmed || whtCategory === 'NONE'
+  )) {
+    return res.status(400).json({ error: 'WHT requires a reviewed contractor service category and confirmation that the payment is within scope.' });
+  }
+  if (whtCategory === 'NON_RESIDENT_CONTRACTOR' && taxResidency !== 'NON_RESIDENT') {
+    return res.status(400).json({ error: 'The non-resident contractor WHT category requires non-resident status.' });
+  }
+  if (whtCategory === 'NON_RESIDENT_CONTRACTOR' && whtRate > 0 && whtRate !== 0.20) {
+    return res.status(400).json({ error: 'The standard non-resident construction/haulage contractor rate is 20%; treaty or exemption cases need separate tax review.' });
+  }
+  if (['MANAGEMENT_CONSULTANCY', 'COMMISSION'].includes(whtCategory) && whtRate > 0) {
+    const expectedRate = taxResidency === 'RESIDENT' ? 0.15 : 0.20;
+    if (whtRate !== expectedRate) {
+      return res.status(400).json({ error: `The selected category and residency require the standard ${expectedRate * 100}% rate under the configured schedule.` });
+    }
+  }
+  if (whtRate === 0 && whtCategory !== 'NONE' && !whtExemptionReference) {
+    return res.status(400).json({ error: 'Record the exemption certificate/reference when a WHT-subject service is configured at 0%.' });
+  }
+
+  const effectiveFrom = body.effective_from || new Date().toISOString().slice(0, 10);
+  const contractFeeAmount = Number(body.contract_fee_amount || 0);
+  const hourlyRate = Number(body.hourly_rate || 0);
+  if (![contractFeeAmount, hourlyRate].every(value => Number.isFinite(value) && value >= 0)) {
+    return res.status(400).json({ error: 'Contract fee and hourly rate must be non-negative amounts.' });
+  }
+
+  let client;
+  let inTransaction = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    inTransaction = true;
+
+    const staffCheck = await client.query(
+      'SELECT id FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      [req.params.id, req.user.school_id]
+    );
+    if (!staffCheck.rows[0]) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
+      return res.status(404).json({ error: 'Staff not found.' });
+    }
+
+    const lastApproved = await client.query(`
+      SELECT MAX(make_date(year, month, 1)) AS last_period
+      FROM payroll_runs
+      WHERE school_id=$1 AND status IN ('processed','paid')
+    `, [req.user.school_id]);
+    if (lastApproved.rows[0]?.last_period && new Date(effectiveFrom) <= new Date(lastApproved.rows[0].last_period)) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
+      return res.status(409).json({ error: 'The new contract effective date cannot change a period that already has approved payroll.' });
+    }
+
+    const structureRes = await client.query(
+      'SELECT id, code FROM salary_structures WHERE school_id=$1 AND code=$2 AND is_active=true',
+      [req.user.school_id, structureByType[contractType]]
+    );
+    if (!structureRes.rows[0]) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
+      return res.status(409).json({ error: 'The required salary structure has not been configured for this school.' });
+    }
+
+    const previousRes = await client.query(`
+      SELECT sc.*, ss.code AS salary_structure_code, ss.name AS salary_structure_name
+      FROM staff_contracts sc
+      JOIN salary_structures ss ON ss.id=sc.salary_structure_id
+      WHERE sc.school_id=$1 AND sc.staff_id=$2 AND sc.is_current=true
+      FOR UPDATE
+    `, [req.user.school_id, req.params.id]);
+    const previous = previousRes.rows[0] || null;
+
+    if (previous) {
+      await client.query(`
+        UPDATE staff_contracts
+        SET is_current=false, effective_to=$1::date - INTERVAL '1 day', updated_at=NOW()
+        WHERE id=$2
+      `, [effectiveFrom, previous.id]);
+    }
+
+    const inserted = await client.query(`
+      INSERT INTO staff_contracts (
+        school_id, staff_id, salary_structure_id, contract_type, contract_reference,
+        effective_from, effective_to, is_current, fee_basis, contract_fee_amount, hourly_rate,
+        paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
+        wht_scope_confirmed, wht_exemption_reference, wht_exemption_valid_until,
+        independent_contractor_verified, classification_reason,
+        classification_reviewed_by, classification_reviewed_at, created_by, updated_at
+      )
+      VALUES (
+        $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,
+        $11,$12,$13,$14,$15,$16,$17,$18,$19::date,
+        $20,$21,$22,NOW(),$22,NOW()
+      )
+      RETURNING *
+    `, [
+      req.user.school_id, req.params.id, structureRes.rows[0].id, contractType,
+      body.contract_reference || null, effectiveFrom, body.effective_to || null,
+      feeBasis, contractFeeAmount, hourlyRate,
+      payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory, taxResidency,
+      whtScopeConfirmed, whtExemptionReference || null, whtExemptionValidUntil,
+      independentContractorVerified, classificationReason, req.user.id,
+    ]);
+
+    const nextContract = { ...inserted.rows[0], salary_structure_code: structureRes.rows[0].code };
+    await client.query(`
+      INSERT INTO staff_contract_audit
+        (school_id, staff_id, staff_contract_id, previous_contract, new_contract, reason, changed_by)
+      VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)
+    `, [
+      req.user.school_id, req.params.id, inserted.rows[0].id,
+      previous ? JSON.stringify(previous) : null,
+      JSON.stringify(nextContract), classificationReason, req.user.id,
+    ]);
+
+    // Keep the legacy statutory-control panel in sync with the active contract.
+    await client.query(`
+      INSERT INTO staff_statutory_overrides (staff_id, napsa_enabled, nhima_enabled, updated_by, updated_at)
+      VALUES ($1,$2,$3,$4,NOW())
+      ON CONFLICT (staff_id) DO UPDATE SET
+        napsa_enabled=EXCLUDED.napsa_enabled,
+        nhima_enabled=EXCLUDED.nhima_enabled,
+        updated_by=EXCLUDED.updated_by,
+        updated_at=NOW()
+    `, [req.params.id, napsaEnabled, nhimaEnabled, req.user.id]);
+
+    await client.query('COMMIT');
+    inTransaction = false;
+    res.json({ contract: nextContract, previous_contract: previous });
+  } catch (err) {
+    if (inTransaction && client) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+    }
+    console.error('[staff contract PUT]', err.message);
+    res.status(500).json({ error: 'Unable to save staff contract.' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
 router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
   try {
     const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, nrc_number, bank_account, bank_name, is_active, photo_url } = req.body;

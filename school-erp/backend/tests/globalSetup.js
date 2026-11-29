@@ -324,7 +324,7 @@ const NEON_APP_TABLES = [
   'admission_assessments', 'admissions', 'notifications',
   'parent_student_links', 'enrollments', 'students',
   'oshc_bookings', 'oshc_settings', 'kiosk_sessions',
-  'staff_loan_ledger', 'staff_loans', 'payroll_items', 'payroll_runs',
+  'staff_loan_ledger', 'staff_loans', 'payroll_payment_batch_items', 'payroll_payment_batches', 'staff_contract_audit', 'staff_contracts', 'salary_structures', 'payroll_custom_deductions_audit', 'payroll_custom_deductions', 'payroll_variable_earnings_audit', 'payroll_variable_earnings', 'payroll_items', 'payroll_runs',
   'fee_payments', 'fee_invoices', 'fee_structures',
   'grades', 'assessments', 'attendance_records', 'staff_attendance',
   'vehicle_locations', 'transport_manifest', 'student_transport',

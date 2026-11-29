@@ -104,7 +104,7 @@ jobs:
         run: npm ci
 
       - name: Write isolated test database configuration
-        run: printf 'DATABASE_URL=%s\\n' "$DATABASE_URL" > .env.test
+        run: printf 'DATABASE_URL=%s\n' "$DATABASE_URL" > .env.test
 
       - name: Run variable earnings API integration tests
         run: npx jest tests/payroll-variable-earnings.test.js --runInBand

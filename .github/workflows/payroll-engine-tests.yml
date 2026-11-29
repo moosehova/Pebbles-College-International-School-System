@@ -3,12 +3,18 @@ name: Payroll engine regression tests
 on:
   push:
     branches:
+      - main
       - payroll/employee-statutory-overrides
   pull_request:
     branches:
       - main
     paths:
       - 'school-erp/backend/src/utils/payrollEngine.js'
+      - 'school-erp/backend/src/utils/employmentLifecycle.js'
+      - 'school-erp/backend/tests/employment-lifecycle.unit.test.js'
+      - 'school-erp/backend/migrations/add_employee_lifecycle_payroll_eligibility.sql'
+      - 'school-erp/backend/src/middleware/auth.js'
+      - 'school-erp/backend/src/routes/auth.js'
       - 'school-erp/backend/src/routes/payroll.js'
       - 'school-erp/backend/src/utils/runMigrations.js'
       - 'school-erp/backend/migrations/add_payroll_variable_earnings.sql'
@@ -87,6 +93,17 @@ jobs:
 
       - name: Check isolated test database reset syntax
         run: node --check tests/globalSetup.js
+
+      - name: Check employment lifecycle helper and route syntax
+        run: |
+          node --check src/utils/employmentLifecycle.js
+          node --check src/routes/payroll.js
+          node --check src/routes/staff.js
+          node --check src/middleware/auth.js
+          node --check src/routes/auth.js
+
+      - name: Run employee lifecycle and payroll proration tests
+        run: npm run test:employment-lifecycle
 
       - name: Run payroll engine regression tests
         run: npm run test:payroll-engine

@@ -109,6 +109,7 @@ const authenticate = async (req, res, next) => {
             AND (
               st.employment_status = 'SEPARATED'
               OR (st.last_working_date IS NOT NULL AND st.last_working_date < CURRENT_DATE)
+              OR (st.contract_end_date IS NOT NULL AND st.contract_end_date < CURRENT_DATE)
               OR (st.employment_status = 'PENDING' AND st.employment_date > CURRENT_DATE)
             )
         ) AS staff_employment_access_blocked

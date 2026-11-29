@@ -361,6 +361,50 @@ async function listPrivateAdmissionFiles() {
   return listLocalRecursive(listDir, localBase);
 }
 
+// Reads a private upload only after the caller has verified ownership of its
+// conversation or record. Never expose private storage keys as public URLs.
+async function readPrivateFile(storagePath) {
+  const key = String(storagePath || '').replace(/\\/g, '/');
+  if (!key || key.startsWith('/') || key.split('/').some(part => !part || part === '.' || part === '..')) {
+    const err = new Error('Invalid private storage key');
+    err.code = 'INVALID_STORAGE_KEY';
+    throw err;
+  }
+
+  if (R2_REQUESTED) {
+    const response = await r2Request('GET', key);
+    return {
+      buffer: Buffer.from(await response.arrayBuffer()),
+      contentType: response.headers.get('content-type') || 'application/octet-stream',
+    };
+  }
+
+  if (bucket) {
+    const file = bucket.file(key);
+    const [buffer] = await file.download();
+    let contentType = 'application/octet-stream';
+    try {
+      const [metadata] = await file.getMetadata();
+      contentType = metadata.contentType || contentType;
+    } catch {
+      // The stored bytes remain retrievable if metadata is absent.
+    }
+    return { buffer, contentType };
+  }
+
+  const base = path.resolve(__dirname, '..', '..', 'private-admissions');
+  const target = path.resolve(base, key);
+  if (!target.startsWith(base + path.sep)) {
+    const err = new Error('Invalid private storage key');
+    err.code = 'INVALID_STORAGE_KEY';
+    throw err;
+  }
+  return {
+    buffer: fs.readFileSync(target),
+    contentType: require('mime-types').lookup(target) || 'application/octet-stream',
+  };
+}
+
 function listLocalRecursive(dir, base, results = []) {
   let entries;
   try {
@@ -384,6 +428,7 @@ function listLocalRecursive(dir, base, results = []) {
 module.exports = {
   saveUploadedFile,
   savePrivateFile,
+  readPrivateFile,
   generateSignedDownloadUrl,
   fileExists,
   listPrivateAdmissionFiles,

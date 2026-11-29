@@ -206,6 +206,28 @@ test('SDL is employer-only and included in cost to company, never employee deduc
   assert.equal(result.totalCostToCompany, 15975);
 });
 
+test('custom deductions are subtracted after PAYE, NAPSA and NHIMA', () => {
+  const withoutCustom = computePayslip({
+    basicSalary: 15000,
+    taxableAllowances: 0,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2026);
+
+  const withCustom = computePayslip({
+    basicSalary: 15000,
+    taxableAllowances: 0,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+    otherDeductions: 250,
+  }, CONFIG_2026);
+
+  assert.equal(withCustom.otherDeductions, 250);
+  assert.equal(withCustom.totalEmployeeDeductions, withoutCustom.totalEmployeeDeductions + 250);
+  assert.equal(withCustom.netPay, withoutCustom.netPay - 250);
+  assert.equal(withCustom.totalCostToCompany, withoutCustom.totalCostToCompany);
+});
+
 test('loan deductions are capped after statutory deductions and never make net pay negative', () => {
   const result = computePayrollItem(10000, CONFIG_2026, {
     napsa_enabled: true,

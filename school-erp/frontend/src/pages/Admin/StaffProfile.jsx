@@ -497,44 +497,50 @@ export default function StaffProfile() {
                     </label>
                   ))}
                 </div>
-                <h4 className="form-section-title">Withholding tax review</h4>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">Payee tax residency</label>
-                    <select className="form-control" value={contractForm.tax_residency} onChange={e => updateContractField('tax_residency', e.target.value)}>
-                      <option value="RESIDENT">Zambian resident</option><option value="NON_RESIDENT">Non-resident</option>
-                    </select>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Payment category</label>
-                    <select className="form-control" value={contractForm.wht_category} onChange={e => updateContractField('wht_category', e.target.value)}>
-                      <option value="NONE">No WHT category</option>
-                      <option value="MANAGEMENT_CONSULTANCY">Management / consultancy / technical service</option>
-                      <option value="COMMISSION">Commission</option>
-                      <option value="NON_RESIDENT_CONTRACTOR">Non-resident construction / haulage contractor</option>
-                    </select>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">WHT rate</label>
-                    <select className="form-control" value={contractForm.wht_rate} onChange={e => updateContractField('wht_rate', e.target.value)}>
-                      <option value="0">0%</option><option value="0.15">15%</option><option value="0.20">20%</option>
-                    </select>
-                  </div>
-                </div>
-                <label className="flex items-center gap-2 mb-3" style={{ fontSize: 13 }}>
-                  <input type="checkbox" checked={contractForm.wht_scope_confirmed} onChange={e => updateContractField('wht_scope_confirmed', e.target.checked)} />
-                  I have reviewed that this payment falls within the selected ZRA WHT category
-                </label>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">WHT exemption certificate/reference</label>
-                    <input className="form-control" value={contractForm.wht_exemption_reference} onChange={e => updateContractField('wht_exemption_reference', e.target.value)} placeholder="Required when category is subject but rate is 0%" />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Exemption valid until</label>
-                    <input className="form-control" type="date" value={contractForm.wht_exemption_valid_until} onChange={e => updateContractField('wht_exemption_valid_until', e.target.value)} />
-                  </div>
-                </div>
+                {contractForm.contract_type === 'CONTRACTOR' ? (
+                  <>
+                    <h4 className="form-section-title">Withholding tax review</h4>
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">Payee tax residency</label>
+                        <select className="form-control" value={contractForm.tax_residency} onChange={e => updateContractField('tax_residency', e.target.value)}>
+                          <option value="RESIDENT">Zambian resident</option><option value="NON_RESIDENT">Non-resident</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Payment category</label>
+                        <select className="form-control" value={contractForm.wht_category} onChange={e => updateContractField('wht_category', e.target.value)}>
+                          <option value="NONE">No WHT category</option>
+                          <option value="MANAGEMENT_CONSULTANCY">Management / consultancy / technical service</option>
+                          <option value="COMMISSION">Commission</option>
+                          <option value="NON_RESIDENT_CONTRACTOR">Non-resident construction / haulage contractor</option>
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">WHT rate</label>
+                        <select className="form-control" value={contractForm.wht_rate} onChange={e => updateContractField('wht_rate', e.target.value)}>
+                          <option value="0">0%</option><option value="0.15">15%</option><option value="0.20">20%</option>
+                        </select>
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 mb-3" style={{ fontSize: 13 }}>
+                      <input type="checkbox" checked={contractForm.wht_scope_confirmed} onChange={e => updateContractField('wht_scope_confirmed', e.target.checked)} />
+                      I have reviewed that this payment falls within the selected ZRA WHT category
+                    </label>
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">WHT exemption certificate/reference</label>
+                        <input className="form-control" value={contractForm.wht_exemption_reference} onChange={e => updateContractField('wht_exemption_reference', e.target.value)} placeholder="Required when category is subject but rate is 0%" />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Exemption valid until</label>
+                        <input className="form-control" type="date" value={contractForm.wht_exemption_valid_until} onChange={e => updateContractField('wht_exemption_valid_until', e.target.value)} />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="alert alert-info mb-3">WHT is configured separately for reviewed contractor service categories. No contractor WHT is applied to this contract type.</div>
+                )}
                 <div className="form-group">
                   <label className="form-label">Reason for classification / statutory review</label>
                   <textarea className="form-control" rows={2} minLength={10} value={contractReason} onChange={e => setContractReason(e.target.value)} placeholder="Explain why this contract classification and tax treatment are appropriate." required />

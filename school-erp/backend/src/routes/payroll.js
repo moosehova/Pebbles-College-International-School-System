@@ -440,7 +440,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
             Number(previous[field] || 0) !== nextValues[field]
           ) || ['contract_fee_amount','contract_hours','contract_hourly_rate','contract_reimbursements','stipend_amount'].some(field =>
             Number(previous[field] || 0) !== nextValues[field]
-          ) || asIsoDateOnly(previous.wht_tax_point_date) !== (nextValues.wht_tax_point_date || '')
+          ) || (asIsoDateOnly(previous.wht_tax_point_date) || null) !== nextValues.wht_tax_point_date
           || (previous.notes || '') !== (nextValues.notes || '')
         : hasAnyEarnings || hasNotes;
 

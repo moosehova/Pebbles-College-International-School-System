@@ -191,7 +191,8 @@ function computePayslip(input = {}, config = FALLBACK_CONFIG) {
   );
   const netPay = round2(Math.max(0, gross - totalEmployeeDeductions));
   const totalEmployerStatutory = round2(employerNapsa + employerNhima + employerSdl);
-  const totalCostToCompany = round2(gross + totalEmployerStatutory);
+  const employerGratuityAccrual = round2(input.employerGratuityAccrual ?? input.employer_gratuity_accrual ?? 0);
+  const totalCostToCompany = round2(gross + totalEmployerStatutory + employerGratuityAccrual);
 
   return {
     gross,
@@ -212,6 +213,7 @@ function computePayslip(input = {}, config = FALLBACK_CONFIG) {
     totalEmployeeDeductions,
     netPay,
     totalEmployerStatutory,
+    employerGratuityAccrual,
     totalCostToCompany,
     nhimaBasis,
     taxYear: Number(config.taxYear ?? config.year ?? new Date().getFullYear()),
@@ -236,6 +238,7 @@ function computePayrollItem(gross, config = FALLBACK_CONFIG, options = {}) {
     napsaEnabled: options.napsaEnabled ?? options.napsa_enabled ?? true,
     nhimaEnabled: options.nhimaEnabled ?? options.nhima_enabled ?? true,
     whtRate: options.whtRate ?? options.wht_rate ?? 0,
+    employerGratuityAccrual: options.employerGratuityAccrual ?? options.employer_gratuity_accrual ?? 0,
   }, config);
 
   return {
@@ -253,6 +256,7 @@ function computePayrollItem(gross, config = FALLBACK_CONFIG, options = {}) {
     paye_tax: result.paye,
     total_employee_deductions: result.totalEmployeeDeductions,
     total_employer_statutory: result.totalEmployerStatutory,
+    employer_gratuity_accrual: result.employerGratuityAccrual,
     total_cost_to_company: result.totalCostToCompany,
     net_salary: result.netPay,
     loan_deduction: result.loanDeduction,
@@ -269,6 +273,9 @@ function calculateChargeableGross(earnings = {}) {
     'housing_allowance',
     'transport_allowance',
     'responsibility_allowance',
+    'lunch_allowance',
+    'children_bus_care_allowance',
+    'gratuity',
     'bonus',
     'overtime',
     'commission',

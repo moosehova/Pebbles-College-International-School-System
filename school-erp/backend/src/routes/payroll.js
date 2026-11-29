@@ -1719,7 +1719,7 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
       doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
         .text(isDraft ? `DRAFT — ${title}` : title, MX, 10, { width: cw, align: 'right', lineBreak: false });
       doc.font(FONT_REG).fontSize(7).fillColor(BRAND.slate)
-        .text(`Ref: ${runRef}  ·  ${isDraft ? 'DRAFT' : 'APPROVED'}  ·  Generated ${fmtDate(new Date())}`,
+        .text(`Ref: ${runRef}  ·  ${isDraft ? 'DRAFT — NOT FOR PAYMENT' : 'APPROVED'}  ·  Generated ${fmtDate(new Date())}`,
               MX, 26, { width: cw, align: 'right', lineBreak: false });
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.navy)
         .text(run.school_name || '', MX + 95, 13, { lineBreak: false });
@@ -2062,7 +2062,7 @@ router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) =
 router.get('/:id/disbursement.pdf', requirePermission('payroll.documents.download'), async (req, res) => {
   try {
     const batchRes = await pool.query(`
-      SELECT b.*, pr.month, pr.year, pr.status AS run_status,
+      SELECT b.*, pr.month, pr.year,
              sc.name AS school_name, sc.address AS school_address
       FROM payroll_payment_batches b
       JOIN payroll_runs pr ON pr.id=b.payroll_run_id
@@ -2079,7 +2079,7 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.documents.downloa
     const recipientsRes = await pool.query(`
       SELECT bi.payee_name, bi.bank_name, bi.bank_account, bi.bank_branch,
              bi.bank_branch_code, bi.bank_sort_code, bi.net_pay, bi.status,
-             s.staff_number, pi.contract_type
+             s.staff_number
       FROM payroll_payment_batch_items bi
       JOIN payroll_items pi ON pi.id=bi.payroll_item_id
       JOIN staff s ON s.id=bi.staff_id

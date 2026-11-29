@@ -145,10 +145,18 @@ function computePayslip(input = {}, config = FALLBACK_CONFIG) {
     input.taxableAllowances ?? input.taxable_allowances ?? input.fixedTaxableAllowances ?? 0
   );
   const gross = round2(basicSalary + taxableAllowances);
-  const paye = calculatePAYE(gross, config.paye_bands);
-
+  const contractType = String(input.contractType ?? input.contract_type ?? 'PERMANENT').toUpperCase();
+  const payeEnabled = input.payeEnabled ?? input.paye_enabled ?? true;
   const napsaEnabled = input.napsaEnabled ?? input.napsa_enabled ?? true;
   const nhimaEnabled = input.nhimaEnabled ?? input.nhima_enabled ?? true;
+
+  // PAYE is calculated first on the full gross base when the reviewed contract
+  // classification says this is employment emoluments.
+  const paye = payeEnabled ? calculatePAYE(gross, config.paye_bands) : 0;
+
+  // The supplied contract rule binds the employee and employer sides to the
+  // same contract eligibility switch. SDL is employer-only and applies to
+  // employee emoluments, not contractor or non-employment stipend payments.
   const calculatedNapsa = calculateNAPSA(gross, config);
   const employeeNapsa = napsaEnabled ? calculatedNapsa : 0;
   const employerNapsa = employeeNapsa;
@@ -158,19 +166,28 @@ function computePayslip(input = {}, config = FALLBACK_CONFIG) {
   const employeeNhima = nhimaEnabled ? calculatedNhima : 0;
   const employerNhima = employeeNhima;
 
-  const employerSdl = round2(gross * asNumber(config.sdl_rate, 0.005));
+  const employerSdl = payeEnabled ? round2(gross * asNumber(config.sdl_rate, 0.005)) : 0;
+
+  // WHT is withheld from the service fee only. Separately itemised
+  // reimbursements are included in the EFT gross but are not treated as the
+  // contract-fee tax base by this calculation.
+  const whtRate = asNumber(input.whtRate ?? input.wht_rate, 0);
+  const contractFeeAmount = round2(input.contractFeeAmount ?? input.contract_fee_amount ?? gross);
+  const withholdingTax = !payeEnabled && whtRate > 0
+    ? round2(contractFeeAmount * whtRate)
+    : 0;
 
   const requestedOtherDeductions = round2(input.otherDeductions ?? input.other_deductions ?? input.customDeductions ?? 0);
   const requestedLoan = round2(input.loanDeduction ?? input.loan_deduction ?? 0);
   const availableAfterStatutory = Math.max(0, round2(
-    gross - paye - employeeNapsa - employeeNhima
+    gross - paye - employeeNapsa - employeeNhima - withholdingTax
   ));
   const otherDeductions = Math.min(requestedOtherDeductions, availableAfterStatutory);
   const availableForLoan = Math.max(0, round2(availableAfterStatutory - otherDeductions));
   const loanDeduction = Math.min(requestedLoan, availableForLoan);
 
   const totalEmployeeDeductions = round2(
-    paye + employeeNapsa + employeeNhima + otherDeductions + loanDeduction
+    paye + employeeNapsa + employeeNhima + withholdingTax + otherDeductions + loanDeduction
   );
   const netPay = round2(Math.max(0, gross - totalEmployeeDeductions));
   const totalEmployerStatutory = round2(employerNapsa + employerNhima + employerSdl);
@@ -184,6 +201,12 @@ function computePayslip(input = {}, config = FALLBACK_CONFIG) {
     employeeNhima: round2(employeeNhima),
     employerNhima: round2(employerNhima),
     employerSdl: round2(employerSdl),
+    withholdingTax: round2(withholdingTax),
+    whtRate: round2(whtRate),
+    contractType,
+    payeEnabled: Boolean(payeEnabled),
+    napsaEnabled: Boolean(napsaEnabled),
+    nhimaEnabled: Boolean(nhimaEnabled),
     otherDeductions: round2(otherDeductions),
     loanDeduction: round2(loanDeduction),
     totalEmployeeDeductions,
@@ -207,11 +230,21 @@ function computePayrollItem(gross, config = FALLBACK_CONFIG, options = {}) {
     taxableAllowances,
     otherDeductions: options.otherDeductions ?? options.other_deductions ?? 0,
     loanDeduction: options.loanDeduction ?? options.loan_deduction ?? 0,
+    contractType: options.contractType ?? options.contract_type ?? 'PERMANENT',
+    contractFeeAmount: options.contractFeeAmount ?? options.contract_fee_amount ?? totalGross,
+    payeEnabled: options.payeEnabled ?? options.paye_enabled ?? true,
     napsaEnabled: options.napsaEnabled ?? options.napsa_enabled ?? true,
     nhimaEnabled: options.nhimaEnabled ?? options.nhima_enabled ?? true,
+    whtRate: options.whtRate ?? options.wht_rate ?? 0,
   }, config);
 
   return {
+    contract_type: result.contractType,
+    paye_enabled: result.payeEnabled,
+    napsa_enabled: result.napsaEnabled,
+    nhima_enabled: result.nhimaEnabled,
+    wht_rate: result.whtRate,
+    withholding_tax: result.withholdingTax,
     napsa_employee: result.employeeNapsa,
     napsa_employer: result.employerNapsa,
     nhima_employee: result.employeeNhima,

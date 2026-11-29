@@ -875,8 +875,17 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       }
 
       const payeEnabled = staff.contract_paye_enabled !== false;
-      const napsaEnabled = staff.contract_napsa_enabled !== false;
-      const nhimaEnabled = staff.contract_nhima_enabled !== false;
+      // The employee-level override is independent of the dated contract row
+      // selected for the first day of this payroll period. A contribution is
+      // enabled only when BOTH the period's contract and the employee-level
+      // statutory setting allow it. This prevents a later-dated contract
+      // version from silently overriding an employee's recorded exemption
+      // for an earlier payroll period.
+      const employeeStatutoryOverride = overridesByStaff.get(staff.id);
+      const napsaEnabled = staff.contract_napsa_enabled !== false
+        && employeeStatutoryOverride?.napsa_enabled !== false;
+      const nhimaEnabled = staff.contract_nhima_enabled !== false
+        && employeeStatutoryOverride?.nhima_enabled !== false;
       const whtRate = Number(staff.contract_wht_rate || 0);
       const contractSnapshot = {
         contractId: staff.contract_id,

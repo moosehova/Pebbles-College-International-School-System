@@ -39,17 +39,36 @@ function setAuthCookies(res, token) {
 // POST /api/auth/login
 router.post('/login', [
   body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
-  body('password').notEmpty()
+  body('password').notEmpty(),
+  body('portal').optional().isIn(['parent'])
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   const { email, password } = req.body;
+  const parentPortalLogin = req.body.portal === 'parent';
   try {
     const result = await pool.query(
       `SELECT u.*, s.name as school_name,
          COALESCE(r.base_portal, u.role) AS base_portal,
          r.label AS role_label,
+         EXISTS (
+           SELECT 1 FROM parents p
+           WHERE p.school_id = u.school_id
+             AND (
+               p.user_id = u.id
+               OR (
+                 LOWER(p.email) = LOWER(u.email)
+                 AND (
+                   p.user_id IS NULL
+                   OR NOT EXISTS (
+                     SELECT 1 FROM users linked_user
+                     WHERE linked_user.id = p.user_id AND linked_user.is_active = true
+                   )
+                 )
+               )
+             )
+         ) AS parent_access,
          EXISTS (
            SELECT 1 FROM staff st
            WHERE st.user_id = u.id
@@ -69,34 +88,70 @@ router.post('/login', [
     const user = result.rows[0];
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     if (!user.is_active) return res.status(401).json({ error: 'Account inactive' });
-    if (user.staff_employment_access_blocked) return res.status(401).json({ error: 'Your staff employment has not started or has ended. Contact the school office if you believe this is incorrect.' });
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
 
+    // Parent and staff are independent access relationships. A staff account
+    // may enter a parent-facing portal only when it has a verified parent
+    // profile linked by user_id (or an unclaimed legacy profile matching email).
+    if (parentPortalLogin && !user.parent_access) {
+      return res.status(403).json({
+        error: 'This account is not linked to a parent or guardian profile. Please contact the school office.',
+        code: 'PARENT_PROFILE_NOT_LINKED',
+      });
+    }
+    if (user.staff_employment_access_blocked && !parentPortalLogin) {
+      return res.status(401).json({ error: 'Your staff employment has not started or has ended. Contact the school office if you believe this is incorrect.' });
+    }
+
     await pool.query('UPDATE users SET last_login = NOW() WHERE id = $1', [user.id]);
 
-    // Auto-heal: ensure the parent/student profile row's user_id matches
-    // this login. Fixes stale user_id from deleted/recreated accounts so
-    // children always appear without any manual admin step.
-    if (user.role === 'parent') {
+    // Link an unclaimed legacy parent profile to the authenticated account.
+    // Never reassign a profile that is already owned by another live user.
+    if (parentPortalLogin || user.role === 'parent') {
       await pool.query(
-        `UPDATE parents SET user_id = $1
-         WHERE school_id = $2 AND LOWER(email) = LOWER($3)
-           AND (user_id IS NULL OR user_id != $1)`,
+        `UPDATE parents p SET user_id = $1
+         WHERE p.school_id = $2 AND LOWER(p.email) = LOWER($3)
+           AND (
+             p.user_id IS NULL
+             OR NOT EXISTS (
+                     SELECT 1 FROM users linked_user
+                     WHERE linked_user.id = p.user_id AND linked_user.is_active = true
+                   )
+           )`,
         [user.id, user.school_id, user.email]
       );
     }
 
+    const sessionRole = parentPortalLogin ? 'parent' : user.role;
     const token = jwt.sign(
-      { id: user.id, role: user.role, school_id: user.school_id },
+      {
+        id: user.id,
+        role: sessionRole,
+        school_id: user.school_id,
+        ...(parentPortalLogin ? { portal: 'parent' } : {}),
+      },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
     );
 
     const csrfToken = setAuthCookies(res, token);
     res.json({
-      user: { id: user.id, email: user.email, role: user.role, role_label: user.role_label, base_portal: user.base_portal, school_id: user.school_id, school_name: user.school_name, first_name: user.first_name, last_name: user.last_name },
+      user: {
+        id: user.id,
+        email: user.email,
+        role: sessionRole,
+        account_role: parentPortalLogin ? user.role : undefined,
+        role_label: parentPortalLogin ? 'Parent / Guardian' : user.role_label,
+        base_portal: parentPortalLogin ? 'parent' : user.base_portal,
+        parent_access: !!user.parent_access,
+        portal: parentPortalLogin ? 'parent' : undefined,
+        school_id: user.school_id,
+        school_name: user.school_name,
+        first_name: user.first_name,
+        last_name: user.last_name,
+      },
       csrfToken,
       // Vercel's edge proxy strips Set-Cookie from external backend responses,
       // so cookies never reach the browser. The JWT is returned in the body so
@@ -699,6 +754,20 @@ router.get('/me', authenticate, async (req, res) => {
     const { password_hash, p_first_name, p_last_name, ...safeUser } = result.rows[0] || {};
     if (!safeUser.first_name && p_first_name) safeUser.first_name = p_first_name;
     if (!safeUser.last_name && p_last_name) safeUser.last_name = p_last_name;
+
+    // /me preserves the portal scope embedded in the JWT. The database role
+    // stays unchanged; only this session is represented as a parent.
+    if (req.user.portal === 'parent') {
+      safeUser.account_role = safeUser.role;
+      safeUser.role = 'parent';
+      safeUser.role_label = 'Parent / Guardian';
+      safeUser.base_portal = 'parent';
+      safeUser.parent_access = true;
+      safeUser.portal = 'parent';
+    } else {
+      safeUser.parent_access = !!req.user.parent_access;
+    }
+
     // The frontend can't read the csrfToken cookie via document.cookie once
     // frontend and backend are on different domains (cookies are scoped to
     // the origin that set them, not readable cross-origin by JS) — so it's

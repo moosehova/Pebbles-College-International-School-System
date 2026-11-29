@@ -36,9 +36,10 @@ router.get('/profile', async (req, res) => {
     const u = uRes.rows[0];
     if (!u) return res.status(404).json({ error: 'User not found' });
 
-    let profile = { ...u };
+    let profile = { ...u, role: req.user.role };
+    if (req.user.portal === 'parent') profile.account_role = u.role;
 
-    if (u.role === 'parent') {
+    if (req.user.role === 'parent') {
       const parentId = await resolveParentId(req.user.id, req.user.school_id);
       if (parentId) {
         const pRes = await pool.query(

@@ -41,6 +41,7 @@ export default function Login() {
       const res = await api.post('/auth/login', {
         email:    form.email.trim(),
         password: form.password,
+        portal:   'parent',
       })
 
       const { user, token } = res.data

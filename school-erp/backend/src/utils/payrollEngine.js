@@ -78,4 +78,27 @@ function computePayrollItem(gross, config, {
   };
 }
 
-module.exports = { FALLBACK_CONFIG, getStatutoryConfig, calculatePAYE, calculateNAPSA, calculateNHIMA, computePayrollItem };
+// Chargeable emoluments include basic pay, fixed taxable allowances and
+// all period-specific taxable earnings. Non-taxable reimbursements must not be
+// passed into this function.
+function calculateChargeableGross(earnings = {}) {
+  const fields = [
+    'basic_salary',
+    'housing_allowance',
+    'transport_allowance',
+    'responsibility_allowance',
+    'bonus',
+    'overtime',
+    'commission',
+    'leave_pay',
+    'fees',
+    'other_taxable_emoluments',
+  ];
+  const total = fields.reduce((sum, field) => {
+    const value = parseFloat(earnings[field] || 0);
+    return sum + (Number.isFinite(value) ? value : 0);
+  }, 0);
+  return parseFloat(total.toFixed(2));
+}
+
+module.exports = { FALLBACK_CONFIG, getStatutoryConfig, calculatePAYE, calculateNAPSA, calculateNHIMA, calculateChargeableGross, computePayrollItem };

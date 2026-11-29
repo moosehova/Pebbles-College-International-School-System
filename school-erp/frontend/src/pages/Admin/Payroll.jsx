@@ -524,6 +524,9 @@ export default function Payroll() {
                           <span>{row.staff_number || 'No staff number'}{row.position ? ` · ${row.position}` : ''}</span>
                           <span className="badge badge-gray">{row.contract_type === 'CONTRACTOR' ? 'Independent contractor' : row.contract_type === 'STIPEND' ? 'Stipend' : row.contract_type === 'FIXED_TERM' ? 'Fixed-term employee' : 'Permanent employee'}</span>
                           {row.paidDays < row.periodDays && <span className="badge badge-amber">Prorated · {row.paidDays}/{row.periodDays} days</span>}
+                          {row.last_working_date && String(row.last_working_date).slice(0,7) === `${year}-${String(month).padStart(2,'0')}` && (
+                            <span className="badge badge-red">Final payroll</span>
+                          )}
                         </div>
                         <div className="payroll-fixed-pay">
                           <small>Fixed gross</small>

@@ -516,6 +516,9 @@ export default function Payroll() {
                 {variableRows.map(row => {
                   const fixedGross = rowFixedGross(row)
                   const variableTotal = rowVariableTotal(row)
+                  const finalEndDate = [row.last_working_date, row.contract_end_date, row.contract_effective_to]
+                    .filter(Boolean).map(value => String(value).slice(0, 10)).sort()[0]
+                  const isFinalPeriod = Boolean(finalEndDate && finalEndDate.slice(0, 7) === `${year}-${String(month).padStart(2,'0')}`)
                   return (
                     <article className="payroll-employee-earnings-card" key={row.staff_id}>
                       <header className="payroll-employee-card-header">
@@ -524,15 +527,18 @@ export default function Payroll() {
                           <span>{row.staff_number || 'No staff number'}{row.position ? ` · ${row.position}` : ''}</span>
                           <span className="badge badge-gray">{row.contract_type === 'CONTRACTOR' ? 'Independent contractor' : row.contract_type === 'STIPEND' ? 'Stipend' : row.contract_type === 'FIXED_TERM' ? 'Fixed-term employee' : 'Permanent employee'}</span>
                           {row.paidDays < row.periodDays && <span className="badge badge-amber">Prorated · {row.paidDays}/{row.periodDays} days</span>}
-                          {row.last_working_date && String(row.last_working_date).slice(0,7) === `${year}-${String(month).padStart(2,'0')}` && (
-                            <span className="badge badge-red">Final payroll</span>
-                          )}
+                          {isFinalPeriod && <span className="badge badge-red">Final payroll</span>}
                         </div>
                         <div className="payroll-fixed-pay">
                           <small>Fixed gross</small>
                           <strong>{fmtK(fixedGross)}</strong>
                         </div>
                       </header>
+                      {isFinalPeriod && (
+                        <div className="payroll-final-settlement-note">
+                          Final payroll period. Review leave pay, gratuity, outstanding earnings and authorised deductions before calculating.
+                        </div>
+                      )}
                       <div className="payroll-earning-fields">
                         {row.contract_type === 'CONTRACTOR' ? (
                           <>
@@ -719,7 +725,13 @@ export default function Payroll() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.id}>
-                      <td><strong>{item.staff_name}</strong><small className="payroll-table-sub">{item.staff_number}</small>{isTrueFlag(item.insufficient_pay) && <AlertTriangle size={12} color="var(--amber)"/>}</td>
+                      <td>
+                        <strong>{item.staff_name}</strong>
+                        <small className="payroll-table-sub">{item.staff_number}</small>
+                        {item.employment_period_days > 0 && <small className="payroll-table-sub">Eligible days: {item.employment_paid_days}/{item.employment_period_days}</small>}
+                        {item.employment_final_period && <span className="badge badge-red">Final payroll</span>}
+                        {isTrueFlag(item.insufficient_pay) && <AlertTriangle size={12} color="var(--amber)"/>}
+                      </td>
                       <td>{fmtK(amount(item.basic_salary) + amount(item.allowances))}</td>
                       <td>{fmtK(item.variable_earnings_total)}</td>
                       <td><strong>{fmtK(item.gross_salary)}</strong></td>
@@ -738,7 +750,10 @@ export default function Payroll() {
                 <article className="payroll-result-card" key={item.id}>
                   <header>
                     <div><strong>{item.staff_name}</strong><span>{item.staff_number}</span></div>
-                    {isTrueFlag(item.insufficient_pay) && <span className="badge badge-amber"><AlertTriangle size={12}/> Loan shortfall</span>}
+                    <div className="payroll-result-status-badges">
+                      {item.employment_final_period && <span className="badge badge-red">Final payroll</span>}
+                      {isTrueFlag(item.insufficient_pay) && <span className="badge badge-amber"><AlertTriangle size={12}/> Loan shortfall</span>}
+                    </div>
                   </header>
                   <div className="payroll-result-money">
                     <div><span>Gross pay</span><strong>{fmtK(item.gross_salary)}</strong></div>
@@ -746,6 +761,7 @@ export default function Payroll() {
                   </div>
                   <div className="payroll-result-breakdown">
                     <span>Type <b>{item.contract_type}</b></span>
+                    {item.employment_period_days > 0 && <span>Eligible days <b>{item.employment_paid_days}/{item.employment_period_days}</b></span>
                     <span>PAYE <b>{fmtK(item.paye_tax)}</b></span>
                     <span>WHT <b>{fmtK(item.withholding_tax)}</b></span>
                     <span>NAPSA <b>{fmtK(item.napsa_employee)}</b></span>

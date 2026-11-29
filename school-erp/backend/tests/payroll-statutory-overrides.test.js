@@ -3,13 +3,13 @@
  *
  * Covers:
  * - payrollEngine.computePayrollItem with napsa_enabled / nhima_enabled flags
- *   (employer contributions are always calculated independently of employee toggle)
+ *   (each contract switch controls both employee and employer contribution lines)
  * - GET /api/payroll/staff/:id/overrides  (view, auth, school scoping)
  * - PUT /api/payroll/staff/:id/overrides  (update, audit, RBAC, mandatory reason)
  * - No-op behaviour: timestamps must not change
  * - POST /api/payroll/generate respecting per-employee overrides
  * - PAYE remains based on full gross regardless of NAPSA/NHIMA toggles
- * - Employer contributions independent of employee toggle in generated payroll
+ * - Employer contribution lines and SDL/CTC totals in generated payroll
  * - Historical processed payroll immutability
  */
 
@@ -125,39 +125,38 @@ describe('payrollEngine.computePayrollItem — statutory override options', () =
 
     expect(withNapsa.napsa_employee).toBeGreaterThan(0);
     expect(withoutNapsa.napsa_employee).toBe(0);
-    // Employer contribution is an independent statutory obligation — must NOT be zeroed.
-    expect(withoutNapsa.napsa_employer).toBeGreaterThan(0);
-    expect(withoutNapsa.napsa_employer).toBeCloseTo(withNapsa.napsa_employer, 2);
+    // The reference calculation ties both NAPSA sides to the contract switch.
+    expect(withoutNapsa.napsa_employer).toBe(0);
+    expect(withNapsa.napsa_employer).toBeGreaterThan(0);
     // PAYE must be the same regardless of NAPSA and must equal tax on full gross.
     const expectedPaye = calculatePAYE(gross, config.paye_bands);
     expect(withNapsa.paye_tax).toBeCloseTo(expectedPaye, 2);
     expect(withoutNapsa.paye_tax).toBeCloseTo(expectedPaye, 2);
-    // Only the employee's NAPSA net-pay deduction changes.
+    // PAYE remains fixed; the NAPSA contract switch changes NAPSA and related net pay.
     expect(withoutNapsa.net_salary - withNapsa.net_salary)
       .toBeCloseTo(withNapsa.napsa_employee, 2);
   });
 
-  test('nhima_enabled=false: employee NHIMA is 0, employer NHIMA still full, PAYE unchanged', () => {
+  test('nhima_enabled=false: both NHIMA sides are 0, PAYE unchanged', () => {
     const withNhima    = computePayrollItem(gross, config, { napsa_enabled: true, nhima_enabled: true });
     const withoutNhima = computePayrollItem(gross, config, { napsa_enabled: true, nhima_enabled: false });
 
     expect(withoutNhima.nhima_employee).toBe(0);
-    // Employer contribution independent
-    expect(withoutNhima.nhima_employer).toBeGreaterThan(0);
-    expect(withoutNhima.nhima_employer).toBeCloseTo(withNhima.nhima_employer, 2);
+    expect(withoutNhima.nhima_employer).toBe(0);
+    expect(withNhima.nhima_employer).toBeGreaterThan(0);
     expect(withoutNhima.net_salary).toBeGreaterThan(withNhima.net_salary);
     // NHIMA does not affect taxable income
     expect(withoutNhima.paye_tax).toBeCloseTo(withNhima.paye_tax, 2);
   });
 
-  test('both disabled: employee contributions 0, employer contributions still present', () => {
+  test('both disabled: both NAPSA and NHIMA sides are zero while PAYE and SDL remain', () => {
     const allOff = computePayrollItem(gross, config, { napsa_enabled: false, nhima_enabled: false });
 
     expect(allOff.napsa_employee).toBe(0);
     expect(allOff.nhima_employee).toBe(0);
-    // Employer obligations remain
-    expect(allOff.napsa_employer).toBeGreaterThan(0);
-    expect(allOff.nhima_employer).toBeGreaterThan(0);
+    expect(allOff.napsa_employer).toBe(0);
+    expect(allOff.nhima_employer).toBe(0);
+    expect(allOff.employer_sdl).toBeGreaterThan(0);
     // PAYE stays based on full gross even when both employee deductions are off.
     const allOn = computePayrollItem(gross, config, { napsa_enabled: true, nhima_enabled: true });
     expect(allOff.paye_tax).toBeCloseTo(allOn.paye_tax, 2);

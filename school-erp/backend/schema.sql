@@ -116,12 +116,28 @@ CREATE TABLE staff (
   bank_branch VARCHAR(100),
   bank_branch_code VARCHAR(30),
   bank_sort_code VARCHAR(30),
+  payment_method VARCHAR(20) NOT NULL DEFAULT 'BANK' CHECK (payment_method IN ('BANK', 'MOBILE_MONEY')),
+  mobile_money_provider VARCHAR(40) CHECK (mobile_money_provider IS NULL OR mobile_money_provider IN ('AIRTEL_MONEY', 'MTN_MOBILE_MONEY', 'ZAMTEL_KWACHA', 'OTHER')),
+  mobile_money_provider_other VARCHAR(80),
+  mobile_money_number VARCHAR(30),
   lunch_allowance DECIMAL(12,2) NOT NULL DEFAULT 0,
   children_bus_care_allowance DECIMAL(12,2) NOT NULL DEFAULT 0,
   gratuity_opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0,
   photo_url TEXT,
   is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP DEFAULT NOW()
+  created_at TIMESTAMP DEFAULT NOW(),
+  CONSTRAINT staff_payout_destination_check CHECK (
+    (payment_method = 'BANK'
+      AND mobile_money_provider IS NULL
+      AND mobile_money_provider_other IS NULL
+      AND mobile_money_number IS NULL)
+    OR
+    (payment_method = 'MOBILE_MONEY'
+      AND bank_name IS NULL AND bank_account IS NULL
+      AND bank_branch IS NULL AND bank_branch_code IS NULL AND bank_sort_code IS NULL
+      AND mobile_money_provider IS NOT NULL AND mobile_money_number IS NOT NULL
+      AND (mobile_money_provider <> 'OTHER' OR NULLIF(BTRIM(mobile_money_provider_other), '') IS NOT NULL))
+  )
 );
 
 -- ── FORM TEACHER LINK ────────────────────────────────

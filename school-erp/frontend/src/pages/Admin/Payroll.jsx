@@ -660,16 +660,19 @@ export default function Payroll() {
                       </button>
                     )}
                     {canManagePayroll && run.payment_batch_status === 'APPROVED' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT CSV</button>
+                      <>
+                        <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT CSV</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('mobile-money.csv', 'mobile-money-payout.csv')}><Wallet size={15}/> Mobile Money CSV</button>
+                      </>
                     )}
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/paye.csv', 'zra-paye-return.csv')}>PAYE</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/nhima.csv', 'nhima-return.csv')}>NHIMA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/wht.csv', 'zra-wht-schedule.csv')}>WHT</button>
                     {run.payment_batch_status === 'APPROVED' && canManagePayroll && (
-                      <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark EFT paid</button>
+                      <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark payouts paid</button>
                     )}
-                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Bank batch {run.payment_batch_status}</span>}
+                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Payout batch {run.payment_batch_status}</span>}
                   </>
                 )}
               </>

@@ -996,6 +996,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
              s.bank_name, s.bank_account, s.bank_branch, s.bank_branch_code, s.bank_sort_code,
+             s.payment_method, s.mobile_money_provider, s.mobile_money_provider_other, s.mobile_money_number,
              s.nrc_number, s.ssn_number, s.nhima_number, s.tpin, s.gratuity_opening_balance, s.employment_date,
              sc.name as school_name, sc.address as school_address,
              sc.phone as school_phone, sc.email as school_email, pr.status as run_status,
@@ -1330,26 +1331,40 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       }
     }
 
-    // ── Payment details ───────────────────────────────────────
-    if (p.bank_name) {
-      const maskedAcct = p.bank_account ? `****${String(p.bank_account).slice(-4)}` : '—';
-      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
-        .text('PAYMENT DETAILS', marginX, doc.y, { lineBreak: false });
-      doc.y += 14;
-      const col2X = marginX + contentW / 2;
-      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
-        .text('PAYMENT METHOD', marginX, doc.y, { lineBreak: false });
-      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
-        .text('ACCOUNT', col2X, doc.y, { lineBreak: false });
-      doc.y += 12;
-      doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
-        .text('Bank transfer', marginX, doc.y, { lineBreak: false });
-      doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
-        .text(`${p.bank_name} / ${maskedAcct}`, col2X, doc.y, { lineBreak: false });
-      doc.y += 22;
-      doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
-        .lineWidth(0.5).strokeColor(BRAND.border).stroke();
-      doc.y += 14;
+    // ── Payment details (masked on employee copy) ──────────────
+    {
+      const isMobileMoney = p.payment_method === 'MOBILE_MONEY';
+      const destinationNumber = isMobileMoney ? p.mobile_money_number : p.bank_account;
+      const destinationName = isMobileMoney
+        ? ({
+            AIRTEL_MONEY: 'Airtel Money',
+            MTN_MOBILE_MONEY: 'MTN Mobile Money',
+            ZAMTEL_KWACHA: 'Zamtel Kwacha',
+            OTHER: p.mobile_money_provider_other || 'Other mobile money',
+          }[p.mobile_money_provider] || 'Mobile Money')
+        : (p.bank_name || 'Bank transfer');
+      const maskedDestination = destinationNumber
+        ? `****${String(destinationNumber).slice(-4)}`
+        : '—';
+      if (destinationNumber || (!isMobileMoney && p.bank_name)) {
+        doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
+          .text('PAYMENT DETAILS', marginX, doc.y, { lineBreak: false });
+        doc.y += 14;
+        const col2X = marginX + contentW / 2;
+        doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
+          .text('PAYMENT METHOD', marginX, doc.y, { lineBreak: false });
+        doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
+          .text(isMobileMoney ? 'WALLET' : 'ACCOUNT', col2X, doc.y, { lineBreak: false });
+        doc.y += 12;
+        doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
+          .text(destinationName, marginX, doc.y, { lineBreak: false });
+        doc.font(FONT_BOLD).fontSize(10.5).fillColor(BRAND.navy)
+          .text(maskedDestination, col2X, doc.y, { lineBreak: false });
+        doc.y += 22;
+        doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
+          .lineWidth(0.5).strokeColor(BRAND.border).stroke();
+        doc.y += 14;
+      }
     }
 
     // Drafts must not inflate year-to-date figures. The query above includes
@@ -1548,11 +1563,13 @@ router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res)
     await client.query(`
       INSERT INTO payroll_payment_batch_items
         (batch_id, payroll_item_id, staff_id, payee_name, bank_name, bank_account, net_pay, status,
-         bank_branch, bank_branch_code, bank_sort_code)
+         bank_branch, bank_branch_code, bank_sort_code, payment_method,
+         mobile_money_provider, mobile_money_provider_other, mobile_money_number)
       SELECT $1, pi.id, pi.staff_id,
              CONCAT_WS(' ', s.first_name, s.last_name),
              s.bank_name, s.bank_account, pi.net_salary, 'APPROVED',
-             s.bank_branch, s.bank_branch_code, s.bank_sort_code
+             s.bank_branch, s.bank_branch_code, s.bank_sort_code, COALESCE(s.payment_method, 'BANK'),
+             s.mobile_money_provider, s.mobile_money_provider_other, s.mobile_money_number
       FROM payroll_items pi
       JOIN staff s ON s.id=pi.staff_id
       WHERE pi.payroll_run_id=$2
@@ -2029,9 +2046,13 @@ router.get('/:id/eft.csv', requirePermission('payroll.manage'), async (req, res)
       JOIN payroll_items pi ON pi.id=bi.payroll_item_id
       JOIN staff s ON s.id=bi.staff_id
       WHERE bi.batch_id=$1 AND bi.status='APPROVED' AND bi.net_pay > 0
+        AND COALESCE(bi.payment_method, 'BANK')='BANK'
       ORDER BY bi.payee_name
     `, [batch.id, batch.year, batch.month]);
 
+    if (!recipients.rows.length) {
+      return res.status(409).json({ error: 'This payroll batch has no approved bank-transfer payees.' });
+    }
     const missingBank = recipients.rows.filter(row => !row.bank_name || !row.bank_account);
     if (missingBank.length) {
       return res.status(409).json({
@@ -2057,6 +2078,69 @@ router.get('/:id/eft.csv', requirePermission('payroll.manage'), async (req, res)
   }
 });
 
+// Mobile money payout CSV, separate from the bank EFT file and Monthly Payroll Register.
+router.get('/:id/mobile-money.csv', requirePermission('payroll.manage'), async (req, res) => {
+  try {
+    const batchRes = await pool.query(`
+      SELECT b.*, pr.month, pr.year
+      FROM payroll_payment_batches b
+      JOIN payroll_runs pr ON pr.id=b.payroll_run_id
+      WHERE b.payroll_run_id=$1 AND b.school_id=$2
+        AND pr.status='processed' AND b.status='APPROVED'
+      LIMIT 1
+    `, [req.params.id, req.user.school_id]);
+    const batch = batchRes.rows[0];
+    if (!batch) return res.status(409).json({ error: 'An approved payment batch is not available for this payroll run.' });
+
+    const recipients = await pool.query(`
+      SELECT bi.payee_name, bi.mobile_money_provider, bi.mobile_money_provider_other,
+             bi.mobile_money_number, bi.net_pay, s.staff_number, pi.contract_type,
+             CONCAT('PAY-', $2::TEXT, '-', LPAD($3::TEXT, 2, '0'), '-', s.staff_number) AS payment_reference
+      FROM payroll_payment_batch_items bi
+      JOIN payroll_items pi ON pi.id=bi.payroll_item_id
+      JOIN staff s ON s.id=bi.staff_id
+      WHERE bi.batch_id=$1 AND bi.status='APPROVED' AND bi.net_pay > 0
+        AND bi.payment_method='MOBILE_MONEY'
+      ORDER BY bi.payee_name
+    `, [batch.id, batch.year, batch.month]);
+
+    if (!recipients.rows.length) {
+      return res.status(409).json({ error: 'This payroll batch has no approved mobile-money payees.' });
+    }
+    const incomplete = recipients.rows.filter(row => !row.mobile_money_provider || !row.mobile_money_number
+      || (row.mobile_money_provider === 'OTHER' && !row.mobile_money_provider_other));
+    if (incomplete.length) {
+      return res.status(409).json({
+        error: 'Some mobile-money payees have incomplete provider or wallet details. Update their staff payout details and approve a new payroll batch.',
+        missing_mobile_money_details: incomplete.map(row => ({ staff_number: row.staff_number, payee_name: row.payee_name })),
+      });
+    }
+
+    const providerLabels = {
+      AIRTEL_MONEY: 'Airtel Money',
+      MTN_MOBILE_MONEY: 'MTN Mobile Money',
+      ZAMTEL_KWACHA: 'Zamtel Kwacha',
+      OTHER: 'Other',
+    };
+    const headers = ['Payee Name','Staff No','Provider','Provider Name','Wallet Number','Amount','Currency','Payment Reference','Contract Type'];
+    const esc = value => `"${String(value == null ? '' : value).replace(/"/g, '""')}"`;
+    const rows = recipients.rows.map(row => [
+      row.payee_name, row.staff_number, providerLabels[row.mobile_money_provider] || row.mobile_money_provider,
+      row.mobile_money_provider_other, row.mobile_money_number,
+      Number(row.net_pay).toFixed(2), batch.currency,
+      row.payment_reference, row.contract_type,
+    ].map(esc).join(','));
+    const csv = [headers.map(esc).join(','), ...rows].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="mobile-money-payout-${batch.year}-${String(batch.month).padStart(2,'0')}.csv"`);
+    res.send('\uFEFF' + csv);
+  } catch (err) {
+    console.error('[payroll mobile money export]', err.message);
+    res.status(500).json({ error: 'Unable to generate the approved mobile-money payout file.' });
+  }
+});
+
 // Printable finance-only payout schedule. Full bank details are exposed here,
 // separately from the Monthly Payroll Register, and come from the frozen approved batch.
 router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (req, res) => {
@@ -2077,9 +2161,10 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (
     }
 
     const recipientsRes = await pool.query(`
-      SELECT bi.payee_name, bi.bank_name, bi.bank_account, bi.bank_branch,
-             bi.bank_branch_code, bi.bank_sort_code, bi.net_pay, bi.status,
-             s.staff_number
+      SELECT bi.payee_name, bi.payment_method, bi.bank_name, bi.bank_account,
+             bi.bank_branch, bi.bank_branch_code, bi.bank_sort_code,
+             bi.mobile_money_provider, bi.mobile_money_provider_other, bi.mobile_money_number,
+             bi.net_pay, bi.status, s.staff_number
       FROM payroll_payment_batch_items bi
       JOIN payroll_items pi ON pi.id=bi.payroll_item_id
       JOIN staff s ON s.id=bi.staff_id
@@ -2098,7 +2183,17 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (
       maximumFractionDigits: 2,
     });
     const totalNet = recipients.reduce((sum, row) => sum + Number(row.net_pay || 0), 0);
-    const missingBank = recipients.filter(row => !row.bank_name || !row.bank_account);
+    const providerLabels = {
+      AIRTEL_MONEY: 'Airtel Money',
+      MTN_MOBILE_MONEY: 'MTN Mobile Money',
+      ZAMTEL_KWACHA: 'Zamtel Kwacha',
+      OTHER: 'Other',
+    };
+    const isMobilePayee = row => row.payment_method === 'MOBILE_MONEY';
+    const missingDestination = recipients.filter(row => isMobilePayee(row)
+      ? (!row.mobile_money_provider || !row.mobile_money_number
+        || (row.mobile_money_provider === 'OTHER' && !row.mobile_money_provider_other))
+      : (!row.bank_name || !row.bank_account));
     const runRef = `PAY-${batch.year}-${monthCode}`;
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -2114,16 +2209,16 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (
     const pageH = doc.page.height;
     const contentW = pageW - MX * 2;
     const columns = [
-      { key: 'row_no', label: '#', w: 0.035, align: 'left' },
+      { key: 'row_no', label: '#', w: 0.03, align: 'left' },
       { key: 'staff_number', label: 'STAFF NO.', w: 0.07, align: 'left' },
-      { key: 'payee_name', label: 'PAYEE NAME', w: 0.16, align: 'left' },
-      { key: 'bank_name', label: 'BANK', w: 0.13, align: 'left' },
-      { key: 'bank_branch', label: 'BRANCH', w: 0.11, align: 'left' },
-      { key: 'bank_branch_code', label: 'BRANCH CODE', w: 0.08, align: 'left' },
-      { key: 'bank_sort_code', label: 'SORT CODE', w: 0.075, align: 'left' },
-      { key: 'bank_account', label: 'ACCOUNT NUMBER', w: 0.14, align: 'left' },
+      { key: 'payee_name', label: 'PAYEE NAME', w: 0.15, align: 'left' },
+      { key: 'payment_method', label: 'METHOD', w: 0.10, align: 'left' },
+      { key: 'institution', label: 'BANK / PROVIDER', w: 0.14, align: 'left' },
+      { key: 'branch', label: 'BRANCH', w: 0.10, align: 'left' },
+      { key: 'routing', label: 'ROUTING', w: 0.10, align: 'left' },
+      { key: 'account_wallet', label: 'ACCOUNT / WALLET', w: 0.13, align: 'left' },
       { key: 'net_pay', label: 'NET PAY (K)', w: 0.09, align: 'right' },
-      { key: 'payment_reference', label: 'PAYMENT REF.', w: 0.11, align: 'left' },
+      { key: 'payment_reference', label: 'PAYMENT REF.', w: 0.09, align: 'left' },
     ];
 
     const drawHeader = () => {
@@ -2178,15 +2273,21 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (
       doc.moveTo(MX, y + rowH).lineTo(pageW - MX, y + rowH)
         .lineWidth(0.2).strokeColor(BRAND.border).stroke();
 
+      const mobilePayee = isMobilePayee(row);
+      const providerLabel = mobilePayee
+        ? (row.mobile_money_provider === 'OTHER'
+          ? (row.mobile_money_provider_other || 'Other')
+          : (providerLabels[row.mobile_money_provider] || row.mobile_money_provider || 'MISSING'))
+        : null;
       const values = {
         row_no: String(index + 1),
         staff_number: row.staff_number || '—',
         payee_name: row.payee_name || '—',
-        bank_name: row.bank_name || 'MISSING',
-        bank_branch: row.bank_branch || '—',
-        bank_branch_code: row.bank_branch_code || '—',
-        bank_sort_code: row.bank_sort_code || '—',
-        bank_account: row.bank_account || 'MISSING',
+        payment_method: mobilePayee ? 'Mobile Money' : 'Bank',
+        institution: mobilePayee ? (providerLabel || 'MISSING') : (row.bank_name || 'MISSING'),
+        branch: mobilePayee ? '—' : (row.bank_branch || '—'),
+        routing: mobilePayee ? '—' : ([row.bank_branch_code, row.bank_sort_code].filter(Boolean).join(' / ') || '—'),
+        account_wallet: mobilePayee ? (row.mobile_money_number || 'MISSING') : (row.bank_account || 'MISSING'),
         net_pay: fmtMoney(row.net_pay),
         payment_reference: `${runRef}-${row.staff_number || String(index + 1).padStart(3, '0')}`,
       };
@@ -2224,13 +2325,13 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (
     doc.font(FONT_BOLD).fontSize(8.5).fillColor(BRAND.navy)
       .text(`TOTAL RECIPIENTS: ${recipients.length}     TOTAL NET PAY: K ${fmtMoney(totalNet)}`,
         MX, y + 18, { lineBreak: false });
-    if (missingBank.length) {
+    if (missingDestination.length) {
       doc.font(FONT_BOLD).fontSize(7.5).fillColor(BRAND.amber)
-        .text(`ACTION REQUIRED: ${missingBank.length} payee(s) have missing bank name or account number. Confirm details before transfer.`,
+        .text(`ACTION REQUIRED: ${missingDestination.length} payee(s) have incomplete bank or mobile-money destination details. Confirm before transfer.`,
           MX, y + 34, { width: contentW, lineBreak: false });
     } else {
       doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
-        .text('Bank details shown here are the frozen payout details captured when payroll was approved.',
+        .text('Bank and mobile-money details shown here are the frozen payout destinations captured when payroll was approved.',
           MX, y + 34, { width: contentW, lineBreak: false });
     }
 

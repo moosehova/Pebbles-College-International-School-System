@@ -12,7 +12,7 @@ export default function Staff() {
   const [showForm, setShowForm] = useState(false)
   const [inviting, setInviting] = useState(null)
   const [portalRoles, setPortalRoles] = useState([])
-  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', email:'', photo_url:'', portal_role:'' })
+  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', payment_method:'BANK', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', mobile_money_provider:'AIRTEL_MONEY', mobile_money_provider_other:'', mobile_money_number:'', email:'', photo_url:'', portal_role:'' })
 
   useEffect(() => {
     api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
@@ -38,7 +38,7 @@ export default function Staff() {
       return
     }
     setShowForm(false)
-    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', email:'', photo_url:'', portal_role:'' })
+    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', payment_method:'BANK', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', mobile_money_provider:'AIRTEL_MONEY', mobile_money_provider_other:'', mobile_money_number:'', email:'', photo_url:'', portal_role:'' })
   }
 
   const handleResendInvite = async (s, e) => {
@@ -142,14 +142,51 @@ export default function Staff() {
                 <div className="form-group"><label className="form-label">Gratuity opening balance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={form.gratuity_opening_balance} onChange={e=>setForm({...form,gratuity_opening_balance:e.target.value})} /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={form.bank_name} onChange={e=>setForm({...form,bank_name:e.target.value})} placeholder="e.g. Zanaco, Stanbic" /></div>
-                <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={form.bank_account} onChange={e=>setForm({...form,bank_account:e.target.value})} /></div>
+                <div className="form-group">
+                  <label className="form-label">Payment Method *</label>
+                  <select className="form-control" required value={form.payment_method} onChange={e=>setForm({...form,payment_method:e.target.value})}>
+                    <option value="BANK">Bank</option>
+                    <option value="MOBILE_MONEY">Mobile Money</option>
+                  </select>
+                </div>
               </div>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={form.bank_branch} onChange={e=>setForm({...form,bank_branch:e.target.value})} /></div>
-                <div className="form-group"><label className="form-label">Branch Code</label><input className="form-control" value={form.bank_branch_code} onChange={e=>setForm({...form,bank_branch_code:e.target.value})} /></div>
-                <div className="form-group"><label className="form-label">Sort Code</label><input className="form-control" value={form.bank_sort_code} onChange={e=>setForm({...form,bank_sort_code:e.target.value})} /></div>
-              </div>
+              {form.payment_method === 'BANK' ? (
+                <>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={form.bank_name} onChange={e=>setForm({...form,bank_name:e.target.value})} placeholder="e.g. Zanaco, Stanbic" /></div>
+                    <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={form.bank_account} onChange={e=>setForm({...form,bank_account:e.target.value})} /></div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={form.bank_branch} onChange={e=>setForm({...form,bank_branch:e.target.value})} /></div>
+                    <div className="form-group"><label className="form-label">Branch Code</label><input className="form-control" value={form.bank_branch_code} onChange={e=>setForm({...form,bank_branch_code:e.target.value})} /></div>
+                    <div className="form-group"><label className="form-label">Sort Code</label><input className="form-control" value={form.bank_sort_code} onChange={e=>setForm({...form,bank_sort_code:e.target.value})} /></div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label className="form-label">Mobile Money Provider *</label>
+                      <select className="form-control" required value={form.mobile_money_provider} onChange={e=>setForm({...form,mobile_money_provider:e.target.value})}>
+                        <option value="AIRTEL_MONEY">Airtel Money</option>
+                        <option value="MTN_MOBILE_MONEY">MTN Mobile Money</option>
+                        <option value="ZAMTEL_KWACHA">Zamtel Kwacha</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Mobile Money Wallet Number *</label>
+                      <input className="form-control" type="tel" inputMode="tel" autoComplete="tel" required value={form.mobile_money_number} onChange={e=>setForm({...form,mobile_money_number:e.target.value})} placeholder="e.g. 0977123456 or +260977123456" />
+                      <p style={{ fontSize:11, color:'var(--muted)', marginTop:4 }}>This is the wallet number used for payouts, not the employee contact number.</p>
+                    </div>
+                  </div>
+                  {form.mobile_money_provider === 'OTHER' && (
+                    <div className="form-row">
+                      <div className="form-group"><label className="form-label">Provider Name *</label><input className="form-control" required value={form.mobile_money_provider_other} onChange={e=>setForm({...form,mobile_money_provider_other:e.target.value})} placeholder="Enter provider name" /></div>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Portal Email</label>

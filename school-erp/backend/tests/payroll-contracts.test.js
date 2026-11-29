@@ -9,9 +9,12 @@ let csrfToken;
 let schoolId;
 let employeeId;
 let contractorId;
+let mobileMoneyId;
 let profileFieldStaffId;
 let employeeNumber;
 let contractorNumber;
+let mobileMoneyStaffNumber;
+let mobileMoneyNumber;
 let payrollRunId;
 
 beforeAll(async () => {
@@ -37,6 +40,8 @@ beforeAll(async () => {
   const suffix = Date.now().toString().slice(-8);
   employeeNumber = `EMP-${suffix}`;
   contractorNumber = `CON-${suffix}`;
+  mobileMoneyStaffNumber = `MM-${suffix}`;
+  mobileMoneyNumber = '+260977654321';
 
   const employee = await pool.query(`
     INSERT INTO staff (
@@ -61,6 +66,28 @@ beforeAll(async () => {
     RETURNING id
   `, [schoolId, contractorNumber]);
   contractorId = contractor.rows[0].id;
+
+  const mobilePayee = await agent.post('/api/staff')
+    .set('x-csrf-token', csrfToken)
+    .send({
+      first_name: 'Mobile',
+      last_name: 'Payee',
+      position: 'Test Staff',
+      employment_type: 'permanent',
+      employment_date: `${TEST_YEAR}-01-01`,
+      basic_salary: 7000,
+      payment_method: 'MOBILE_MONEY',
+      mobile_money_provider: 'AIRTEL_MONEY',
+      mobile_money_number: mobileMoneyNumber,
+    });
+  if (mobilePayee.status !== 201) {
+    throw new Error(`Mobile money staff creation failed: ${mobilePayee.status} ${JSON.stringify(mobilePayee.body)}`);
+  }
+  mobileMoneyId = mobilePayee.body.id;
+  mobileMoneyStaffNumber = mobilePayee.body.staff_number;
+  expect(mobilePayee.body.payment_method).toBe('MOBILE_MONEY');
+  expect(mobilePayee.body.mobile_money_provider).toBe('AIRTEL_MONEY');
+  expect(mobilePayee.body.mobile_money_number).toBe(mobileMoneyNumber);
 }, 60000);
 
 afterAll(async () => {
@@ -77,7 +104,7 @@ afterAll(async () => {
     await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [payrollRunId]);
     await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
   }
-  for (const staffId of [employeeId, contractorId, profileFieldStaffId].filter(Boolean)) {
+  for (const staffId of [employeeId, contractorId, mobileMoneyId, profileFieldStaffId].filter(Boolean)) {
     await pool.query('DELETE FROM staff_statutory_override_audit WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM staff_statutory_overrides WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM payroll_variable_earnings_audit WHERE staff_id=$1', [staffId]);
@@ -203,13 +230,54 @@ describe('dated staff contract classifications and mixed payment batch', () => {
         gratuity_opening_balance: 9500,
         bank_branch: 'Updated Branch',
         bank_branch_code: '040404',
+        payment_method: 'MOBILE_MONEY',
+        mobile_money_provider: 'ZAMTEL_KWACHA',
+        mobile_money_number: '0977000011',
       });
     expect(updated.status).toBe(200);
     expect(Number(updated.body.lunch_allowance)).toBe(35);
     expect(Number(updated.body.children_bus_care_allowance)).toBe(45);
     expect(Number(updated.body.gratuity_opening_balance)).toBe(9500);
-    expect(updated.body.bank_branch).toBe('Updated Branch');
-    expect(updated.body.bank_branch_code).toBe('040404');
+    expect(updated.body.payment_method).toBe('MOBILE_MONEY');
+    expect(updated.body.mobile_money_provider).toBe('ZAMTEL_KWACHA');
+    expect(updated.body.mobile_money_number).toBe('0977000011');
+    expect(updated.body.bank_name).toBeNull();
+    expect(updated.body.bank_account).toBeNull();
+    expect(updated.body.mobile_money_provider_other).toBeNull();
+  });
+
+  test('staff directory lookups do not expose bank or mobile-money destination details', async () => {
+    const list = await agent.get(`/api/staff?search=${mobileMoneyStaffNumber}`);
+    expect(list.status).toBe(200);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0]).not.toHaveProperty('bank_account');
+    expect(list.body[0]).not.toHaveProperty('mobile_money_number');
+    expect(list.body[0]).not.toHaveProperty('mobile_money_provider');
+
+    const single = await agent.get(`/api/staff/${mobileMoneyId}`);
+    expect(single.status).toBe(200);
+    expect(single.body).not.toHaveProperty('mobile_money_number');
+
+    const adminProfile = await agent.get(`/api/staff/${mobileMoneyId}/profile`);
+    expect(adminProfile.status).toBe(200);
+    expect(adminProfile.body.staff.mobile_money_provider).toBe('AIRTEL_MONEY');
+    expect(adminProfile.body.staff.mobile_money_number).toBe(mobileMoneyNumber);
+  });
+
+  test('mobile money wallet details require a supported provider and a valid number', async () => {
+    const rejected = await agent.post('/api/staff')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        first_name: 'Invalid',
+        last_name: 'Wallet',
+        position: 'Test Staff',
+        employment_type: 'permanent',
+        payment_method: 'MOBILE_MONEY',
+        mobile_money_provider: 'AIRTEL_MONEY',
+        mobile_money_number: 'not-a-number',
+      });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error).toMatch(/wallet number/i);
   });
 
   test('contractor classification requires verified independence and valid WHT category', async () => {
@@ -304,6 +372,21 @@ describe('dated staff contract classifications and mixed payment batch', () => {
             custom_deduction: 0,
           },
           {
+            staff_id: mobileMoneyId,
+            bonus: 0,
+            overtime: 0,
+            commission: 0,
+            leave_pay: 0,
+            fees: 0,
+            other_taxable_emoluments: 0,
+            contract_fee_amount: 0,
+            contract_hours: 0,
+            contract_hourly_rate: 0,
+            contract_reimbursements: 0,
+            stipend_amount: 0,
+            custom_deduction: 0,
+          },
+          {
             staff_id: contractorId,
             bonus: 0,
             overtime: 0,
@@ -333,8 +416,10 @@ describe('dated staff contract classifications and mixed payment batch', () => {
 
     const employeeItem = generated.body.items.find(item => item.staff_id === employeeId);
     const contractorItem = generated.body.items.find(item => item.staff_id === contractorId);
+    const mobileMoneyItem = generated.body.items.find(item => item.staff_id === mobileMoneyId);
     expect(employeeItem).toBeDefined();
     expect(contractorItem).toBeDefined();
+    expect(mobileMoneyItem).toBeDefined();
 
     expect(employeeItem.contract_type).toBe('FIXED_TERM');
     expect(Number(employeeItem.paye_tax)).toBeGreaterThan(0);
@@ -359,6 +444,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(contractorItem.other_deductions)).toBe(250);
     expect(Number(contractorItem.net_salary)).toBe(2535);
     expect(contractorItem.contract_snapshot.whtCategory).toBe('MANAGEMENT_CONSULTANCY');
+    expect(mobileMoneyItem.contract_type).toBe('PERMANENT');
 
     const approved = await agent.put(`/api/payroll/${payrollRunId}/approve`)
       .set('x-csrf-token', csrfToken);
@@ -370,8 +456,13 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       'SELECT * FROM payroll_payment_batch_items WHERE batch_id=$1 ORDER BY payee_name',
       [approved.body.payment_batch.id]
     );
-    expect(batch.rows).toHaveLength(2);
+    expect(batch.rows).toHaveLength(3);
     expect(batch.rows.every(row => row.status === 'APPROVED' && Number(row.net_pay) > 0)).toBe(true);
+    const mobileSnapshot = batch.rows.find(row => row.staff_id === mobileMoneyId);
+    expect(mobileSnapshot.payment_method).toBe('MOBILE_MONEY');
+    expect(mobileSnapshot.mobile_money_provider).toBe('AIRTEL_MONEY');
+    expect(mobileSnapshot.mobile_money_number).toBe(mobileMoneyNumber);
+    expect(mobileSnapshot.bank_account).toBeNull();
 
     const eft = await agent.get(`/api/payroll/${payrollRunId}/eft.csv`);
     expect(eft.status).toBe(200);
@@ -381,6 +472,19 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(eft.text).toContain('Lusaka Main');
     expect(eft.text).toContain('010101');
     expect(eft.text).toContain('022020');
+    expect(eft.text).not.toContain(mobileMoneyStaffNumber);
+    expect(eft.text).not.toContain(mobileMoneyNumber);
+
+    const mobileCsv = await agent.get(`/api/payroll/${payrollRunId}/mobile-money.csv`);
+    expect(mobileCsv.status).toBe(200);
+    expect(mobileCsv.text).toContain(mobileMoneyStaffNumber);
+    expect(mobileCsv.text).toContain('Airtel Money');
+    expect(mobileCsv.text).toContain(mobileMoneyNumber);
+    expect(mobileCsv.text).not.toContain('1234567890');
+
+    const disbursementPdf = await agent.get(`/api/payroll/${payrollRunId}/disbursement.pdf`);
+    expect(disbursementPdf.status).toBe(200);
+    expect(disbursementPdf.headers['content-type']).toContain('application/pdf');
 
     const paye = await agent.get(`/api/payroll/${payrollRunId}/returns/paye.csv`);
     expect(paye.status).toBe(200);
@@ -441,7 +545,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       'SELECT status FROM payroll_payment_batch_items WHERE batch_id=$1',
       [paid.body.id]
     );
-    expect(batchItems.rows.length).toBe(2);
+    expect(batchItems.rows.length).toBe(3);
     expect(batchItems.rows.every(row => row.status === 'PAID')).toBe(true);
 
     const duplicateEft = await agent.get(`/api/payroll/${payrollRunId}/eft.csv`);

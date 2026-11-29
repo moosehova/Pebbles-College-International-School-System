@@ -5,6 +5,71 @@ const { logAudit } = require('../utils/auditLog');
 
 router.use(authenticate);
 
+const STAFF_PAYMENT_METHODS = ['BANK', 'MOBILE_MONEY'];
+const MOBILE_MONEY_PROVIDERS = [
+  'AIRTEL_MONEY',
+  'MTN_MOBILE_MONEY',
+  'ZAMTEL_KWACHA',
+  'OTHER',
+];
+
+function normalizeStaffPaymentDetails(body = {}, defaultMethod = 'BANK') {
+  const method = String(body.payment_method ?? defaultMethod).trim().toUpperCase();
+  if (!STAFF_PAYMENT_METHODS.includes(method)) {
+    return { error: 'Choose Bank or Mobile Money as the staff payment method.' };
+  }
+
+  if (method === 'BANK') {
+    return {
+      payment_method: method,
+      bank_name: String(body.bank_name || '').trim() || null,
+      bank_account: String(body.bank_account || '').trim() || null,
+      bank_branch: String(body.bank_branch || '').trim() || null,
+      bank_branch_code: String(body.bank_branch_code || '').trim() || null,
+      bank_sort_code: String(body.bank_sort_code || '').trim() || null,
+      mobile_money_provider: null,
+      mobile_money_provider_other: null,
+      mobile_money_number: null,
+    };
+  }
+
+  const provider = String(body.mobile_money_provider || '').trim().toUpperCase();
+  const providerOther = String(body.mobile_money_provider_other || '').trim();
+  const mobileNumber = String(body.mobile_money_number || '').trim().replace(/[\s()-]/g, '');
+
+  if (!MOBILE_MONEY_PROVIDERS.includes(provider)) {
+    return { error: 'Choose Airtel Money, MTN Mobile Money, Zamtel Kwacha or Other.' };
+  }
+  if (provider === 'OTHER' && !providerOther) {
+    return { error: 'Enter the name of the mobile money provider.' };
+  }
+  if (!/^\+?[0-9]{9,15}$/.test(mobileNumber)) {
+    return { error: 'Enter a valid mobile money wallet number, including its country code when applicable.' };
+  }
+
+  return {
+    payment_method: method,
+    bank_name: null,
+    bank_account: null,
+    bank_branch: null,
+    bank_branch_code: null,
+    bank_sort_code: null,
+    mobile_money_provider: provider,
+    mobile_money_provider_other: provider === 'OTHER' ? providerOther : null,
+    mobile_money_number: mobileNumber,
+  };
+}
+
+function stripStaffPayoutDetails(staff) {
+  if (!staff) return staff;
+  const {
+    bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code,
+    payment_method, mobile_money_provider, mobile_money_provider_other, mobile_money_number,
+    ...safeStaff
+  } = staff;
+  return safeStaff;
+}
+
 router.get('/', async (req, res) => {
   try {
     const { search, department } = req.query;
@@ -14,7 +79,7 @@ router.get('/', async (req, res) => {
     if (department) { params.push(department); query += ` AND s.department=$${params.length}`; }
     query += ' ORDER BY s.last_name';
     const result = await pool.query(query, params);
-    res.json(result.rows);
+    res.json(result.rows.map(stripStaffPayoutDetails));
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -22,7 +87,7 @@ router.get('/:id', async (req, res) => {
   try {
     const result = await pool.query(`SELECT s.*, u.email FROM staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.school_id=$2`, [req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
-    res.json(result.rows[0]);
+    res.json(stripStaffPayoutDetails(result.rows[0]));
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -73,6 +138,8 @@ router.get('/:id/profile', authorize('admin', 'super_admin'), async (req, res) =
 });
 
 router.post('/', authorize('admin','super_admin'), async (req, res) => {
+  const paymentDetails = normalizeStaffPaymentDetails(req.body);
+  if (paymentDetails.error) return res.status(400).json({ error: paymentDetails.error });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -136,10 +203,11 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
         basic_salary, housing_allowance, transport_allowance, responsibility_allowance,
         lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
         nrc_number, ssn_number, nhima_number, tpin,
-        bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code, photo_url
+        bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code,
+        payment_method, mobile_money_provider, mobile_money_provider_other, mobile_money_number, photo_url
       ) VALUES (
         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-        $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30
+        $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34
       ) RETURNING *
     `, [
       user_id, req.user.school_id, staff_number, first_name, last_name, gender,
@@ -149,8 +217,10 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
       responsibility_allowance || 0, lunch_allowance || 0,
       children_bus_care_allowance || 0, gratuity_opening_balance || 0,
       nrc_number || null, ssn_number || null, nhima_number || null, tpin || null,
-      bank_name || null, bank_account || null, bank_branch || null,
-      bank_branch_code || null, bank_sort_code || null, photo_url || null,
+      paymentDetails.bank_name, paymentDetails.bank_account, paymentDetails.bank_branch,
+      paymentDetails.bank_branch_code, paymentDetails.bank_sort_code, paymentDetails.payment_method,
+      paymentDetails.mobile_money_provider, paymentDetails.mobile_money_provider_other,
+      paymentDetails.mobile_money_number, photo_url || null,
     ]);
     await client.query('COMMIT');
 
@@ -673,14 +743,21 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
 });
 
 router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
+  const body = req.body || {};
+  const hasPaymentMethod = Object.prototype.hasOwnProperty.call(body, 'payment_method');
+  const paymentDetails = hasPaymentMethod
+    ? normalizeStaffPaymentDetails(body)
+    : null;
+  if (paymentDetails?.error) return res.status(400).json({ error: paymentDetails.error });
+
+  const {
+    first_name, last_name, gender, date_of_birth, phone, address, department, position,
+    employment_date, employment_type, basic_salary, housing_allowance, transport_allowance,
+    responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
+    nrc_number, ssn_number, nhima_number, tpin, is_active, photo_url,
+  } = body;
+
   try {
-    const {
-      first_name, last_name, gender, date_of_birth, phone, address, department, position,
-      employment_date, employment_type, basic_salary, housing_allowance, transport_allowance,
-      responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
-      nrc_number, ssn_number, nhima_number, tpin,
-      bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, is_active, photo_url,
-    } = req.body;
     const result = await pool.query(
       `UPDATE staff SET
         first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, phone=$5, address=$6,
@@ -688,22 +765,41 @@ router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
         basic_salary=$11, housing_allowance=$12, transport_allowance=$13, responsibility_allowance=$14,
         lunch_allowance=$15, children_bus_care_allowance=$16, gratuity_opening_balance=$17,
         nrc_number=$18, ssn_number=$19, nhima_number=$20, tpin=$21,
-        bank_account=$22, bank_name=$23, bank_branch=$24, bank_branch_code=$25, bank_sort_code=$26,
-        is_active=$27, photo_url=COALESCE($28,photo_url)
-       WHERE id=$29 AND school_id=$30 RETURNING *`,
+        payment_method=COALESCE($22, payment_method),
+        bank_account=CASE WHEN $22='MOBILE_MONEY' OR ($22 IS NULL AND payment_method='MOBILE_MONEY') THEN NULL WHEN $22='BANK' THEN $23 ELSE COALESCE($23, bank_account) END,
+        bank_name=CASE WHEN $22='MOBILE_MONEY' OR ($22 IS NULL AND payment_method='MOBILE_MONEY') THEN NULL WHEN $22='BANK' THEN $24 ELSE COALESCE($24, bank_name) END,
+        bank_branch=CASE WHEN $22='MOBILE_MONEY' OR ($22 IS NULL AND payment_method='MOBILE_MONEY') THEN NULL WHEN $22='BANK' THEN $25 ELSE COALESCE($25, bank_branch) END,
+        bank_branch_code=CASE WHEN $22='MOBILE_MONEY' OR ($22 IS NULL AND payment_method='MOBILE_MONEY') THEN NULL WHEN $22='BANK' THEN $26 ELSE COALESCE($26, bank_branch_code) END,
+        bank_sort_code=CASE WHEN $22='MOBILE_MONEY' OR ($22 IS NULL AND payment_method='MOBILE_MONEY') THEN NULL WHEN $22='BANK' THEN $27 ELSE COALESCE($27, bank_sort_code) END,
+        mobile_money_provider=CASE WHEN $22='BANK' OR ($22 IS NULL AND payment_method='BANK') THEN NULL WHEN $22='MOBILE_MONEY' THEN $28 ELSE COALESCE($28, mobile_money_provider) END,
+        mobile_money_provider_other=CASE WHEN $22='BANK' OR ($22 IS NULL AND payment_method='BANK') THEN NULL WHEN $22='MOBILE_MONEY' THEN $29 ELSE COALESCE($29, mobile_money_provider_other) END,
+        mobile_money_number=CASE WHEN $22='BANK' OR ($22 IS NULL AND payment_method='BANK') THEN NULL WHEN $22='MOBILE_MONEY' THEN $30 ELSE COALESCE($30, mobile_money_number) END,
+        is_active=$31, photo_url=COALESCE($32,photo_url)
+       WHERE id=$33 AND school_id=$34 RETURNING *`,
       [
         first_name, last_name, gender || null, date_of_birth || null, phone, address,
         department, position, employment_date || null, employment_type || 'permanent',
         basic_salary || 0, housing_allowance || 0, transport_allowance || 0,
         responsibility_allowance || 0, lunch_allowance || 0, children_bus_care_allowance || 0,
         gratuity_opening_balance || 0, nrc_number || null, ssn_number || null,
-        nhima_number || null, tpin || null, bank_account || null, bank_name || null,
-        bank_branch || null, bank_branch_code || null, bank_sort_code || null,
+        nhima_number || null, tpin || null,
+        paymentDetails?.payment_method ?? null,
+        paymentDetails?.bank_account ?? body.bank_account ?? null,
+        paymentDetails?.bank_name ?? body.bank_name ?? null,
+        paymentDetails?.bank_branch ?? body.bank_branch ?? null,
+        paymentDetails?.bank_branch_code ?? body.bank_branch_code ?? null,
+        paymentDetails?.bank_sort_code ?? body.bank_sort_code ?? null,
+        paymentDetails?.mobile_money_provider ?? body.mobile_money_provider ?? null,
+        paymentDetails?.mobile_money_provider_other ?? body.mobile_money_provider_other ?? null,
+        paymentDetails?.mobile_money_number ?? body.mobile_money_number ?? null,
         is_active, photo_url, req.params.id, req.user.school_id,
       ]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
-  } catch (err) { res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[staff PUT]', err.message);
+    res.status(500).json({ error: 'Unable to update staff details.' });
+  }
 });
 
 // PATCH /api/staff/:id/deactivate — soft-delete (keeps all payroll/leave history)

@@ -4,6 +4,10 @@ const bcrypt = require('bcryptjs');
 const pool = require('../src/config/database');
 
 let unverifiedUserId = null;
+let dualRoleUserId = null;
+let dualRoleParentId = null;
+let dualRoleEmail = null;
+const dualRolePassword = 'DualRoleParent@9999';
 
 // Create an unverified test account directly in the DB for auth barrier tests.
 // Uses only columns that exist in the base schema (no migration-added columns).
@@ -20,12 +24,31 @@ beforeAll(async () => {
     [schoolId, hash]
   );
   unverifiedUserId = r.rows[0]?.id || null;
+
+  // A staff member who is also a parent has one login identity and two
+  // independently scoped portal sessions.
+  dualRoleEmail = `dual-role-parent-${process.pid}-${Date.now()}@test.internal`;
+  const dualHash = await bcrypt.hash(dualRolePassword, 10);
+  const dualUser = await pool.query(
+    `INSERT INTO users (school_id, email, password_hash, role, is_active, first_name, last_name)
+     VALUES ($1,$2,$3,'admin',true,'Dual Role','Parent') RETURNING id`,
+    [schoolId, dualRoleEmail, dualHash]
+  );
+  dualRoleUserId = dualUser.rows[0]?.id || null;
+  if (dualRoleUserId) {
+    const dualParent = await pool.query(
+      `INSERT INTO parents (user_id, school_id, first_name, last_name, email)
+       VALUES ($1,$2,'Dual Role','Parent',$3) RETURNING id`,
+      [dualRoleUserId, schoolId, dualRoleEmail]
+    );
+    dualRoleParentId = dualParent.rows[0]?.id || null;
+  }
 });
 
 afterAll(async () => {
-  if (unverifiedUserId) {
-    await pool.query('DELETE FROM users WHERE id=$1', [unverifiedUserId]);
-  }
+  if (dualRoleParentId) await pool.query('DELETE FROM parents WHERE id=$1', [dualRoleParentId]);
+  if (dualRoleUserId) await pool.query('DELETE FROM users WHERE id=$1', [dualRoleUserId]);
+  if (unverifiedUserId) await pool.query('DELETE FROM users WHERE id=$1', [unverifiedUserId]);
   await pool.end();
 });
 
@@ -52,6 +75,52 @@ describe('auth', () => {
     expect(res.body.user.email).toBe('admin@pebblescollege.edu.zm');
     expect(extractCookie(res, 'token')).toBeTruthy();
     expect(extractCookie(res, 'csrfToken')).toBeTruthy();
+  });
+
+  test('a staff account with a linked parent profile can use a parent-scoped session without changing its staff role', async () => {
+    if (!dualRoleUserId || !dualRoleParentId) return;
+
+    const staffLogin = await request(app).post('/api/auth/login').send({
+      email: dualRoleEmail,
+      password: dualRolePassword,
+    });
+    expect(staffLogin.status).toBe(200);
+    expect(staffLogin.body.user.role).toBe('admin');
+    expect(staffLogin.body.user.base_portal).toBe('admin');
+
+    const parentLogin = await request(app).post('/api/auth/login').send({
+      email: dualRoleEmail,
+      password: dualRolePassword,
+      portal: 'parent',
+    });
+    expect(parentLogin.status).toBe(200);
+    expect(parentLogin.body.user.role).toBe('parent');
+    expect(parentLogin.body.user.account_role).toBe('admin');
+    expect(parentLogin.body.user.base_portal).toBe('parent');
+    expect(parentLogin.body.user.portal).toBe('parent');
+
+    const authMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${parentLogin.body.token}`);
+    expect(authMe.status).toBe(200);
+    expect(authMe.body.role).toBe('parent');
+    expect(authMe.body.account_role).toBe('admin');
+    expect(authMe.body.base_portal).toBe('parent');
+
+    const profile = await request(app)
+      .get('/api/portal/profile')
+      .set('Authorization', `Bearer ${parentLogin.body.token}`);
+    expect(profile.status).toBe(200);
+    expect(profile.body.role).toBe('parent');
+    expect(profile.body.account_role).toBe('admin');
+
+    const staffOnly = await request(app)
+      .get('/api/admissions')
+      .set('Authorization', `Bearer ${parentLogin.body.token}`);
+    expect(staffOnly.status).toBe(403);
+
+    const persisted = await pool.query('SELECT role FROM users WHERE id=$1', [dualRoleUserId]);
+    expect(persisted.rows[0].role).toBe('admin');
   });
 
   test('GET /auth/me resolves the session from the cookie', async () => {

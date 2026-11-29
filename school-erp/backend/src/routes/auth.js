@@ -49,7 +49,16 @@ router.post('/login', [
     const result = await pool.query(
       `SELECT u.*, s.name as school_name,
          COALESCE(r.base_portal, u.role) AS base_portal,
-         r.label AS role_label
+         r.label AS role_label,
+         EXISTS (
+           SELECT 1 FROM staff st
+           WHERE st.user_id = u.id
+             AND (
+               st.employment_status = 'SEPARATED'
+               OR (st.last_working_date IS NOT NULL AND st.last_working_date < CURRENT_DATE)
+               OR (st.employment_status = 'PENDING' AND st.employment_date > CURRENT_DATE)
+             )
+         ) AS staff_employment_access_blocked
        FROM users u
        LEFT JOIN schools s ON u.school_id = s.id
        LEFT JOIN roles r ON r.school_id = u.school_id AND r.slug = u.role
@@ -58,6 +67,7 @@ router.post('/login', [
     const user = result.rows[0];
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     if (!user.is_active) return res.status(401).json({ error: 'Account inactive' });
+    if (user.staff_employment_access_blocked) return res.status(401).json({ error: 'Your staff employment has not started or has ended. Contact the school office if you believe this is incorrect.' });
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });

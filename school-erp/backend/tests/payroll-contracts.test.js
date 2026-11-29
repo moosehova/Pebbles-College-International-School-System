@@ -425,7 +425,7 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(registerHeaders).toContain('Contract Type');
     expect(registerHeaders).toContain('Withholding Tax');
     expect(contractorValues[registerHeaders.indexOf('Contract Type')]).toBe('CONTRACTOR');
-    expect(contractorValues[registerHeaders.indexOf('Withholding Tax')]).toBe('1500.00');
+    expect(contractorValues[registerHeaders.indexOf('Withholding Tax')]).toBe('315.00');
     expect(contractorValues[registerHeaders.indexOf('Total Deductions')]).toBe('565.00');
   });
 

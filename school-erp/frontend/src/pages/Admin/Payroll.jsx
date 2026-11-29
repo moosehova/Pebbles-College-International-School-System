@@ -162,9 +162,12 @@ export default function Payroll() {
   }
 
   const rowVariableTotal = row => VARIABLE_FIELDS.reduce((sum, field) => sum + amount(row[field.key]), 0)
-  const rowFixedGross = row => amount(row.basic_salary) + amount(row.housing_allowance) +
+  const rowProrationFactor = row => row.contract_type === 'CONTRACTOR' ? 1 : amount(row.factor || 1)
+  const rowFixedGross = row => (
+    amount(row.basic_salary) + amount(row.housing_allowance) +
     amount(row.transport_allowance) + amount(row.responsibility_allowance) +
     amount(row.lunch_allowance) + amount(row.children_bus_care_allowance)
+  ) * rowProrationFactor(row)
   const rowContractFee = row => row.fee_basis === 'HOURLY'
     ? amount(row.contract_hours) * amount(row.contract_hourly_rate)
     : row.fee_basis === 'UNIT'
@@ -173,7 +176,7 @@ export default function Payroll() {
   const rowEstimatedGross = row => row.contract_type === 'CONTRACTOR'
     ? rowContractFee(row) + amount(row.contract_reimbursements)
     : row.contract_type === 'STIPEND'
-      ? amount(row.stipend_amount)
+      ? amount(row.stipend_amount) * rowProrationFactor(row)
       : rowFixedGross(row) + rowVariableTotal(row)
   const rowEstimatedWht = row => row.contract_type === 'CONTRACTOR'
     ? rowContractFee(row) * amount(row.wht_rate)
@@ -497,7 +500,7 @@ export default function Payroll() {
           ) : variableRows.length === 0 ? (
             <div className="empty">
               <Wallet size={28}/>
-              <div className="empty-title">No active employees found</div>
+              <div className="empty-title">No employees eligible for this payroll period</div>
               <p>Add active staff profiles before preparing payroll.</p>
             </div>
           ) : (
@@ -520,6 +523,7 @@ export default function Payroll() {
                           <strong>{row.first_name} {row.last_name}</strong>
                           <span>{row.staff_number || 'No staff number'}{row.position ? ` · ${row.position}` : ''}</span>
                           <span className="badge badge-gray">{row.contract_type === 'CONTRACTOR' ? 'Independent contractor' : row.contract_type === 'STIPEND' ? 'Stipend' : row.contract_type === 'FIXED_TERM' ? 'Fixed-term employee' : 'Permanent employee'}</span>
+                          {row.paidDays < row.periodDays && <span className="badge badge-amber">Prorated · {row.paidDays}/{row.periodDays} days</span>}
                         </div>
                         <div className="payroll-fixed-pay">
                           <small>Fixed gross</small>

@@ -114,6 +114,19 @@ router.post('/chat/conversations', async (req, res) => {
       "INSERT INTO website_chat_messages (conversation_id,sender_type,sender_name,body) VALUES ($1,'visitor',$2,$3)",
       [conversation.id, visitorName, body]
     );
+    try {
+      await sendMail({
+        to: process.env.SCHOOL_ENQUIRY_TO || 'Office.pebblescollege@gmail.com',
+        subject: 'New website live chat from ' + visitorName,
+        text: 'A visitor started a live chat on the Pebbles College website.\n\nName: ' + visitorName +
+          '\nEmail: ' + visitorEmail + '\nMessage: ' + body + '\n\nOpen the CRM Website Inbox to reply.',
+        html: '<h2>New Pebbles College website chat</h2><p><b>Name:</b> ' + escapeHtml(visitorName) +
+          '</p><p><b>Email:</b> ' + escapeHtml(visitorEmail) + '</p><p>' + escapeHtml(body) +
+          '</p><p>Open the CRM Website Inbox to reply.</p>',
+      });
+    } catch (mailError) {
+      console.error('[website chat notification]', mailError.message);
+    }
     res.status(201).json({
       success: true,
       conversation_id: conversation.id,
@@ -171,6 +184,22 @@ router.post('/chat/conversations/:token/messages', async (req, res) => {
       'UPDATE website_chat_conversations SET last_message_at=NOW(),updated_at=NOW() WHERE id=$1',
       [row.id]
     );
+    try {
+      const details = await pool.query('SELECT visitor_email,visitor_name FROM website_chat_conversations WHERE id=$1', [row.id]);
+      const visitor = details.rows[0];
+      if (visitor) {
+        await sendMail({
+          to: process.env.SCHOOL_ENQUIRY_TO || 'Office.pebblescollege@gmail.com',
+          subject: 'New message in Pebbles website chat',
+          text: visitor.visitor_name + ' (' + visitor.visitor_email + ') sent a new website chat message:\\n\\n' + body + '\\n\\nOpen the CRM Website Inbox to reply.',
+          html: '<h2>New website chat message</h2><p><b>' + escapeHtml(visitor.visitor_name) +
+            '</b> (' + escapeHtml(visitor.visitor_email) + ')</p><p>' + escapeHtml(body) +
+            '</p><p>Open the CRM Website Inbox to reply.</p>',
+        });
+      }
+    } catch (mailError) {
+      console.error('[website chat message notification]', mailError.message);
+    }
     res.status(201).json(result.rows[0]);
   } catch (err) {
     console.error('[website chat message POST]', err.message);

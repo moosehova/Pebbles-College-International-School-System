@@ -254,6 +254,25 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(voucher.headers['content-disposition']).toContain('payment-voucher');
   });
 
+  test('marks the approved batch paid after bank confirmation and prevents a duplicate EFT export', async () => {
+    if (!payrollRunId) return;
+    const paid = await agent.put(`/api/payroll/${payrollRunId}/payment-batch/paid`)
+      .set('x-csrf-token', csrfToken);
+    expect(paid.status).toBe(200);
+    expect(paid.body.status).toBe('PAID');
+    expect(paid.body.paid_at).toBeTruthy();
+
+    const batchItems = await pool.query(
+      'SELECT status FROM payroll_payment_batch_items WHERE batch_id=$1',
+      [paid.body.id]
+    );
+    expect(batchItems.rows.length).toBe(2);
+    expect(batchItems.rows.every(row => row.status === 'PAID')).toBe(true);
+
+    const duplicateEft = await agent.get(`/api/payroll/${payrollRunId}/eft.csv`);
+    expect(duplicateEft.status).toBe(409);
+  });
+
   test('a standard employee receives a payslip PDF rather than a payment voucher', async () => {
     if (!payrollRunId) return;
     const item = await pool.query(

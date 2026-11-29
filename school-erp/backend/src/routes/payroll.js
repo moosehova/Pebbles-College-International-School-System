@@ -228,6 +228,13 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       }
     }
 
+    const requiresRecalculation = changedCount > 0 && Boolean(runRes.rows[0]);
+    if (requiresRecalculation) {
+      // Do not leave stale draft payroll items available for approval after an
+      // earnings adjustment. A fresh payroll calculation is mandatory.
+      await client.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [runRes.rows[0].id]);
+    }
+
     await client.query('COMMIT');
     transactionStarted = false;
     res.json({
@@ -235,7 +242,10 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       changed: changedCount,
       month: Number(month),
       year: Number(year),
-      message: 'Variable earnings saved. Re-run the draft payroll to apply the changes.',
+      requires_recalculation: requiresRecalculation,
+      message: requiresRecalculation
+        ? 'Earnings saved. Recalculate payroll before review and approval.'
+        : 'Variable earnings saved for this payroll period.',
     });
   } catch (err) {
     if (transactionStarted && client) {

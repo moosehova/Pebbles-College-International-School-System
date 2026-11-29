@@ -1280,45 +1280,8 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       }
     }
 
-    // Employer statutory costs belong to employee payslips, not contractor/stipend vouchers.
-    if (!isPaymentVoucher && doc.y > doc.page.height - 125) doc.addPage();
-    if (!isPaymentVoucher) {
-      const employerNapsa = parseFloat(sn.napsa_employer ?? p.napsa_employer ?? 0);
-      const employerNhima = parseFloat(sn.nhima_employer ?? p.nhima_employer ?? 0);
-      const employerSdl = parseFloat(sn.employer_sdl ?? p.employer_sdl ?? 0);
-      const employerGratuityAccrual = parseFloat(sn.gratuity_accrual ?? p.gratuity_accrual ?? 0);
-      const gratuityOpeningBalance = parseFloat(sn.gratuity_opening_balance ?? p.gratuity_opening_balance ?? 0);
-      const employerStatutory = parseFloat(sn.total_employer_statutory ?? p.total_employer_statutory ?? (employerNapsa + employerNhima + employerSdl));
-      const costToCompany = parseFloat(sn.total_cost_to_company ?? p.total_cost_to_company ?? (parseFloat(p.gross_salary || 0) + employerStatutory));
-      const costBlockY = doc.y;
-      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
-        .text('EMPLOYER STATUTORY COSTS  /  NOT DEDUCTED FROM EMPLOYEE', marginX, costBlockY, { lineBreak: false });
-      const costColumns = [
-        ['NAPSA employer', employerNapsa],
-        ['NHIMA employer', employerNhima],
-        ['SDL employer', employerSdl],
-        ['Gratuity accrual', employerGratuityAccrual],
-        ['Total employer cost (CTC)', costToCompany],
-      ];
-      const costColW = contentW / costColumns.length;
-      const costLabelY = costBlockY + 14;
-      const costValueY = costBlockY + 27;
-      costColumns.forEach(([label, value], index) => {
-        const x = marginX + index * costColW;
-        doc.font(FONT_REG).fontSize(7).fillColor(BRAND.muted)
-          .text(label, x, costLabelY, { width: costColW - 8, lineBreak: false });
-        doc.font(FONT_BOLD).fontSize(9).fillColor(BRAND.navy)
-          .text(fmt(value), x, costValueY, { width: costColW - 8, lineBreak: false });
-      });
-      // PDFKit updates doc.y after each text call. Keep all five cost columns
-      // on the same two baselines and advance the document only once.
-      doc.y = costBlockY + 43;
-      if (gratuityOpeningBalance > 0 || employerGratuityAccrual > 0) {
-        doc.font(FONT_REG).fontSize(8).fillColor(BRAND.muted)
-          .text(`Gratuity opening balance: ${fmt(gratuityOpeningBalance)}  |  Accrued this period: ${fmt(employerGratuityAccrual)}`, marginX, doc.y, { width: contentW });
-        doc.y += 14;
-      }
-    }
+    // Employer statutory contributions and CTC are retained in the admin Payroll Register,
+    // but intentionally omitted from employee-facing payslips (Option B).
 
     doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
       .lineWidth(0.5).strokeColor(BRAND.border).stroke();

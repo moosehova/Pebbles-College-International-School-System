@@ -2,11 +2,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://pebbles-college-international-schoo.vercel.app/api/:path*"
+      "destination": "https://api.pebbleseducation.com.au/api/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "https://pebbles-college-international-schoo.vercel.app/uploads/:path*"
+      "destination": "https://api.pebbleseducation.com.au/uploads/:path*"
     },
     {
       "source": "/(.*)",

@@ -276,6 +276,21 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(voucher.status).toBe(200);
     expect(voucher.headers['content-type']).toContain('application/pdf');
     expect(voucher.headers['content-disposition']).toContain('payment-voucher');
+
+    const register = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
+    expect(register.status).toBe(200);
+    const registerLines = register.text.replace(/^\\uFEFF/, '').split(/\\r?\\n/);
+    const parseCsvLine = line => [...line.matchAll(/"((?:[^"]|"")*)"/g)]
+      .map(match => match[1].replace(/""/g, '"'));
+    const registerHeaders = parseCsvLine(registerLines[0]);
+    const contractorLine = registerLines.find(line => line.includes(`"${contractorNumber}"`));
+    expect(contractorLine).toBeTruthy();
+    const contractorValues = parseCsvLine(contractorLine);
+    expect(registerHeaders).toContain('Contract Type');
+    expect(registerHeaders).toContain('Withholding Tax');
+    expect(contractorValues[registerHeaders.indexOf('Contract Type')]).toBe('CONTRACTOR');
+    expect(contractorValues[registerHeaders.indexOf('Withholding Tax')]).toBe('1500.00');
+    expect(contractorValues[registerHeaders.indexOf('Total Deductions')]).toBe('1750.00');
   });
 
   test('marks the approved batch paid after bank confirmation and prevents a duplicate EFT export', async () => {

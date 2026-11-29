@@ -126,12 +126,12 @@ export default function Staff() {
                 <div className="form-group" style={{ gridColumn:'1/-1' }}><label className="form-label">Home Address</label><input className="form-control" value={form.address} onChange={e=>setForm({...form,address:e.target.value})} /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Basic Salary (ZMW)</label><input className="form-control" type="number" min="0" value={form.basic_salary} onChange={e=>setForm({...form,basic_salary:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Basic Salary (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" inputMode="decimal" value={form.basic_salary} onChange={e=>setForm({...form,basic_salary:e.target.value})} /></div>
                 <div />
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Housing Allowance (ZMW)</label><input className="form-control" type="number" min="0" value={form.housing_allowance} onChange={e=>setForm({...form,housing_allowance:e.target.value})} /></div>
-                <div className="form-group"><label className="form-label">Transport Allowance (ZMW)</label><input className="form-control" type="number" min="0" value={form.transport_allowance} onChange={e=>setForm({...form,transport_allowance:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Housing Allowance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" inputMode="decimal" value={form.housing_allowance} onChange={e=>setForm({...form,housing_allowance:e.target.value})} /></div>
+                <div className="form-group"><label className="form-label">Transport Allowance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" inputMode="decimal" value={form.transport_allowance} onChange={e=>setForm({...form,transport_allowance:e.target.value})} /></div>
               </div>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Responsibility Allowance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={form.responsibility_allowance} onChange={e=>setForm({...form,responsibility_allowance:e.target.value})} /></div>

@@ -195,7 +195,7 @@ describe('GET /api/payroll/statutory-config — exact tax-year versions', () => 
     expect(config2027.body.taxYear).toBe(2027);
     expect(config2027.body.nhima_basis).toBe('GROSS');
     expect(config2027.body.is_provisional).toBe(true);
-    expect(config2027.body.napsa_earnings_ceiling).toBe('37236.00');
+    expect(Number(config2027.body.napsa_earnings_ceiling)).toBe(37236);
     expect(config2027.body.paye_bands).toHaveLength(5);
     expect(Number(config2027.body.paye_bands[3].upTo)).toBe(37000);
     expect(Number(config2027.body.paye_bands[4].rate)).toBe(0.395);

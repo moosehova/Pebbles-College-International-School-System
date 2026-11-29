@@ -904,6 +904,9 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
     if (!p) return res.status(404).json({ error: 'Payslip not found' });
 
     const isDraftPayslip = p.run_status !== 'processed';
+    const isPaymentVoucher = ['CONTRACTOR', 'STIPEND'].includes(String(p.contract_type || 'PERMANENT').toUpperCase());
+    const isContractor = String(p.contract_type || '').toUpperCase() === 'CONTRACTOR';
+    const documentLabel = isPaymentVoucher ? 'PAYMENT VOUCHER' : 'PAYSLIP';
 
     // Fetch loan repayments from ledger for processed runs
     let liveLoanRepayments = [];
@@ -928,6 +931,10 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
              COALESCE(SUM(pi.paye_tax::NUMERIC),0)         as paye,
              COALESCE(SUM(pi.employer_sdl::NUMERIC),0)     as employer_sdl,
              COALESCE(SUM(pi.total_cost_to_company::NUMERIC),0) as cost_to_company,
+             COALESCE(SUM(pi.withholding_tax::NUMERIC),0) as withholding_tax,
+             COALESCE(SUM(pi.contract_fee_amount::NUMERIC),0) as contract_fees,
+             COALESCE(SUM(pi.contract_reimbursements::NUMERIC),0) as reimbursements,
+             COALESCE(SUM(pi.stipend_amount::NUMERIC),0) as stipends,
              COALESCE(SUM(pi.net_salary::NUMERIC),0)       as net
       FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id
       WHERE pi.staff_id=$1 AND pr.year=$2 AND pr.month<=$3
@@ -937,19 +944,27 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
     const monthName = new Date(p.year, p.month - 1, 1).toLocaleString('en-US', { month: 'long' });
     const fmt = (n) => parseFloat(n || 0).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    const payslipNo = `PAY-${p.year}-${String(p.month).padStart(2,'0')}-${p.id.replace(/-/g,'').slice(-8).toUpperCase()}`;
+    const payslipNo = `${isPaymentVoucher ? 'PV' : 'PAY'}-${p.year}-${String(p.month).padStart(2,'0')}-${p.id.replace(/-/g,'').slice(-8).toUpperCase()}`;
 
     let psQrPng = null;
     let sn = {};
     if (!isDraftPayslip) {
       const { issuance: psIssuance, token: psToken } = await getOrCreateIssuance(pool, {
         schoolId: req.user.school_id,
-        documentType: 'payslip',
+        documentType: isPaymentVoucher ? 'payment_voucher' : 'payslip',
         sourceId: p.id,
         documentNumber: payslipNo,
         issuedBy: req.user.id,
         snapshot: {
           staff_number: p.staff_number, month: p.month, year: p.year,
+          contract_type: p.contract_type,
+          salary_structure_code: p.salary_structure_code,
+          contract_fee_amount: p.contract_fee_amount,
+          contract_reimbursements: p.contract_reimbursements,
+          stipend_amount: p.stipend_amount,
+          wht_rate: p.wht_rate,
+          withholding_tax: p.withholding_tax,
+          contract_snapshot: p.contract_snapshot,
           basic_salary: p.basic_salary,
           housing_allowance: p.housing_allowance,
           transport_allowance: p.transport_allowance,
@@ -986,7 +1001,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
     }
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="payslip-${p.staff_number}-${monthName}-${p.year}.pdf"`);
+    res.setHeader('Content-Disposition', `inline; filename="${isPaymentVoucher ? 'payment-voucher' : 'payslip'}-${p.staff_number}-${monthName}-${p.year}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     registerFonts(doc);
@@ -1000,7 +1015,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       schoolName:    p.school_name,
       schoolAddress: p.school_address,
       schoolContact: [p.school_phone, p.school_email].filter(Boolean).join('  |  '),
-      docTitle: isDraftPayslip ? 'DRAFT PAYSLIP' : 'PAYSLIP',
+      docTitle: isDraftPayslip ? `DRAFT ${documentLabel}` : isPaymentVoucher ? 'PAYMENT VOUCHER / REMITTANCE ADVICE' : 'PAYSLIP',
       docRef:   payslipNo,
       isDraft:  isDraftPayslip,
     });
@@ -1012,17 +1027,17 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const metaLW   = metaR - marginX - 10;
       const metaRW   = pageW - marginX - metaR - 4;
       const rowPitch = 46;
-      drawLabelValue(doc, 'Employee Name',  `${p.first_name} ${p.last_name}`,         marginX, metaY,              metaLW);
-      drawLabelValue(doc, 'Payroll Period', `${monthName} ${p.year}`,                  metaR,   metaY,              metaRW);
-      drawLabelValue(doc, 'Staff Number',   p.staff_number || '—',                    marginX, metaY + rowPitch,   metaLW);
-      drawLabelValue(doc, 'Department',     sn.department ?? p.department ?? '—',     metaR,   metaY + rowPitch,   metaRW);
-      drawLabelValue(doc, 'Position',       sn.position   ?? p.position   ?? '—',     marginX, metaY + rowPitch*2, metaLW);
+      drawLabelValue(doc, isPaymentVoucher ? 'Payee / Supplier' : 'Employee Name', `${p.first_name} ${p.last_name}`, marginX, metaY, metaLW);
+      drawLabelValue(doc, 'Payment Period', `${monthName} ${p.year}`, metaR, metaY, metaRW);
+      drawLabelValue(doc, isPaymentVoucher ? 'Payee Reference' : 'Staff Number', p.staff_number || '—', marginX, metaY + rowPitch, metaLW);
+      drawLabelValue(doc, isPaymentVoucher ? 'Contract Type' : 'Department', isPaymentVoucher ? p.contract_type : (sn.department ?? p.department ?? '—'), metaR, metaY + rowPitch, metaRW);
+      drawLabelValue(doc, isPaymentVoucher ? 'Payment Description' : 'Position', isPaymentVoucher ? p.salary_structure_code : (sn.position ?? p.position ?? '—'), marginX, metaY + rowPitch*2, metaLW);
       drawLabelValue(doc, 'Payment Method', p.bank_name ? 'Bank Transfer' : '—',      metaR,   metaY + rowPitch*2, metaRW);
       doc.y = metaY + rowPitch * 3 + 8;
     }
 
     drawKeyFigureBox(doc, {
-      label:  'Net Pay',
+      label:  isPaymentVoucher ? 'Net Payable' : 'Net Pay',
       amount: sn.net_salary ?? p.net_salary,
       note:   isDraftPayslip ? 'Not yet approved — subject to change' : undefined,
     });
@@ -1038,37 +1053,51 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const transport      = parseFloat(sn.transport_allowance      ?? p.transport_allowance      ?? 0);
       const responsibility = parseFloat(sn.responsibility_allowance ?? p.responsibility_allowance ?? 0);
       const basicSalary    = sn.basic_salary ?? p.basic_salary;
-      const earningsItems  = [{ label: 'Basic salary', value: fmt(basicSalary) }];
-      if (housing > 0)        earningsItems.push({ label: 'Housing allowance',     value: fmt(housing) });
-      if (transport > 0)      earningsItems.push({ label: 'Transport allowance',   value: fmt(transport) });
-      if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
-      const variableEarningLines = [
-        ['Bonus', sn.bonus ?? p.bonus],
-        ['Overtime', sn.overtime ?? p.overtime],
-        ['Commission', sn.commission ?? p.commission],
-        ['Leave pay', sn.leave_pay ?? p.leave_pay],
-        ['Fees', sn.fees ?? p.fees],
-        ['Other taxable emoluments', sn.other_taxable_emoluments ?? p.other_taxable_emoluments],
-      ];
-      variableEarningLines.forEach(([label, amount]) => {
-        if (parseFloat(amount || 0) > 0) earningsItems.push({ label, value: fmt(amount) });
-      });
+      const contractFee = parseFloat(sn.contract_fee_amount ?? p.contract_fee_amount ?? 0);
+      const reimbursements = parseFloat(sn.contract_reimbursements ?? p.contract_reimbursements ?? 0);
+      const stipendAmount = parseFloat(sn.stipend_amount ?? p.stipend_amount ?? 0);
+      const earningsItems = isPaymentVoucher
+        ? isContractor
+          ? [
+              { label: 'Contract service fee', value: fmt(contractFee) },
+              ...(reimbursements > 0 ? [{ label: 'Agreed reimbursements', value: fmt(reimbursements) }] : []),
+            ]
+          : [{ label: 'Stipend amount', value: fmt(stipendAmount) }]
+        : [{ label: 'Basic salary', value: fmt(basicSalary) }];
+      if (!isPaymentVoucher) {
+        if (housing > 0) earningsItems.push({ label: 'Housing allowance', value: fmt(housing) });
+        if (transport > 0) earningsItems.push({ label: 'Transport allowance', value: fmt(transport) });
+        if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
+        const variableEarningLines = [
+          ['Bonus', sn.bonus ?? p.bonus],
+          ['Overtime', sn.overtime ?? p.overtime],
+          ['Commission', sn.commission ?? p.commission],
+          ['Leave pay', sn.leave_pay ?? p.leave_pay],
+          ['Fees', sn.fees ?? p.fees],
+          ['Other taxable emoluments', sn.other_taxable_emoluments ?? p.other_taxable_emoluments],
+        ];
+        variableEarningLines.forEach(([label, amount]) => {
+          if (parseFloat(amount || 0) > 0) earningsItems.push({ label, value: fmt(amount) });
+        });
+      }
 
       const napsaEmployee      = sn.napsa_employee    ?? p.napsa_employee;
       const payeTax            = sn.paye_tax          ?? p.paye_tax;
       const nhimaEmployee      = parseFloat(sn.nhima_employee   ?? p.nhima_employee   ?? 0);
+      const whtAmount          = parseFloat(sn.withholding_tax ?? p.withholding_tax ?? 0);
       const loanDeductionAmt   = parseFloat(sn.loan_deduction   ?? p.loan_deduction   ?? 0);
       const otherDeductionsAmt = parseFloat(sn.other_deductions ?? p.other_deductions ?? 0);
       const loanRepayments     = sn.loan_repayments ?? liveLoanRepayments;
 
       const totalDed = parseFloat(sn.total_employee_deductions ?? p.total_employee_deductions ?? (
         parseFloat(napsaEmployee||0) + nhimaEmployee + parseFloat(payeTax||0) +
-        loanDeductionAmt + otherDeductionsAmt
+        whtAmount + loanDeductionAmt + otherDeductionsAmt
       ));
 
-      const deductionItems = [{ label: 'NAPSA - employee', value: fmt(napsaEmployee) }];
-      if (nhimaEmployee > 0) deductionItems.push({ label: 'NHIMA - employee', value: fmt(nhimaEmployee) });
-      deductionItems.push({ label: 'PAYE', value: fmt(payeTax) });
+      const deductionItems = isPaymentVoucher ? [] : [{ label: 'NAPSA - employee', value: fmt(napsaEmployee) }];
+      if (!isPaymentVoucher && nhimaEmployee > 0) deductionItems.push({ label: 'NHIMA - employee', value: fmt(nhimaEmployee) });
+      if (!isPaymentVoucher) deductionItems.push({ label: 'PAYE', value: fmt(payeTax) });
+      if (whtAmount > 0) deductionItems.push({ label: 'Withholding tax', value: fmt(whtAmount) });
       if (loanDeductionAmt > 0) {
         if (!isDraftPayslip && loanRepayments && loanRepayments.length > 0) {
           loanRepayments.forEach(lr => {
@@ -1112,9 +1141,9 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       doc.y = Math.max(afterL, afterR) + 12;
     }
 
-    // Employer statutory costs are shown separately and never reduce employee net pay.
-    if (doc.y > doc.page.height - 125) doc.addPage();
-    {
+    // Employer statutory costs belong to employee payslips, not contractor/stipend vouchers.
+    if (!isPaymentVoucher && doc.y > doc.page.height - 125) doc.addPage();
+    if (!isPaymentVoucher) {
       const employerNapsa = parseFloat(sn.napsa_employer ?? p.napsa_employer ?? 0);
       const employerNhima = parseFloat(sn.nhima_employer ?? p.nhima_employer ?? 0);
       const employerSdl = parseFloat(sn.employer_sdl ?? p.employer_sdl ?? 0);
@@ -1243,14 +1272,14 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
 
     drawFooter(doc, {
       schoolName: p.school_name,
-      docLabel:   isDraftPayslip ? 'DRAFT PAYSLIP' : 'CONFIDENTIAL PAYSLIP',
-      tagLine:    `System-generated payslip — no signature required · Generated ${fmtDate(new Date())}`,
+      docLabel:   isDraftPayslip ? `DRAFT ${documentLabel}` : isPaymentVoucher ? 'PAYMENT VOUCHER / REMITTANCE ADVICE' : 'CONFIDENTIAL PAYSLIP',
+      tagLine:    `System-generated ${isPaymentVoucher ? 'payment voucher' : 'payslip'} · Generated ${fmtDate(new Date())}`,
     });
 
     doc.end();
   } catch (err) {
     if (err.code === 'ISSUANCE_NOT_ACTIVE') {
-      return res.status(410).json({ error: `Payslip has been ${err.issuanceStatus} and cannot be downloaded.` });
+      return res.status(410).json({ error: `This document has been ${err.issuanceStatus} and cannot be downloaded.` });
     }
     console.error(err);
     res.status(500).json({ error: 'Server error' });

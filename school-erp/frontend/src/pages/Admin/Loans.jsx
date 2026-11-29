@@ -36,10 +36,11 @@ const fmtK = (n) =>
 function Modal({ title, onClose, children }) {
   return (
     <div
+      className="loans-modal-overlay"
       style={{ position:'fixed', inset:0, zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center', background:'rgba(0,0,0,.4)' }}
       onClick={e => e.target === e.currentTarget && onClose()}
     >
-      <div style={{ background:'var(--card)', borderRadius:12, width:'100%', maxWidth:520, margin:'0 16px', boxShadow:'0 20px 60px rgba(0,0,0,.25)', maxHeight:'90vh', display:'flex', flexDirection:'column' }}>
+      <div className="loans-modal-card" style={{ background:'var(--card)', borderRadius:12, width:'100%', maxWidth:520, margin:'0 16px', boxShadow:'0 20px 60px rgba(0,0,0,.25)', maxHeight:'90vh', display:'flex', flexDirection:'column' }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'14px 20px', borderBottom:'1px solid var(--border)', flexShrink:0 }}>
           <h2 style={{ fontWeight:600, fontSize:14, color:'var(--ink)', margin:0 }}>{title}</h2>
           <button className="btn btn-ghost btn-sm btn-icon" onClick={onClose}><X size={16} /></button>

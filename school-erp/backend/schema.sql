@@ -562,6 +562,40 @@ CREATE TABLE payroll_variable_earnings (
 CREATE INDEX idx_payroll_variable_earnings_period
   ON payroll_variable_earnings (school_id, year, month);
 
+
+CREATE TABLE payroll_custom_deductions (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  month SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
+  year SMALLINT NOT NULL CHECK (year BETWEEN 2000 AND 2200),
+  amount DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (amount >= 0),
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_payroll_custom_deductions_period UNIQUE (school_id, staff_id, month, year)
+);
+
+CREATE INDEX idx_payroll_custom_deductions_period
+  ON payroll_custom_deductions (school_id, year, month);
+
+CREATE TABLE payroll_custom_deductions_audit (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+  staff_id UUID NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  month SMALLINT NOT NULL CHECK (month BETWEEN 1 AND 12),
+  year SMALLINT NOT NULL CHECK (year BETWEEN 2000 AND 2200),
+  previous_amount DECIMAL(12,2),
+  new_amount DECIMAL(12,2) NOT NULL CHECK (new_amount >= 0),
+  reason TEXT NOT NULL,
+  changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_payroll_custom_deductions_audit_period
+  ON payroll_custom_deductions_audit (school_id, staff_id, year, month, changed_at DESC);
+
 CREATE TABLE payroll_variable_earnings_audit (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   school_id UUID NOT NULL REFERENCES schools(id) ON DELETE CASCADE,

@@ -62,13 +62,15 @@ describe('ResendVerification — API interaction', () => {
     ))
   })
 
-  it('shows success state after sending', async () => {
+  it('shows a neutral request state without claiming an email was sent', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({ data: {} })
     render(<Setup />)
     await user.type(screen.getByLabelText(/email address/i), 'mum@test.com')
     await user.click(screen.getByRole('button', { name: /send verification link/i }))
-    expect(await screen.findByText(/verification email sent/i)).toBeInTheDocument()
+    expect(await screen.findByText(/request received/i)).toBeInTheDocument()
+    expect(screen.getByText(/a fresh link may be sent/i)).toBeInTheDocument()
+    expect(screen.queryByText(/verification email sent/i)).not.toBeInTheDocument()
   })
 
   it('shows generic error on server failure', async () => {

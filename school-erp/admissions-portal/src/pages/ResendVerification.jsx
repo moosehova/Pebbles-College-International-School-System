@@ -34,10 +34,13 @@ export default function ResendVerification() {
       <div className="state-page">
         <div className="state-card">
           <div className="state-icon success">✉️</div>
-          <h2>Verification email sent</h2>
+          <h2>Request received</h2>
           <p>
-            If <strong>{email}</strong> is registered and pending verification,
-            a new link has been sent. Check your inbox and spam folder.
+            If <strong>{email}</strong> belongs to a parent account awaiting verification,
+            a fresh link may be sent or an existing link may still be active. Check your
+            inbox and spam folder. If no link arrives, make sure you used the same address
+            as your parent registration. Staff and student accounts cannot use parent
+            email verification.
           </p>
           <Link to="/login" className="btn btn-primary">Back to login</Link>
         </div>

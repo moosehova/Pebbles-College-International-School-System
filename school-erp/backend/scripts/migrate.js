@@ -582,6 +582,82 @@ async function runPatches(client) {
     CREATE INDEX IF NOT EXISTS idx_document_issuances_token ON document_issuances(token);
   `);
 
+
+  // Correct legacy first-contract backfills that used the migration date instead
+  // of the employee's original hire date. Restrict this to the employee's only
+  // contract row, when effective_from equals its insertion date. Never rewrite
+  // contract history where another version exists or where an approved payroll
+  // period would be affected. Keep an audit entry for every repair.
+  const initialContractRepairs = await client.query(`
+    WITH candidates AS (
+      SELECT
+        sc.id,
+        sc.school_id,
+        sc.staff_id,
+        sc.created_by,
+        to_jsonb(sc) AS previous_contract,
+        to_jsonb(sc) || jsonb_build_object('effective_from', s.employment_date) AS corrected_contract
+      FROM staff_contracts sc
+      JOIN staff s ON s.id=sc.staff_id AND s.school_id=sc.school_id
+      WHERE sc.is_current=true
+        AND s.employment_date IS NOT NULL
+        AND sc.effective_from=sc.created_at::date
+        AND sc.effective_from<>s.employment_date
+        AND (
+          SELECT COUNT(*)
+          FROM staff_contracts history
+          WHERE history.school_id=sc.school_id AND history.staff_id=sc.staff_id
+        )=1
+        AND NOT EXISTS (
+          SELECT 1
+          FROM payroll_runs pr
+          WHERE pr.school_id=sc.school_id
+            AND pr.status IN ('processed','paid')
+            AND make_date(pr.year,pr.month,1) >= date_trunc('month',s.employment_date)::date
+            AND make_date(pr.year,pr.month,1) < date_trunc('month',sc.effective_from)::date
+        )
+    )
+    INSERT INTO staff_contract_audit
+      (school_id, staff_id, staff_contract_id, previous_contract, new_contract, reason, changed_by)
+    SELECT
+      school_id,
+      staff_id,
+      id,
+      previous_contract,
+      corrected_contract,
+      'Data repair: initial contract effective date aligned with the original employment date to correct payroll proration.',
+      created_by
+    FROM candidates
+  `);
+
+  const repairedContractDates = await client.query(`
+    UPDATE staff_contracts sc
+    SET effective_from=s.employment_date, updated_at=NOW()
+    FROM staff s
+    WHERE s.id=sc.staff_id
+      AND s.school_id=sc.school_id
+      AND sc.is_current=true
+      AND s.employment_date IS NOT NULL
+      AND sc.effective_from=sc.created_at::date
+      AND sc.effective_from<>s.employment_date
+      AND (
+        SELECT COUNT(*)
+        FROM staff_contracts history
+        WHERE history.school_id=sc.school_id AND history.staff_id=sc.staff_id
+      )=1
+      AND NOT EXISTS (
+        SELECT 1
+        FROM payroll_runs pr
+        WHERE pr.school_id=sc.school_id
+          AND pr.status IN ('processed','paid')
+          AND make_date(pr.year,pr.month,1) >= date_trunc('month',s.employment_date)::date
+          AND make_date(pr.year,pr.month,1) < date_trunc('month',sc.effective_from)::date
+      )
+  `);
+  if (repairedContractDates.rowCount) {
+    console.log(`[migrate] Repaired ${repairedContractDates.rowCount} initial staff contract date(s) using original employment dates.`);
+  }
+
   console.log('[migrate] Patches applied.');
 }
 

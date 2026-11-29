@@ -77,7 +77,18 @@ function calculateStaffPayrollProration(staff, year, month) {
   );
 }
 
-function effectiveEmploymentStatus(staff, today = new Date()) {
+function schoolToday() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Lusaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return values.year + '-' + values.month + '-' + values.day;
+}
+
+function effectiveEmploymentStatus(staff, today = schoolToday()) {
   const currentDate = parseDateOnly(today, new Date());
   const lastDay = parseDateOnly(staff?.last_working_date, null);
   const startDay = parseDateOnly(staff?.employment_date, null);
@@ -93,4 +104,5 @@ module.exports = {
   calculateEmploymentProration,
   calculateStaffPayrollProration,
   effectiveEmploymentStatus,
+  schoolToday,
 };

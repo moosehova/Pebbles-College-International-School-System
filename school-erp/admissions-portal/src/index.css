@@ -2710,3 +2710,30 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   }
   .auth-brand-copy h2 { text-shadow: 0 2px 18px rgba(0,0,0,.2); }
 }
+
+
+/* Clear route for staff who arrive at the parent-only admissions sign-in. */
+.alert-role-mismatch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.alert-staff-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0.55rem 0.9rem;
+  border-radius: 8px;
+  background: #092b59;
+  color: #fff !important;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.alert-staff-link:hover { background: #123c73; }
+.alert-staff-link:focus-visible {
+  outline: 3px solid rgba(9,43,89,.25);
+  outline-offset: 2px;
+}

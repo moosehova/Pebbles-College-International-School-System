@@ -158,14 +158,39 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
 
     const staffIds = normalised.map(entry => entry.staff_id);
     if (staffIds.length) {
-      const staffRes = await client.query(
-        'SELECT id FROM staff WHERE school_id=$1 AND is_active=true AND id=ANY($2::uuid[]) FOR UPDATE',
-        [req.user.school_id, staffIds]
-      );
+      const staffRes = await client.query(`
+        SELECT id,
+               COALESCE(basic_salary, 0)::NUMERIC AS basic_salary,
+               COALESCE(housing_allowance, 0)::NUMERIC AS housing_allowance,
+               COALESCE(transport_allowance, 0)::NUMERIC AS transport_allowance,
+               COALESCE(responsibility_allowance, 0)::NUMERIC AS responsibility_allowance
+        FROM staff
+        WHERE school_id=$1 AND is_active=true AND id=ANY($2::uuid[])
+        FOR UPDATE
+      `, [req.user.school_id, staffIds]);
       if (staffRes.rows.length !== staffIds.length) {
         await client.query('ROLLBACK');
         transactionStarted = false;
         return res.status(400).json({ error: 'One or more employees are not active in this school.' });
+      }
+
+      const entryByStaff = new Map(normalised.map(entry => [entry.staff_id, entry]));
+      for (const staff of staffRes.rows) {
+        const entry = entryByStaff.get(staff.id);
+        const fixedGross = Number(staff.basic_salary) +
+          Number(staff.housing_allowance) +
+          Number(staff.transport_allowance) +
+          Number(staff.responsibility_allowance);
+        const variableGross = VARIABLE_EARNING_FIELDS.reduce((sum, field) => sum + entry[field], 0);
+        const totalGross = Number((fixedGross + variableGross).toFixed(2));
+        // payroll_items.gross_salary is DECIMAL(10,2), whose maximum is K99,999,999.99.
+        if (!Number.isFinite(totalGross) || totalGross > 99999999.99) {
+          await client.query('ROLLBACK');
+          transactionStarted = false;
+          return res.status(400).json({
+            error: `Total gross emoluments exceed the supported amount for staff ${staff.id}.`,
+          });
+        }
       }
     }
 
@@ -189,10 +214,16 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
         other_taxable_emoluments: entry.other_taxable_emoluments,
         notes: entry.notes || null,
       };
-      const changed = !previous || VARIABLE_EARNING_FIELDS.some(field =>
-        Number(previous[field] || 0) !== nextValues[field]
-      ) || (previous.notes || '') !== (nextValues.notes || '');
+      const hasAnyEarnings = VARIABLE_EARNING_FIELDS.some(field => nextValues[field] > 0);
+      const hasNotes = Boolean(nextValues.notes);
+      const changed = previous
+        ? VARIABLE_EARNING_FIELDS.some(field =>
+            Number(previous[field] || 0) !== nextValues[field]
+          ) || (previous.notes || '') !== (nextValues.notes || '')
+        : hasAnyEarnings || hasNotes;
 
+      // A first-time all-zero row is already the default. Do not create noisy
+      // empty records or audit events for staff with no variable earnings.
       if (changed) {
         await client.query(`
           INSERT INTO payroll_variable_earnings

@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Inbox, MessageCircle, Mail, RefreshCw, Send, CheckCircle2, Clock3, UserRound, Phone, ChevronRight, ArrowLeft } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Inbox, MessageCircle, Mail, RefreshCw, Send, CheckCircle2, Clock3,
+  UserRound, Phone, ChevronRight, ArrowLeft, Paperclip, FileText, Download,
+  X, Image as ImageIcon
+} from 'lucide-react'
 import api from '../../utils/api'
 
 const STATUS_LABEL = { new: 'New', in_progress: 'In progress', resolved: 'Resolved' }
-const timeLabel = value => value ? new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+const timeLabel = value => value ? new Date(value).toLocaleString('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+}) : ''
+const MAX_CHAT_FILE_SIZE = 8 * 1024 * 1024
+const CHAT_FILE_ACCEPT = '.jpg,.jpeg,.png,.webp,.gif,.pdf,image/jpeg,image/png,image/webp,image/gif,application/pdf'
 
 export default function WebsiteInbox() {
   const [tab, setTab] = useState('enquiries')
@@ -12,21 +20,26 @@ export default function WebsiteInbox() {
   const [selected, setSelected] = useState(null)
   const [messages, setMessages] = useState([])
   const [reply, setReply] = useState('')
+  const [pendingFile, setPendingFile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const fileInputRef = useRef(null)
+  const messageEndRef = useRef(null)
 
-  const load = useCallback(async () => {
-    setError('')
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setError('')
     try {
+      const noCache = { params: { _ts: Date.now() }, headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } }
       const [e, c] = await Promise.all([
-        api.get('/website-inbox/enquiries'),
-        api.get('/website-inbox/chats'),
+        api.get('/website-inbox/enquiries', noCache),
+        api.get('/website-inbox/chats', noCache),
       ])
       setEnquiries(e.data)
       setChats(c.data)
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not load the website inbox.')
+      if (!quiet) setError(err.response?.data?.error || 'Could not load the website inbox.')
     } finally {
       setLoading(false)
     }
@@ -34,7 +47,7 @@ export default function WebsiteInbox() {
 
   useEffect(() => {
     load()
-    const timer = window.setInterval(load, 20000)
+    const timer = window.setInterval(() => load(true), 10000)
     return () => window.clearInterval(timer)
   }, [load])
 
@@ -42,39 +55,67 @@ export default function WebsiteInbox() {
     setSelected(null)
     setMessages([])
     setReply('')
+    setPendingFile(null)
+    setError('')
   }, [tab])
+
+  useEffect(() => {
+    const focused = tab === 'chats' && !!selected
+    document.body.classList.toggle('website-inbox-chat-focused', focused)
+    return () => document.body.classList.remove('website-inbox-chat-focused')
+  }, [tab, selected?.id])
+
+  const refreshThread = useCallback(async (chatId, quiet = true) => {
+    try {
+      const { data } = await api.get(
+        '/website-inbox/chats/' + chatId + '/messages',
+        { params: { _ts: Date.now() }, headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } }
+      )
+      setMessages(data.messages || [])
+      if (data.messages?.length) setNotice('')
+    } catch (err) {
+      if (!quiet) setError(err.response?.data?.error || 'Could not refresh this conversation.')
+    }
+  }, [])
 
   useEffect(() => {
     if (tab !== 'chats' || !selected?.id || selected.status === 'closed') return undefined
     let cancelled = false
-    const refreshThread = async () => {
-      try {
-        const { data } = await api.get('/website-inbox/chats/' + selected.id + '/messages')
-        if (!cancelled) setMessages(data.messages || [])
-      } catch (err) {
-        if (!cancelled) setError(err.response?.data?.error || 'Could not refresh the live chat.')
-      }
+    let running = false
+    const tick = async () => {
+      if (cancelled || running || document.visibilityState === 'hidden') return
+      running = true
+      await refreshThread(selected.id, true)
+      if (!cancelled) await load(true)
+      running = false
     }
-    const timer = window.setInterval(refreshThread, 5000)
+    tick()
+    const timer = window.setInterval(tick, 2500)
+    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
+      running = false
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [tab, selected?.id, selected?.status])
+  }, [tab, selected?.id, selected?.status, refreshThread, load])
+
+  useEffect(() => {
+    messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages.length])
 
   const openChat = useCallback(async chat => {
     setSelected(chat)
     setReply('')
-    try {
-      const { data } = await api.get('/website-inbox/chats/' + chat.id + '/messages')
-      setMessages(data.messages || [])
-      await load()
-    } catch (err) {
-      setError(err.response?.data?.error || 'Could not open this conversation.')
-    }
-  }, [load])
+    setPendingFile(null)
+    setError('')
+    setMessages([])
+    await refreshThread(chat.id, false)
+    await load(true)
+  }, [refreshThread, load])
 
-  const updateEnquiry = async (status) => {
+  const updateEnquiry = async status => {
     if (!selected) return
     try {
       await api.patch('/website-inbox/enquiries/' + selected.id, { status })
@@ -85,19 +126,71 @@ export default function WebsiteInbox() {
     }
   }
 
+  const selectFile = file => {
+    if (!file) return
+    if (file.size > MAX_CHAT_FILE_SIZE) {
+      setError('Files must be 8 MB or smaller.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf']
+    if (!allowed.includes(file.type)) {
+      setError('Please choose a JPG, PNG, WEBP, GIF or PDF file.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    setError('')
+    setPendingFile(file)
+  }
+
   const sendReply = async event => {
     event.preventDefault()
-    if (!selected || !reply.trim()) return
+    if (!selected || (!reply.trim() && !pendingFile) || sending || selected.status === 'closed') return
     setSending(true)
+    setError('')
+    setNotice('')
     try {
-      const { data } = await api.post('/website-inbox/chats/' + selected.id + '/replies', { body: reply.trim() })
-      setMessages(current => [...current, data])
+      if (pendingFile) {
+        const form = new FormData()
+        if (reply.trim()) form.append('body', reply.trim())
+        form.append('file', pendingFile)
+        await api.post('/website-inbox/chats/' + selected.id + '/attachments', form, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        })
+      } else {
+        await api.post('/website-inbox/chats/' + selected.id + '/replies', { body: reply.trim() })
+      }
       setReply('')
-      await load()
+      setPendingFile(null)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      await refreshThread(selected.id, false)
+      await load(true)
+      setNotice('Message sent.')
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not send your reply.')
+      setError(err.response?.data?.error || 'Could not send your message.')
     } finally {
       setSending(false)
+    }
+  }
+
+  const downloadAttachment = async message => {
+    if (!message.attachment_url) return
+    try {
+      const { data } = await api.get(message.attachment_url, {
+        responseType: 'blob',
+        params: { _ts: Date.now() },
+        headers: { 'Cache-Control': 'no-cache' }
+      })
+      const url = URL.createObjectURL(data)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = message.attachment_name || 'chat-attachment'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not download this attachment.')
     }
   }
 
@@ -106,7 +199,7 @@ export default function WebsiteInbox() {
     try {
       await api.patch('/website-inbox/chats/' + selected.id + '/status', { status })
       setSelected({ ...selected, status })
-      await load()
+      await load(true)
     } catch (err) {
       setError(err.response?.data?.error || 'Could not update chat status.')
     }
@@ -118,15 +211,16 @@ export default function WebsiteInbox() {
   const subtitle = tab === 'enquiries'
     ? 'Messages submitted through the public Pebbles College website.'
     : 'Conversations started by visitors on the public website.'
+  const focusedChat = tab === 'chats' && !!selected
 
   return (
-    <div className="page">
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+    <div className={`page website-inbox-page${focusedChat ? ' has-selected-chat' : ''}`}>
+      <div className="page-header website-inbox-page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
         <div>
           <h1 className="page-title">Website Inbox</h1>
           <p className="page-subtitle">Manage enquiries and live conversations from pebbleseducation.com.au</p>
         </div>
-        <button className="btn btn-secondary" onClick={load}><RefreshCw size={15}/> Refresh</button>
+        <button className="btn btn-secondary" onClick={() => load()}><RefreshCw size={15}/> Refresh</button>
       </div>
 
       <div className="website-inbox-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 12, marginBottom: 18 }}>
@@ -144,15 +238,16 @@ export default function WebsiteInbox() {
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+      <div className="website-inbox-tabs" style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
         <button className={'btn ' + (tab === 'enquiries' ? 'btn-primary' : 'btn-secondary')} onClick={() => setTab('enquiries')}><Mail size={15}/> Enquiries ({enquiries.length})</button>
         <button className={'btn ' + (tab === 'chats' ? 'btn-primary' : 'btn-secondary')} onClick={() => setTab('chats')}><MessageCircle size={15}/> Live chat ({chats.length})</button>
       </div>
 
-      {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}
+      {error && <div className="alert alert-error website-inbox-alert" style={{ marginBottom: 14 }}>{error}</div>}
+      {notice && <div className="alert alert-success website-inbox-alert" style={{ marginBottom: 14 }}>{notice}</div>}
 
       <div className="website-inbox-layout" style={{ display: 'grid', gridTemplateColumns: selected ? 'minmax(270px,340px) minmax(0,1fr)' : 'minmax(0,1fr)', gap: 14, alignItems: 'start' }}>
-        <section className={`website-inbox-list card ${selected ? 'mobile-list-hidden' : ''}`} style={{ padding: 0, overflow: 'hidden' }}>
+        <section className={`website-inbox-list card${selected ? ' mobile-list-hidden' : ''}`} style={{ padding: 0, overflow: 'hidden' }}>
           <div style={{ padding: '15px 17px', borderBottom: '1px solid var(--border)' }}>
             <div style={{ fontWeight: 750 }}>{title}</div>
             <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>{subtitle}</div>
@@ -161,7 +256,7 @@ export default function WebsiteInbox() {
             : list.length === 0 ? <div style={{ padding: 32, textAlign: 'center', color: 'var(--muted)' }}>
                 <Inbox size={25} style={{ margin: '0 auto 8px' }}/><div>No {tab === 'enquiries' ? 'website enquiries' : 'live chats'} yet.</div>
               </div>
-            : <div style={{ maxHeight: 'calc(100vh - 340px)', overflow: 'auto' }}>
+            : <div className="website-inbox-list-scroll" style={{ maxHeight: 'calc(100vh - 340px)', overflow: 'auto' }}>
               {list.map(item => {
                 const active = selected?.id === item.id
                 const name = tab === 'enquiries' ? item.full_name : item.visitor_name
@@ -173,7 +268,7 @@ export default function WebsiteInbox() {
                     <span style={{ color: 'var(--muted)', fontSize: 10, whiteSpace: 'nowrap' }}>{timeLabel(tab === 'enquiries' ? item.created_at : item.last_message_at)}</span>
                   </div>
                   <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 3 }}>{tab === 'enquiries' ? item.topic : item.visitor_email}</div>
-                  <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preview}</div>
+                  <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preview || (tab === 'chats' ? 'Attachment' : '')}</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 7 }}>
                     <span className="badge">{tab === 'enquiries' ? (STATUS_LABEL[item.status] || item.status) : item.status}</span>
                     {tab === 'chats' && Number(item.unread) > 0 && <span className="badge badge-blue">{item.unread} new</span>}
@@ -208,24 +303,54 @@ export default function WebsiteInbox() {
         )}
 
         {selected && tab === 'chats' && (
-          <section className="website-inbox-detail website-inbox-chat-detail card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 520 }}>
-            <div style={{ padding: 16, borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-              <div><button className="website-inbox-mobile-back btn btn-ghost" onClick={() => setSelected(null)}><ArrowLeft size={15}/> Back to inbox</button><strong>{selected.visitor_name}</strong><div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 3 }}>{selected.visitor_email}</div></div>
-              <div style={{ display: 'flex', gap: 7 }}>
+          <section className="website-inbox-detail website-inbox-chat-detail card">
+            <div className="website-inbox-chat-header">
+              <div className="website-inbox-chat-identity">
+                <button className="website-inbox-mobile-back btn btn-ghost" onClick={() => setSelected(null)}><ArrowLeft size={15}/> Back to inbox</button>
+                <strong>{selected.visitor_name}</strong>
+                <span>{selected.visitor_email}</span>
+              </div>
+              <div className="website-inbox-chat-actions">
                 <button className="btn btn-secondary" onClick={() => setChatStatus(selected.status === 'open' ? 'closed' : 'open')}>{selected.status === 'open' ? 'Close chat' : 'Reopen chat'}</button>
-                <button className="btn btn-ghost" onClick={() => setSelected(null)}>×</button>
+                <button className="btn btn-ghost website-inbox-close-chat" onClick={() => setSelected(null)} aria-label="Close conversation view"><X size={17}/></button>
               </div>
             </div>
-            <div className="website-inbox-chat-messages" style={{ flex: 1, overflowY: 'auto', padding: 18, display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 'calc(100vh - 430px)' }}>
-              {messages.map(message => <div key={message.id} style={{ alignSelf: message.sender_type === 'staff' ? 'flex-end' : 'flex-start', maxWidth: '82%' }}>
-                <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 4 }}>{message.sender_name} · {timeLabel(message.created_at)}</div>
-                <div style={{ padding: '10px 13px', borderRadius: 12, background: message.sender_type === 'staff' ? 'var(--accent)' : 'var(--surface-2)', color: message.sender_type === 'staff' ? '#fff' : 'var(--ink)', whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.5 }}>{message.body}</div>
-              </div>)}
+            <div className="website-inbox-chat-messages" aria-live="polite">
+              {messages.map(message => (
+                <div key={message.id} className={'website-inbox-message ' + (message.sender_type === 'staff' ? 'from-staff' : 'from-visitor')}>
+                  <div className="website-inbox-message-meta">{message.sender_name} · {timeLabel(message.created_at)}</div>
+                  {message.body && <div className="website-inbox-message-body">{message.body}</div>}
+                  {message.attachment_url && (
+                    <button type="button" className="website-inbox-attachment" onClick={() => downloadAttachment(message)}>
+                      <FileText size={18}/>
+                      <span><strong>{message.attachment_name || 'Attachment'}</strong><small>{message.attachment_type || 'File'}{message.attachment_size ? ' · ' + (message.attachment_size / 1024 / 1024).toFixed(1) + ' MB' : ''}</small></span>
+                      <Download size={16}/>
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div ref={messageEndRef}/>
             </div>
-            <form className="website-inbox-chat-form" onSubmit={sendReply} style={{ display: 'flex', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
-              <textarea value={reply} onChange={e => setReply(e.target.value)} rows={2} placeholder={selected.status === 'closed' ? 'Reopen this chat to reply.' : 'Write a reply…'} disabled={selected.status === 'closed'} style={{ flex: 1, resize: 'vertical', border: '1px solid var(--border)', borderRadius: 8, padding: 10, background: 'var(--surface)', color: 'var(--ink)' }}/>
-              <button className="btn btn-primary" type="submit" disabled={sending || selected.status === 'closed' || !reply.trim()}><Send size={14}/>{sending ? 'Sending…' : 'Send'}</button>
-            </form>
+            {selected.status !== 'closed' ? (
+              <form className="website-inbox-chat-form" onSubmit={sendReply}>
+                {pendingFile && (
+                  <div className="website-inbox-pending-file">
+                    <Paperclip size={15}/>
+                    <span>{pendingFile.name}</span>
+                    <button type="button" onClick={() => { setPendingFile(null); if (fileInputRef.current) fileInputRef.current.value = '' }} aria-label="Remove attachment"><X size={15}/></button>
+                  </div>
+                )}
+                <div className="website-inbox-compose-row">
+                  <input ref={fileInputRef} type="file" accept={CHAT_FILE_ACCEPT} hidden onChange={e => selectFile(e.target.files?.[0])}/>
+                  <button type="button" className="website-inbox-attach-button" onClick={() => fileInputRef.current?.click()} disabled={sending} aria-label="Attach file"><Paperclip size={20}/></button>
+                  <textarea value={reply} onChange={e => setReply(e.target.value)} rows={2} placeholder="Write a reply…" disabled={sending}/>
+                  <button className="btn btn-primary website-inbox-send-button" type="submit" disabled={sending || (!reply.trim() && !pendingFile)}>{sending ? 'Sending…' : <><Send size={16}/><span>Send</span></>}</button>
+                </div>
+                <div className="website-inbox-upload-help">Attach JPG, PNG, WEBP, GIF or PDF · Maximum 8 MB</div>
+              </form>
+            ) : (
+              <div className="website-inbox-closed-notice">This conversation is closed. Reopen it to reply or attach a file.</div>
+            )}
           </section>
         )}
       </div>

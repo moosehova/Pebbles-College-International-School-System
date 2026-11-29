@@ -232,6 +232,7 @@ export default function ChatWidget() {
       {/* FAB — hidden on mobile when panel is open (panel fills screen) */}
       {(!isMobile || !open) && (
         <button
+          className="staff-chat-fab"
           onClick={() => { setOpen(o => !o); if (!open) { setView('list'); setSearch('') } }}
           style={{
             position: 'fixed',

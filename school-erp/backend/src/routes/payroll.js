@@ -18,6 +18,8 @@ const {
 const MONTH_NAMES = ['January','February','March','April','May','June',
                      'July','August','September','October','November','December'];
 
+const isTrueFlag = value => value === true || value === 'true';
+
 // ── Statutory config ──────────────────────────────────────────────────────────
 
 router.get('/statutory-config', requirePermission('payroll.view'), async (req, res) => {
@@ -981,7 +983,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       total_employer_statutory: items.reduce((s,i)=>s+parseFloat(i.total_employer_statutory||0),0).toFixed(2),
       total_cost_to_company: items.reduce((s,i)=>s+parseFloat(i.total_cost_to_company||0),0).toFixed(2),
       total_net:          items.reduce((s,i)=>s+parseFloat(i.net_salary),0).toFixed(2),
-      insufficient_count: items.filter(i=>i.insufficient_pay).length,
+      insufficient_count: items.filter(i=>isTrueFlag(i.insufficient_pay)).length,
     };
     logAudit(req, {
       action: 'generate', entityType: 'payroll_run', entityId: run.id,
@@ -1327,7 +1329,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           doc.y += 16;
         });
 
-        if (p.insufficient_pay) {
+        if (isTrueFlag(p.insufficient_pay)) {
           doc.font(FONT_REG).fontSize(8).fillColor(BRAND.amber)
             .text('Insufficient net pay to cover full loan installment — flagged for accounts review.',
                   marginX, doc.y, { width: contentW });

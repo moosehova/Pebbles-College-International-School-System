@@ -567,6 +567,7 @@ CREATE TABLE payroll_items (
   total_employer_statutory DECIMAL(10,2) NOT NULL DEFAULT 0,
   total_cost_to_company DECIMAL(12,2) NOT NULL DEFAULT 0,
   other_deductions DECIMAL(10,2) DEFAULT 0,
+  insufficient_pay BOOLEAN NOT NULL DEFAULT FALSE,
   net_salary DECIMAL(10,2) NOT NULL,
   status VARCHAR(20) DEFAULT 'pending'
 );

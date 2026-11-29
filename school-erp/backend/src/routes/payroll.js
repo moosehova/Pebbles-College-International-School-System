@@ -2117,7 +2117,7 @@ router.put('/staff/:staffId/overrides', requirePermission('payroll.manage'), asy
       'SELECT id, contract_type FROM staff_contracts WHERE staff_id=$1 AND school_id=$2 AND is_current=true FOR UPDATE',
       [staffId, req.user.school_id]
     );
-    if (currentContractRes.rows[0]?.contract_type === 'CONTRACTOR') {
+    if (['CONTRACTOR', 'STIPEND'].includes(currentContractRes.rows[0]?.contract_type)) {
       await client.query('ROLLBACK');
       transactionStarted = false;
       return res.status(409).json({

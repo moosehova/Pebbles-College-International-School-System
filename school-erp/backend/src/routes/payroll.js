@@ -200,6 +200,7 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
       SELECT
         s.id AS staff_id, s.staff_number, s.first_name, s.last_name, s.position,
         s.employment_date, s.last_working_date, s.contract_end_date, s.employment_status,
+        sc.effective_from AS contract_effective_from, sc.effective_to AS contract_effective_to,
         COALESCE(s.basic_salary, 0) AS basic_salary,
         COALESCE(s.housing_allowance, 0) AS housing_allowance,
         COALESCE(s.transport_allowance, 0) AS transport_allowance,

@@ -60,6 +60,16 @@ function normalizeStaffPaymentDetails(body = {}, defaultMethod = 'BANK') {
   };
 }
 
+function stripStaffPayoutDetails(staff) {
+  if (!staff) return staff;
+  const {
+    bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code,
+    payment_method, mobile_money_provider, mobile_money_provider_other, mobile_money_number,
+    ...safeStaff
+  } = staff;
+  return safeStaff;
+}
+
 router.get('/', async (req, res) => {
   try {
     const { search, department } = req.query;
@@ -69,7 +79,7 @@ router.get('/', async (req, res) => {
     if (department) { params.push(department); query += ` AND s.department=$${params.length}`; }
     query += ' ORDER BY s.last_name';
     const result = await pool.query(query, params);
-    res.json(result.rows);
+    res.json(result.rows.map(stripStaffPayoutDetails));
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 
@@ -77,7 +87,7 @@ router.get('/:id', async (req, res) => {
   try {
     const result = await pool.query(`SELECT s.*, u.email FROM staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.school_id=$2`, [req.params.id, req.user.school_id]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
-    res.json(result.rows[0]);
+    res.json(stripStaffPayoutDetails(result.rows[0]));
   } catch (err) { res.status(500).json({ error: 'Server error' }); }
 });
 

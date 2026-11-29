@@ -257,8 +257,12 @@ export default function StaffProfile() {
       lunch_allowance: s.lunch_allowance || '', children_bus_care_allowance: s.children_bus_care_allowance || '',
       gratuity_opening_balance: s.gratuity_opening_balance || '',
       nrc_number: s.nrc_number || '', ssn_number: s.ssn_number || '', nhima_number: s.nhima_number || '', tpin: s.tpin || '',
+      payment_method: s.payment_method || 'BANK',
       bank_name: s.bank_name || '', bank_account: s.bank_account || '', bank_branch: s.bank_branch || '',
       bank_branch_code: s.bank_branch_code || '', bank_sort_code: s.bank_sort_code || '',
+      mobile_money_provider: s.mobile_money_provider || 'AIRTEL_MONEY',
+      mobile_money_provider_other: s.mobile_money_provider_other || '',
+      mobile_money_number: s.mobile_money_number || '',
       is_active: s.is_active, photo_url: s.photo_url || '',
     })
     setShowEdit(true)
@@ -440,14 +444,51 @@ export default function StaffProfile() {
                 <div />
               </div>
               <div className="form-row">
-                <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={editForm.bank_name} onChange={e => setEditForm(f => ({ ...f, bank_name: e.target.value }))} placeholder="Zanaco, Stanbic…" /></div>
-                <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={editForm.bank_account} onChange={e => setEditForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
+                <div className="form-group">
+                  <label className="form-label">Payment Method *</label>
+                  <select className="form-control" required value={editForm.payment_method} onChange={e => setEditForm(f => ({ ...f, payment_method: e.target.value }))}>
+                    <option value="BANK">Bank</option>
+                    <option value="MOBILE_MONEY">Mobile Money</option>
+                  </select>
+                </div>
               </div>
-              <div className="form-row">
-                <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={editForm.bank_branch} onChange={e => setEditForm(f => ({ ...f, bank_branch: e.target.value }))} /></div>
-                <div className="form-group"><label className="form-label">Branch Code</label><input className="form-control" value={editForm.bank_branch_code} onChange={e => setEditForm(f => ({ ...f, bank_branch_code: e.target.value }))} /></div>
-                <div className="form-group"><label className="form-label">Sort Code</label><input className="form-control" value={editForm.bank_sort_code} onChange={e => setEditForm(f => ({ ...f, bank_sort_code: e.target.value }))} /></div>
-              </div>
+              {editForm.payment_method === 'BANK' ? (
+                <>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Bank Name *</label><input className="form-control" required value={editForm.bank_name} onChange={e => setEditForm(f => ({ ...f, bank_name: e.target.value }))} placeholder="Zanaco, Stanbic…" /></div>
+                    <div className="form-group"><label className="form-label">Bank Account Number *</label><input className="form-control" required value={editForm.bank_account} onChange={e => setEditForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={editForm.bank_branch} onChange={e => setEditForm(f => ({ ...f, bank_branch: e.target.value }))} /></div>
+                    <div className="form-group"><label className="form-label">Branch Code</label><input className="form-control" value={editForm.bank_branch_code} onChange={e => setEditForm(f => ({ ...f, bank_branch_code: e.target.value }))} /></div>
+                    <div className="form-group"><label className="form-label">Sort Code</label><input className="form-control" value={editForm.bank_sort_code} onChange={e => setEditForm(f => ({ ...f, bank_sort_code: e.target.value }))} /></div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label className="form-label">Mobile Money Provider *</label>
+                      <select className="form-control" required value={editForm.mobile_money_provider} onChange={e => setEditForm(f => ({ ...f, mobile_money_provider: e.target.value }))}>
+                        <option value="AIRTEL_MONEY">Airtel Money</option>
+                        <option value="MTN_MOBILE_MONEY">MTN Mobile Money</option>
+                        <option value="ZAMTEL_KWACHA">Zamtel Kwacha</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Mobile Money Wallet Number *</label>
+                      <input className="form-control" type="tel" inputMode="tel" autoComplete="tel" required value={editForm.mobile_money_number} onChange={e => setEditForm(f => ({ ...f, mobile_money_number: e.target.value }))} placeholder="0977123456 or +260977123456" />
+                      <p style={{ fontSize:11, color:'var(--muted)', marginTop:4 }}>This is the payout wallet number, not the employee contact number.</p>
+                    </div>
+                  </div>
+                  {editForm.mobile_money_provider === 'OTHER' && (
+                    <div className="form-row">
+                      <div className="form-group"><label className="form-label">Provider Name *</label><input className="form-control" required value={editForm.mobile_money_provider_other} onChange={e => setEditForm(f => ({ ...f, mobile_money_provider_other: e.target.value }))} placeholder="Enter provider name" /></div>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
                 <button type="button" className="btn btn-ghost" onClick={() => setShowEdit(false)}>Cancel</button>

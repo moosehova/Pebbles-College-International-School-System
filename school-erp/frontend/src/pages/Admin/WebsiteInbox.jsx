@@ -44,6 +44,24 @@ export default function WebsiteInbox() {
     setReply('')
   }, [tab])
 
+  useEffect(() => {
+    if (tab !== 'chats' || !selected?.id || selected.status === 'closed') return undefined
+    let cancelled = false
+    const refreshThread = async () => {
+      try {
+        const { data } = await api.get('/website-inbox/chats/' + selected.id + '/messages')
+        if (!cancelled) setMessages(data.messages || [])
+      } catch (err) {
+        if (!cancelled) setError(err.response?.data?.error || 'Could not refresh the live chat.')
+      }
+    }
+    const timer = window.setInterval(refreshThread, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [tab, selected?.id, selected?.status])
+
   const openChat = useCallback(async chat => {
     setSelected(chat)
     setReply('')

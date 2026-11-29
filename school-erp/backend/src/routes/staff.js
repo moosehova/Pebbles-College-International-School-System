@@ -35,7 +35,7 @@ function normalizeStaffPaymentDetails(body = {}, defaultMethod = 'BANK') {
 
   const provider = String(body.mobile_money_provider || '').trim().toUpperCase();
   const providerOther = String(body.mobile_money_provider_other || '').trim();
-  const mobileNumber = String(body.mobile_money_number || '').trim().replace(/[\\s()-]/g, '');
+  const mobileNumber = String(body.mobile_money_number || '').trim().replace(/[\s()-]/g, '');
 
   if (!MOBILE_MONEY_PROVIDERS.includes(provider)) {
     return { error: 'Choose Airtel Money, MTN Mobile Money, Zamtel Kwacha or Other.' };
@@ -43,7 +43,7 @@ function normalizeStaffPaymentDetails(body = {}, defaultMethod = 'BANK') {
   if (provider === 'OTHER' && !providerOther) {
     return { error: 'Enter the name of the mobile money provider.' };
   }
-  if (!/^\\+?[0-9]{9,15}$/.test(mobileNumber)) {
+  if (!/^\+?[0-9]{9,15}$/.test(mobileNumber)) {
     return { error: 'Enter a valid mobile money wallet number, including its country code when applicable.' };
   }
 

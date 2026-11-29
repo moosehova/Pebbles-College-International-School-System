@@ -802,6 +802,14 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       }
       const employmentProrationApplied = !['CONTRACTOR'].includes(String(staff.contract_type || 'PERMANENT').toUpperCase());
       const employmentProrationFactor = employmentProrationApplied ? employmentProration.factor : 1;
+      const employmentEndCandidates = [staff.last_working_date, staff.contract_end_date, staff.contract_effective_to]
+        .filter(Boolean).map(value => String(value).slice(0,10)).sort();
+      const employmentFinalEndDate = employmentEndCandidates[0] || null;
+      const employmentFinalPeriod = Boolean(
+        employmentFinalEndDate &&
+        employmentFinalEndDate >= employmentProration.periodStart &&
+        employmentFinalEndDate <= employmentProration.periodEnd
+      );
       const contractType = String(staff.contract_type || 'PERMANENT').toUpperCase();
       const salaryStructureCode = staff.salary_structure_code || 'STANDARD_EMPLOYEE';
       const variable = variableByStaff.get(staff.id) || {};
@@ -966,11 +974,11 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            lunch_allowance, children_bus_care_allowance, gratuity, gratuity_accrual,
            contract_units, contract_unit_rate, contract_unit_label,
            employment_paid_days, employment_period_days, employment_proration_factor, employment_proration_applied,
-           employment_period_start_date, employment_period_end_date)
+           employment_period_start_date, employment_period_end_date, employment_final_period)
         VALUES (
           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
           $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42::jsonb,
-          $43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55
+          $43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56
         )
         RETURNING *
       `, [
@@ -993,7 +1001,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         contractUnits, contractUnitRate, contractUnitLabel,
         employmentProration.paidDays, employmentProration.periodDays,
         employmentProration.factor, employmentProrationApplied,
-        employmentProration.eligibleStartDate, employmentProration.eligibleEndDate,
+        employmentProration.eligibleStartDate, employmentProration.eligibleEndDate, employmentFinalPeriod,
       ]);
       items.push(itemRes.rows[0]);
     }
@@ -1132,6 +1140,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           employment_proration_method: p.employment_proration_method,
           employment_period_start_date: p.employment_period_start_date,
           employment_period_end_date: p.employment_period_end_date,
+          employment_final_period: p.employment_final_period,
           contract_units: p.contract_units,
           contract_unit_rate: p.contract_unit_rate,
           contract_unit_label: p.contract_unit_label,

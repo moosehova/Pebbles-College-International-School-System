@@ -1,0 +1,268 @@
+const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
+const pool = require('../src/config/database');
+
+const TEST_MONTH = 12;
+const TEST_YEAR = 2198;
+
+let agent;
+let csrfToken;
+let schoolId;
+let employeeId;
+let contractorId;
+let employeeNumber;
+let contractorNumber;
+let payrollRunId;
+
+beforeAll(async () => {
+  await waitForMigrations();
+  ({ agent, csrfToken } = await loginAsAdmin());
+
+  const school = await pool.query('SELECT id FROM schools ORDER BY created_at NULLS LAST LIMIT 1');
+  schoolId = school.rows[0]?.id;
+  if (!schoolId) throw new Error('Contract payroll tests require a school record.');
+
+  const suffix = Date.now().toString().slice(-8);
+  employeeNumber = `EMP-${suffix}`;
+  contractorNumber = `CON-${suffix}`;
+
+  const employee = await pool.query(`
+    INSERT INTO staff (
+      school_id, first_name, last_name, staff_number, employment_type,
+      is_active, basic_salary, bank_name, bank_account
+    )
+    VALUES ($1,'Fixed','TermEmployee',$2,'contract',true,15000,'Zanaco','1234567890')
+    RETURNING id
+  `, [schoolId, employeeNumber]);
+  employeeId = employee.rows[0].id;
+
+  const contractor = await pool.query(`
+    INSERT INTO staff (
+      school_id, first_name, last_name, staff_number, employment_type,
+      is_active, basic_salary, bank_name, bank_account
+    )
+    VALUES ($1,'Visiting','Consultant',$2,'contract',true,0,'Stanbic','9876543210')
+    RETURNING id
+  `, [schoolId, contractorNumber]);
+  contractorId = contractor.rows[0].id;
+}, 60000);
+
+afterAll(async () => {
+  if (payrollRunId) {
+    const itemIds = await pool.query(
+      'SELECT id FROM payroll_items WHERE payroll_run_id=$1',
+      [payrollRunId]
+    );
+    if (itemIds.rows.length) {
+      const ids = itemIds.rows.map(row => row.id);
+      await pool.query('DELETE FROM document_issuances WHERE source_id=ANY($1::uuid[])', [ids]);
+    }
+    await pool.query('DELETE FROM payroll_payment_batches WHERE payroll_run_id=$1', [payrollRunId]);
+    await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [payrollRunId]);
+    await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
+  }
+  for (const staffId of [employeeId, contractorId].filter(Boolean)) {
+    await pool.query('DELETE FROM staff_statutory_override_audit WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM staff_statutory_overrides WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM payroll_variable_earnings_audit WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM payroll_variable_earnings WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM payroll_custom_deductions_audit WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM payroll_custom_deductions WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM staff WHERE id=$1', [staffId]);
+  }
+});
+
+describe('dated staff contract classifications and mixed payment batch', () => {
+  test('fixed-term employee remains PAYE-enabled and cannot be reclassified as tax-free', async () => {
+    const current = await agent.get(`/api/staff/${employeeId}/contract`);
+    expect(current.status).toBe(200);
+    expect(current.body.contract.contract_type).toBe('FIXED_TERM');
+    expect(current.body.contract.paye_enabled).toBe(true);
+
+    const rejected = await agent.put(`/api/staff/${employeeId}/contract`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        contract_type: 'FIXED_TERM',
+        effective_from: `${TEST_YEAR}-01-01`,
+        paye_enabled: false,
+        napsa_enabled: true,
+        nhima_enabled: true,
+        classification_reason: 'Attempted false PAYE treatment',
+      });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.code).toBe('EMPLOYEE_PAYE_REQUIRED');
+  });
+
+  test('contractor classification requires verified independence and valid WHT category', async () => {
+    const unverified = await agent.put(`/api/staff/${contractorId}/contract`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        contract_type: 'CONTRACTOR',
+        effective_from: `${TEST_YEAR}-01-01`,
+        paye_enabled: false,
+        napsa_enabled: false,
+        nhima_enabled: false,
+        wht_rate: 0.15,
+        wht_category: 'MANAGEMENT_CONSULTANCY',
+        tax_residency: 'RESIDENT',
+        wht_scope_confirmed: true,
+        independent_contractor_verified: false,
+        classification_reason: 'Service provider contract reviewed',
+      });
+    expect(unverified.status).toBe(400);
+    expect(unverified.body.code).toBe('CONTRACTOR_CLASSIFICATION_REVIEW_REQUIRED');
+
+    const saved = await agent.put(`/api/staff/${contractorId}/contract`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        contract_type: 'CONTRACTOR',
+        effective_from: `${TEST_YEAR}-01-01`,
+        fee_basis: 'FLAT',
+        contract_fee_amount: 10000,
+        paye_enabled: false,
+        napsa_enabled: false,
+        nhima_enabled: false,
+        wht_rate: 0.15,
+        wht_category: 'MANAGEMENT_CONSULTANCY',
+        tax_residency: 'RESIDENT',
+        wht_scope_confirmed: true,
+        independent_contractor_verified: true,
+        classification_reason: 'Independent consultancy services reviewed',
+      });
+    expect(saved.status).toBe(200);
+    expect(saved.body.contract.contract_type).toBe('CONTRACTOR');
+    expect(saved.body.contract.paye_enabled).toBe(false);
+    expect(Number(saved.body.contract.wht_rate)).toBe(0.15);
+  });
+
+  test('approved batch includes both payees while statutory returns filter contractors out', async () => {
+    const earnings = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Approved contract fees and monthly employee payroll',
+        entries: [
+          {
+            staff_id: employeeId,
+            bonus: 0,
+            overtime: 0,
+            commission: 0,
+            leave_pay: 0,
+            fees: 0,
+            other_taxable_emoluments: 0,
+            contract_fee_amount: 0,
+            contract_hours: 0,
+            contract_hourly_rate: 0,
+            contract_reimbursements: 0,
+            stipend_amount: 0,
+            custom_deduction: 0,
+          },
+          {
+            staff_id: contractorId,
+            bonus: 0,
+            overtime: 0,
+            commission: 0,
+            leave_pay: 0,
+            fees: 0,
+            other_taxable_emoluments: 0,
+            contract_fee_amount: 10000,
+            contract_hours: 0,
+            contract_hourly_rate: 0,
+            contract_reimbursements: 1000,
+            stipend_amount: 0,
+            custom_deduction: 250,
+          },
+        ],
+      });
+    expect(earnings.status).toBe(200);
+
+    const generated = await agent.post('/api/payroll/generate')
+      .set('x-csrf-token', csrfToken)
+      .send({ month: TEST_MONTH, year: TEST_YEAR });
+    expect(generated.status).toBe(200);
+    payrollRunId = generated.body.run.id;
+
+    const employeeItem = generated.body.items.find(item => item.staff_id === employeeId);
+    const contractorItem = generated.body.items.find(item => item.staff_id === contractorId);
+    expect(employeeItem).toBeDefined();
+    expect(contractorItem).toBeDefined();
+
+    expect(employeeItem.contract_type).toBe('FIXED_TERM');
+    expect(Number(employeeItem.paye_tax)).toBeGreaterThan(0);
+    expect(Number(employeeItem.napsa_employee)).toBeGreaterThan(0);
+    expect(Number(employeeItem.nhima_employee)).toBeGreaterThan(0);
+    expect(Number(employeeItem.employer_sdl)).toBeGreaterThan(0);
+
+    expect(contractorItem.contract_type).toBe('CONTRACTOR');
+    expect(Number(contractorItem.gross_salary)).toBe(11000);
+    expect(Number(contractorItem.contract_fee_amount)).toBe(10000);
+    expect(Number(contractorItem.contract_reimbursements)).toBe(1000);
+    expect(Number(contractorItem.paye_tax)).toBe(0);
+    expect(Number(contractorItem.napsa_employee)).toBe(0);
+    expect(Number(contractorItem.napsa_employer)).toBe(0);
+    expect(Number(contractorItem.nhima_employee)).toBe(0);
+    expect(Number(contractorItem.nhima_employer)).toBe(0);
+    expect(Number(contractorItem.employer_sdl)).toBe(0);
+    expect(Number(contractorItem.withholding_tax)).toBe(1500);
+    expect(Number(contractorItem.other_deductions)).toBe(250);
+    expect(Number(contractorItem.net_salary)).toBe(9250);
+    expect(contractorItem.contract_snapshot.whtCategory).toBe('MANAGEMENT_CONSULTANCY');
+
+    const approved = await agent.put(`/api/payroll/${payrollRunId}/approve`)
+      .set('x-csrf-token', csrfToken);
+    expect(approved.status).toBe(200);
+    expect(approved.body.payment_batch.status).toBe('APPROVED');
+    expect(Number(approved.body.payment_batch.total_net_pay)).toBeGreaterThan(0);
+
+    const batch = await pool.query(
+      'SELECT * FROM payroll_payment_batch_items WHERE batch_id=$1 ORDER BY payee_name',
+      [approved.body.payment_batch.id]
+    );
+    expect(batch.rows).toHaveLength(2);
+    expect(batch.rows.every(row => row.status === 'APPROVED' && Number(row.net_pay) > 0)).toBe(true);
+
+    const eft = await agent.get(`/api/payroll/${payrollRunId}/eft.csv`);
+    expect(eft.status).toBe(200);
+    expect(eft.text).toContain(employeeNumber);
+    expect(eft.text).toContain(contractorNumber);
+    expect(eft.text).toContain('9876543210');
+
+    const paye = await agent.get(`/api/payroll/${payrollRunId}/returns/paye.csv`);
+    expect(paye.status).toBe(200);
+    expect(paye.text).toContain(employeeNumber);
+    expect(paye.text).not.toContain(contractorNumber);
+
+    const napsa = await agent.get(`/api/payroll/${payrollRunId}/returns/napsa.csv`);
+    expect(napsa.status).toBe(200);
+    expect(napsa.text).toContain(employeeNumber);
+    expect(napsa.text).not.toContain(contractorNumber);
+
+    const nhima = await agent.get(`/api/payroll/${payrollRunId}/returns/nhima.csv`);
+    expect(nhima.status).toBe(200);
+    expect(nhima.text).toContain(employeeNumber);
+    expect(nhima.text).not.toContain(contractorNumber);
+
+    const wht = await agent.get(`/api/payroll/${payrollRunId}/returns/wht.csv`);
+    expect(wht.status).toBe(200);
+    expect(wht.text).toContain(contractorNumber);
+    expect(wht.text).toContain('1500.00');
+    expect(wht.text).toContain('2199-01-14');
+
+    const voucher = await agent.get(`/api/payroll/items/${contractorItem.id}/payslip.pdf`);
+    expect(voucher.status).toBe(200);
+    expect(voucher.headers['content-type']).toContain('application/pdf');
+    expect(voucher.headers['content-disposition']).toContain('payment-voucher');
+  });
+
+  test('a standard employee receives a payslip PDF rather than a payment voucher', async () => {
+    if (!payrollRunId) return;
+    const item = await pool.query(
+      'SELECT id FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
+      [payrollRunId, employeeId]
+    );
+    const response = await agent.get(`/api/payroll/items/${item.rows[0].id}/payslip.pdf`);
+    expect(response.status).toBe(200);
+    expect(response.headers['content-disposition']).toContain('payslip');
+    expect(response.headers['content-disposition']).not.toContain('payment-voucher');
+  });
+});

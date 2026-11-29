@@ -3,7 +3,7 @@
  const close=()=>{if(!menu||!toggle)return;menu.classList.remove('open');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-label','Open navigation');};
  if(menu&&toggle){toggle.addEventListener('click',()=>{const open=menu.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Close navigation':'Open navigation');});menu.querySelectorAll('a').forEach(a=>a.addEventListener('click',close));document.addEventListener('keydown',e=>{if(e.key==='Escape')close();});document.addEventListener('click',e=>{if(menu.classList.contains('open')&&!menu.contains(e.target)&&!toggle.contains(e.target))close();});}
  const hide=()=>splash?.classList.add('done');if(splash){splash.addEventListener('click',hide,{once:true});window.setTimeout(hide,window.matchMedia('(prefers-reduced-motion: reduce)').matches?250:2300);}
- const portalUrl='https://pebbles-college-international-schoo-phi.vercel.app/login';
+ const portalUrl='https://portal.pebbleseducation.com.au';
  const topLinks=document.querySelector('.top-contact-links');
  if(topLinks&&!topLinks.querySelector('.parent-portal-link')){
   const link=document.createElement('a');

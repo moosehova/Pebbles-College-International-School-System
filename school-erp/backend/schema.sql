@@ -125,7 +125,19 @@ CREATE TABLE staff (
   gratuity_opening_balance DECIMAL(14,2) NOT NULL DEFAULT 0,
   photo_url TEXT,
   is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP DEFAULT NOW()
+  created_at TIMESTAMP DEFAULT NOW(),
+  CHECK (
+    (payment_method = 'BANK'
+      AND mobile_money_provider IS NULL
+      AND mobile_money_provider_other IS NULL
+      AND mobile_money_number IS NULL)
+    OR
+    (payment_method = 'MOBILE_MONEY'
+      AND bank_name IS NULL AND bank_account IS NULL
+      AND bank_branch IS NULL AND bank_branch_code IS NULL AND bank_sort_code IS NULL
+      AND mobile_money_provider IS NOT NULL AND mobile_money_number IS NOT NULL
+      AND (mobile_money_provider <> 'OTHER' OR NULLIF(BTRIM(mobile_money_provider_other), '') IS NOT NULL))
+  )
 );
 
 -- ── FORM TEACHER LINK ────────────────────────────────

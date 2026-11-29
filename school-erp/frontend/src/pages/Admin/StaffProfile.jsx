@@ -220,8 +220,8 @@ export default function StaffProfile() {
     setEmploymentForm({
       employment_status: s.employment_status || (s.is_active ? 'ACTIVE' : 'SEPARATED'),
       notice_date: s.notice_date ? String(s.notice_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
-      last_working_date: s.last_working_date ? String(s.last_working_date).slice(0, 10) : '',
-      separation_date: s.separation_date ? String(s.separation_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      last_working_date: s.last_working_date ? String(s.last_working_date).slice(0, 10) : (s.employment_status === 'SEPARATED' && s.contract_end_date ? String(s.contract_end_date).slice(0,10) : ''),
+      separation_date: s.separation_date ? String(s.separation_date).slice(0, 10) : (s.contract_end_date ? String(s.contract_end_date).slice(0,10) : new Date().toISOString().slice(0, 10)),
       separation_reason: s.separation_reason || 'RESIGNATION',
       rehire_eligible: s.rehire_eligible !== false,
       contract_end_date: s.contract_end_date ? String(s.contract_end_date).slice(0, 10) : '',

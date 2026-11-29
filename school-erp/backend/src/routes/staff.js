@@ -851,8 +851,9 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
       return res.status(404).json({ error: 'Staff member not found.' });
     }
     const today = schoolToday();
+    const proposedContractEnd = contract_end_date || staff.contract_end_date;
     const hasEndedEmployment = (staff.last_working_date && String(staff.last_working_date).slice(0,10) < today) ||
-      (staff.contract_end_date && String(staff.contract_end_date).slice(0,10) < today);
+      (proposedContractEnd && String(proposedContractEnd).slice(0,10) < today);
     if (['ACTIVE','PENDING'].includes(status) && hasEndedEmployment) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'A separated employee cannot be reactivated in place because that would erase the employment gap. Create a new staff record for a rehire.' });

@@ -64,6 +64,7 @@ const MIGRATION_FILES = [
   'add_october_payroll_complete_detail.sql',
   'add_staff_payment_methods.sql',
   'add_website_contact_live_chat.sql',
+  'add_website_chat_attachments.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

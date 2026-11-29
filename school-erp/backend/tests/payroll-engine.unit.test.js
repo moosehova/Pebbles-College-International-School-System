@@ -319,3 +319,49 @@ test('loan deductions are capped after statutory deductions and never make net p
   assert.equal(result.insufficient_pay, true);
   assert.ok(result.loan_deduction >= 0);
 });
+
+
+test('paid gratuity is included in gross while employer gratuity accrual only increases company cost', () => {
+  const beforePaidGratuity = computePayslip({
+    basicSalary: 4000,
+    taxableAllowances: 11076.92,
+    payeEnabled: true,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2026);
+
+  const afterPaidGratuity = computePayslip({
+    basicSalary: 4000,
+    taxableAllowances: 12209.33,
+    payeEnabled: true,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2026);
+
+  assert.equal(afterPaidGratuity.gross - beforePaidGratuity.gross, 1132.41);
+  assert.ok(afterPaidGratuity.paye > beforePaidGratuity.paye);
+  assert.ok(afterPaidGratuity.netPay > beforePaidGratuity.netPay);
+
+  const withoutAccrual = computePayrollItem(15076.92, CONFIG_2026, {
+    basicSalary: 4000,
+    taxableAllowances: 11076.92,
+    payeEnabled: true,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  });
+  const withAccrual = computePayrollItem(15076.92, CONFIG_2026, {
+    basicSalary: 4000,
+    taxableAllowances: 11076.92,
+    payeEnabled: true,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+    employerGratuityAccrual: 1000,
+  });
+
+  assert.equal(withAccrual.gross, withoutAccrual.gross);
+  assert.equal(withAccrual.net_salary, withoutAccrual.net_salary);
+  assert.equal(withAccrual.total_employee_deductions, withoutAccrual.total_employee_deductions);
+  assert.equal(withAccrual.total_employer_statutory, withoutAccrual.total_employer_statutory);
+  assert.equal(withAccrual.employer_gratuity_accrual, 1000);
+  assert.equal(withAccrual.total_cost_to_company, withoutAccrual.total_cost_to_company + 1000);
+});

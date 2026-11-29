@@ -134,6 +134,27 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(saved.body.contract.wht_rate)).toBe(0.15);
   });
 
+  test('a contractor payment subject to WHT must record the actual tax point date', async () => {
+    const response = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Validate contractor WHT tax point entry',
+        entries: [{
+          staff_id: contractorId,
+          contract_fee_amount: 10000,
+          contract_hours: 0,
+          contract_hourly_rate: 0,
+          contract_reimbursements: 1000,
+          stipend_amount: 0,
+          custom_deduction: 0,
+        }],
+      });
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('WHT_TAX_POINT_DATE_REQUIRED');
+  });
+
   test('approved batch includes both payees while statutory returns filter contractors out', async () => {
     const earnings = await agent.put('/api/payroll/variable-earnings')
       .set('x-csrf-token', csrfToken)

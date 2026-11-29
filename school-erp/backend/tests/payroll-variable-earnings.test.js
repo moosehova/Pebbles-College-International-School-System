@@ -153,10 +153,37 @@ describe('period variable taxable emoluments', () => {
       calculatePAYE(expectedGross, config.paye_bands),
       2
     );
+    expect(config.taxYear).toBe(TEST_YEAR);
+    expect(config.nhima_basis).toBe('GROSS');
+    expect(Number(item.nhima_employee)).toBeCloseTo(expectedGross * 0.01, 2);
+    expect(Number(item.nhima_employer)).toBeCloseTo(expectedGross * 0.01, 2);
+    expect(Number(item.employer_sdl)).toBeCloseTo(expectedGross * 0.005, 2);
+    expect(Number(item.total_employee_deductions)).toBeCloseTo(
+      Number(item.paye_tax) + Number(item.napsa_employee) + Number(item.nhima_employee) +
+      Number(item.loan_deduction || 0) + Number(item.other_deductions || 0),
+      2
+    );
+    expect(Number(item.total_employer_statutory)).toBeCloseTo(
+      Number(item.napsa_employer) + Number(item.nhima_employer) + Number(item.employer_sdl),
+      2
+    );
+    expect(Number(item.total_cost_to_company)).toBeCloseTo(
+      expectedGross + Number(item.total_employer_statutory),
+      2
+    );
+
+    const snapshot = await pool.query(
+      'SELECT statutory_config_snapshot FROM payroll_runs WHERE id=$1',
+      [payrollRunId]
+    );
+    expect(snapshot.rows[0].statutory_config_snapshot.taxYear).toBe(TEST_YEAR);
+    expect(snapshot.rows[0].statutory_config_snapshot.nhima_basis).toBe('GROSS');
 
     const csvRun = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
     expect(csvRun.status).toBe(200);
     expect(csvRun.text).toContain('Other Taxable Emoluments');
+    expect(csvRun.text).toContain('SDL (Employer)');
+    expect(csvRun.text).toContain('Employer Cost (CTC)');
     expect(csvRun.text).toContain('1000.00');
 
     // A changed earning invalidates any existing draft calculation and prevents

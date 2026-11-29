@@ -591,6 +591,13 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     // Simulate a newly issued contract that starts after the payroll month.
     // The payroll-period contract lookup will therefore return its normal
     // defaults, but the employee-level statutory switches must still apply.
+    const previousContract = await pool.query(`
+      SELECT effective_from FROM staff_contracts
+      WHERE school_id=$1 AND staff_id=$2 AND is_current=true
+    `, [schoolId, staffId1]);
+    expect(previousContract.rows).toHaveLength(1);
+    const previousEffectiveFrom = previousContract.rows[0].effective_from;
+
     const futureContract = await pool.query(`
       UPDATE staff_contracts
       SET effective_from=$1::date, effective_to=NULL, updated_at=NOW()
@@ -623,6 +630,21 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     expect(Number(item.nhima_employee)).toBe(0);
     expect(Number(item.nhima_employer)).toBe(0);
     expect(Number(item.employer_sdl)).toBeGreaterThan(0);
+
+    // Restore the fixture for the following test: NAPSA remains off, NHIMA
+    // is re-enabled, and the original contract date is put back.
+    await pool.query(`
+      UPDATE staff_contracts
+      SET effective_from=$1::date, updated_at=NOW()
+      WHERE school_id=$2 AND staff_id=$3 AND is_current=true
+    `, [previousEffectiveFrom, schoolId, staffId1]);
+    await agent
+      .put(`/api/payroll/staff/${staffId1}/overrides`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        nhima_enabled: true,
+        reason: 'Restore statutory override test fixture after effective-date regression',
+      });
   });
 
   test('NAPSA OFF removes both NAPSA sides while SDL remains employer-only', async () => {

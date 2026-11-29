@@ -171,14 +171,30 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
 
       // Check if a user with this email already exists in the school.
       const existingUser = await client.query(
-        'SELECT id, role FROM users WHERE email = $1 AND school_id = $2',
+        'SELECT id, role, is_active FROM users WHERE email = $1 AND school_id = $2',
         [email, req.user.school_id]
       );
 
       if (existingUser.rows[0]) {
-        // Link the existing account — could be admin, super_admin, or any role.
-        // Never downgrade their existing role; only upgrade if a higher role is requested.
+        // Reuse a former employee's account when HR has marked them eligible for rehire.
+        // The old separated record remains inactive, preserving the employment gap.
+        const priorEmployment = await client.query(
+          `SELECT employment_status, rehire_eligible
+           FROM staff
+           WHERE user_id=$1 AND school_id=$2
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [existingUser.rows[0].id, req.user.school_id]
+        );
+        const prior = priorEmployment.rows[0];
+        if (prior?.employment_status === 'SEPARATED' && prior.rehire_eligible === false) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'This former employee is marked as not eligible for rehire. Review the HR record before creating a new staff profile.' });
+        }
         user_id = existingUser.rows[0].id;
+        if (prior?.employment_status === 'SEPARATED' && !existingUser.rows[0].is_active) {
+          await client.query('UPDATE users SET is_active=true WHERE id=$1', [user_id]);
+        }
         linked_existing = true;
       } else if (roleForUser) {
         // New staff member — create a portal account and send an invite.
@@ -941,16 +957,38 @@ router.patch('/:id/deactivate', authorize('admin','super_admin'), async (req, re
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const result = await client.query(
-      `UPDATE staff SET is_active=false, employment_status='SEPARATED'
-       WHERE id=$1 AND school_id=$2 RETURNING id,user_id,first_name,last_name`,
+    const current = await client.query(
+      'SELECT id,user_id,first_name,last_name,employment_date,last_working_date FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
       [req.params.id, req.user.school_id]
     );
-    if (!result.rows[0]) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
+    const staffMember = current.rows[0];
+    if (!staffMember) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
+    if (staffMember.employment_date && String(staffMember.employment_date).slice(0,10) > schoolToday()) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'This employee has not started yet. Use Manage Employment to cancel or update the pending commencement.' });
+    }
+    const finalDay = staffMember.last_working_date || schoolToday();
+    const result = await client.query(
+      `UPDATE staff SET
+        is_active=false,
+        employment_status='SEPARATED',
+        last_working_date=$1,
+        separation_date=COALESCE(separation_date,$2),
+        separation_reason=COALESCE(separation_reason,'OTHER')
+       WHERE id=$3 AND school_id=$4
+       RETURNING id,user_id,first_name,last_name`,
+      [finalDay, schoolToday(), req.params.id, req.user.school_id]
+    );
     if (result.rows[0].user_id) await client.query('UPDATE users SET is_active=false WHERE id=$1', [result.rows[0].user_id]);
     await client.query('COMMIT');
-    logAudit(req, { action: 'deactivate', entityType: 'staff', entityId: req.params.id, entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}` });
-    res.json({ message: 'Staff member deactivated.' });
+    logAudit(req, {
+      action: 'deactivate',
+      entityType: 'staff',
+      entityId: req.params.id,
+      entityLabel: `${result.rows[0].first_name} ${result.rows[0].last_name}`,
+      after: { last_working_date: finalDay, separation_date: schoolToday(), separation_reason: 'OTHER' },
+    });
+    res.json({ message: 'Staff member deactivated. Final eligible payroll period has been preserved.' });
   } catch (err) { await client.query('ROLLBACK'); console.error(err); res.status(500).json({ error: 'Server error' }); }
   finally { client.release(); }
 });

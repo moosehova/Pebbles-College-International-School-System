@@ -208,6 +208,7 @@ export default function Promotions() {
             {currentTerms.length === 0 && !showAddTerm ? (
               <p style={{ padding: '16px 20px', color: 'var(--muted)', fontSize: 13 }}>No terms set up yet. Add Term 1, 2, and 3 above.</p>
             ) : (
+              <div className="table-wrap promotions-terms-wrap">
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: '#F8FAFC' }}>
@@ -272,7 +273,7 @@ export default function Promotions() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             )}
           </div>
         </div>

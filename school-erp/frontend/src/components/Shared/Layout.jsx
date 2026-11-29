@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
-  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse, MessageSquare, Coins,
+  QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse, MessageSquare, Coins, Inbox,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionsContext'
@@ -52,6 +52,7 @@ const adminNav = [
     { to: '/admin/admissions',           label: 'Admissions',     icon: ClipboardList,    module: 'admissions' },
     { to: '/admin/notices',              label: 'Notices',         icon: Megaphone,        module: 'notices' },
     { to: '/admin/messages',             label: 'Messages',        icon: MessageSquare },
+    { to: '/admin/website-inbox',        label: 'Website Inbox',    icon: Inbox },
     { to: '/admin/calendar',             label: 'Calendar',        icon: CalendarDays,  module: 'calendar' },
     { to: '/admin/reports',              label: 'Reports',         icon: BarChart3,     module: 'reports' },
     { to: '/admin/audit-log',            label: 'Audit Log',       icon: ShieldAlert,   module: 'audit' },
@@ -87,6 +88,7 @@ const navConfig = {
       { to: '/admin/maintenance',         label: 'Maintenance',      icon: Wrench },
       { to: '/admin/system-health',       label: 'System Health',    icon: HeartPulse },
       { to: '/admin/settings/school',     label: 'School Settings',  icon: School },
+      { to: '/admin/website-inbox',        label: 'Website Inbox',    icon: Inbox },
     ]},
   ],
   admin_officer: adminOfficerNav,
@@ -154,6 +156,7 @@ const navConfig = {
       { to: '/receptionist/admissions',   label: 'Admissions',  icon: ClipboardList },
       { to: '/receptionist/students',     label: 'Students',    icon: Users },
       { to: '/receptionist/notices',      label: 'Notices',     icon: Megaphone },
+      { to: '/receptionist/website-inbox', label: 'Website Inbox', icon: Inbox },
     ]},
   ],
 }

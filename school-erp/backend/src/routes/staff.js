@@ -842,7 +842,7 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
   try {
     await client.query('BEGIN');
     const existing = await client.query(
-      'SELECT id,user_id,employment_date,last_working_date,employment_status FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
+      'SELECT id,user_id,employment_date,last_working_date,contract_end_date,employment_status FROM staff WHERE id=$1 AND school_id=$2 FOR UPDATE',
       [req.params.id, req.user.school_id]
     );
     const staff = existing.rows[0];
@@ -850,8 +850,10 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Staff member not found.' });
     }
-    if (['ACTIVE','PENDING'].includes(status) && staff.last_working_date &&
-        (staff.employment_status !== 'NOTICE' || String(staff.last_working_date).slice(0,10) < new Date().toISOString().slice(0,10))) {
+    const today = new Date().toISOString().slice(0,10);
+    const hasEndedEmployment = (staff.last_working_date && String(staff.last_working_date).slice(0,10) < today) ||
+      (staff.contract_end_date && String(staff.contract_end_date).slice(0,10) < today);
+    if (['ACTIVE','PENDING'].includes(status) && hasEndedEmployment) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'A separated employee cannot be reactivated in place because that would erase the employment gap. Create a new staff record for a rehire.' });
     }
@@ -951,11 +953,11 @@ router.patch('/:id/deactivate', authorize('admin','super_admin'), async (req, re
 router.patch('/:id/reactivate', authorize('admin','super_admin'), async (req, res) => {
   try {
     const existing = await pool.query(
-      'SELECT id,user_id,last_working_date,employment_date FROM staff WHERE id=$1 AND school_id=$2',
+      'SELECT id,user_id,last_working_date,contract_end_date,employment_date FROM staff WHERE id=$1 AND school_id=$2',
       [req.params.id, req.user.school_id]
     );
     if (!existing.rows[0]) return res.status(404).json({ error: 'Not found' });
-    if (existing.rows[0].last_working_date) {
+    if (existing.rows[0].last_working_date || (existing.rows[0].contract_end_date && String(existing.rows[0].contract_end_date).slice(0,10) < new Date().toISOString().slice(0,10))) {
       return res.status(409).json({ error: 'A separated employee must be rehired with a new staff record so the employment gap and prior payroll remain accurate.' });
     }
     const nextStatus = existing.rows[0].employment_date &&

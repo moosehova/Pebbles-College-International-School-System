@@ -35,6 +35,11 @@ export default function StaffProfile() {
   const [savingOverride, setSavingOverride] = useState(false)
   const [overrideReason, setOverrideReason] = useState('')
   const [showOverrideAudit, setShowOverrideAudit] = useState(false)
+  const [contractData, setContractData] = useState(null)
+  const [contractForm, setContractForm] = useState(null)
+  const [contractLoading, setContractLoading] = useState(false)
+  const [savingContract, setSavingContract] = useState(false)
+  const [contractReason, setContractReason] = useState('')
   const fileRef = useRef()
   const canViewPayroll = canFinance('payroll.view')
   const canManagePayroll = canFinance('payroll.manage')
@@ -89,6 +94,90 @@ export default function StaffProfile() {
       toast.error(err.response?.data?.error || 'Failed to update')
     } finally {
       setSavingOverride(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!id || !['admin', 'super_admin'].includes(currentUser?.role)) return
+    setContractLoading(true)
+    api.get(`/staff/${id}/contract`)
+      .then(res => {
+        setContractData(res.data)
+        const current = res.data.contract || {}
+        setContractForm({
+          contract_type: current.contract_type || 'PERMANENT',
+          salary_structure_code: current.salary_structure_code || 'STANDARD_EMPLOYEE',
+          contract_reference: current.contract_reference || '',
+          effective_from: current.effective_from ? String(current.effective_from).slice(0, 10) : new Date().toISOString().slice(0, 10),
+          effective_to: current.effective_to ? String(current.effective_to).slice(0, 10) : '',
+          fee_basis: current.fee_basis || 'FLAT',
+          contract_fee_amount: String(current.contract_fee_amount || 0),
+          hourly_rate: String(current.hourly_rate || 0),
+          paye_enabled: current.paye_enabled !== false,
+          napsa_enabled: current.napsa_enabled !== false,
+          nhima_enabled: current.nhima_enabled !== false,
+          wht_rate: String(current.wht_rate || 0),
+          wht_category: current.wht_category || 'NONE',
+          tax_residency: current.tax_residency || 'RESIDENT',
+          wht_scope_confirmed: current.wht_scope_confirmed === true,
+          wht_exemption_reference: current.wht_exemption_reference || '',
+          wht_exemption_valid_until: current.wht_exemption_valid_until ? String(current.wht_exemption_valid_until).slice(0, 10) : '',
+          independent_contractor_verified: current.independent_contractor_verified === true,
+          classification_reason: current.classification_reason || '',
+        })
+      })
+      .catch(err => toast.error(err.response?.data?.error || 'Unable to load contract classification.'))
+      .finally(() => setContractLoading(false))
+  }, [id, currentUser?.role])
+
+  const updateContractField = (field, value) => {
+    setContractForm(current => {
+      const next = { ...current, [field]: value }
+      if (field === 'contract_type') {
+        next.salary_structure_code = value === 'CONTRACTOR'
+          ? 'CONTRACTOR_FLAT_FEE'
+          : value === 'STIPEND'
+            ? 'STIPEND'
+            : 'STANDARD_EMPLOYEE'
+        if (value === 'CONTRACTOR') {
+          next.paye_enabled = false
+          next.napsa_enabled = false
+          next.nhima_enabled = false
+          next.wht_category = 'NONE'
+          next.wht_rate = '0'
+          next.wht_scope_confirmed = false
+          next.independent_contractor_verified = false
+        }
+      }
+      return next
+    })
+  }
+
+  const handleSaveContract = async event => {
+    event.preventDefault()
+    if (!contractForm || savingContract) return
+    if (contractReason.trim().length < 10) {
+      toast.error('Enter a reason for the contract classification change (at least 10 characters).')
+      return
+    }
+    setSavingContract(true)
+    try {
+      const payload = {
+        ...contractForm,
+        fee_basis: contractForm.fee_basis,
+        contract_fee_amount: Number(contractForm.contract_fee_amount || 0),
+        hourly_rate: Number(contractForm.hourly_rate || 0),
+        wht_rate: Number(contractForm.wht_rate || 0),
+        classification_reason: contractReason.trim(),
+      }
+      const res = await api.put(`/staff/${id}/contract`, payload)
+      setContractData(current => ({ ...current, contract: res.data.contract }))
+      setContractReason('')
+      toast.success('Staff contract and salary structure saved.')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to save staff contract.')
+    } finally {
+      setSavingContract(false)
     }
   }
 
@@ -307,6 +396,151 @@ export default function StaffProfile() {
             </form>
           </div>
         </div>
+      )}
+
+      {['admin', 'super_admin'].includes(currentUser?.role) && (
+        <section className="card mb-4">
+          <div className="card-header">
+            <span className="card-title">Contract classification & salary structure</span>
+            {contractData?.contract && <span className="badge badge-blue">Current contract</span>}
+          </div>
+          <div className="card-body">
+            {contractLoading || !contractForm ? (
+              <p style={{ color: 'var(--muted)', fontSize: 13 }}>Loading contract settings…</p>
+            ) : (
+              <form onSubmit={handleSaveContract}>
+                <div className="alert alert-info mb-3">
+                  Permanent and fixed-term employees remain on statutory payroll. A short-term or part-time employee contract is not an independent-contractor exemption.
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">Contract classification</label>
+                    <select className="form-control" value={contractForm.contract_type} onChange={e => updateContractField('contract_type', e.target.value)}>
+                      <option value="PERMANENT">Permanent employee</option>
+                      <option value="FIXED_TERM">Fixed-term employee</option>
+                      <option value="CONTRACTOR">Genuine independent contractor</option>
+                      <option value="STIPEND">Stipend arrangement</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Salary structure</label>
+                    <input className="form-control" readOnly value={contractData?.salary_structures?.find(x => x.code === contractForm.salary_structure_code)?.name || contractForm.salary_structure_code} />
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">Contract reference</label>
+                    <input className="form-control" value={contractForm.contract_reference} onChange={e => updateContractField('contract_reference', e.target.value)} placeholder="Agreement / service order reference" />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Effective from</label>
+                    <input className="form-control" type="date" required value={contractForm.effective_from} onChange={e => updateContractField('effective_from', e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Effective to</label>
+                    <input className="form-control" type="date" value={contractForm.effective_to} onChange={e => updateContractField('effective_to', e.target.value)} />
+                  </div>
+                </div>
+                {contractForm.contract_type === 'CONTRACTOR' && (
+                  <>
+                    <div className="alert alert-warn mb-3">
+                      Confirm the actual working relationship, not the job title. A contractor should operate independently rather than under the school's employment control. Consultancy/technical services and non-resident construction/haulage have separate WHT categories.
+                    </div>
+                    <label className="flex items-center gap-2 mb-3" style={{ fontSize: 13 }}>
+                      <input type="checkbox" checked={contractForm.independent_contractor_verified} onChange={e => updateContractField('independent_contractor_verified', e.target.checked)} />
+                      Genuine independent-contractor relationship reviewed and verified
+                    </label>
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">Contract fee basis</label>
+                        <select className="form-control" value={contractForm.fee_basis} onChange={e => updateContractField('fee_basis', e.target.value)}>
+                          <option value="FLAT">Flat fee</option><option value="HOURLY">Hours × agreed rate</option>
+                        </select>
+                      </div>
+                      {contractForm.fee_basis === 'FLAT' ? (
+                        <div className="form-group">
+                          <label className="form-label">Agreed default fee (K)</label>
+                          <input className="form-control" type="number" min="0" step="0.01" value={contractForm.contract_fee_amount} onChange={e => updateContractField('contract_fee_amount', e.target.value)} />
+                        </div>
+                      ) : (
+                        <div className="form-group">
+                          <label className="form-label">Agreed hourly rate (K)</label>
+                          <input className="form-control" type="number" min="0" step="0.01" value={contractForm.hourly_rate} onChange={e => updateContractField('hourly_rate', e.target.value)} />
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+                {contractForm.contract_type === 'STIPEND' && (
+                  <div className="alert alert-warn mb-3">
+                    A stipend is a payment classification, not automatic proof of tax exemption. Review the actual arrangement and set each statutory flag explicitly.
+                  </div>
+                )}
+                <h4 className="form-section-title">Statutory eligibility flags</h4>
+                <div className="form-row">
+                  {[
+                    ['paye_enabled', 'PAYE enabled'],
+                    ['napsa_enabled', 'NAPSA enabled'],
+                    ['nhima_enabled', 'NHIMA enabled'],
+                  ].map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-2" style={{ fontSize: 13, padding: '8px 0' }}>
+                      <input type="checkbox" checked={contractForm[key]} disabled={contractForm.contract_type === 'CONTRACTOR'} onChange={e => updateContractField(key, e.target.checked)} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <h4 className="form-section-title">Withholding tax review</h4>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">Payee tax residency</label>
+                    <select className="form-control" value={contractForm.tax_residency} onChange={e => updateContractField('tax_residency', e.target.value)}>
+                      <option value="RESIDENT">Zambian resident</option><option value="NON_RESIDENT">Non-resident</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Payment category</label>
+                    <select className="form-control" value={contractForm.wht_category} onChange={e => updateContractField('wht_category', e.target.value)}>
+                      <option value="NONE">No WHT category</option>
+                      <option value="MANAGEMENT_CONSULTANCY">Management / consultancy / technical service</option>
+                      <option value="COMMISSION">Commission</option>
+                      <option value="NON_RESIDENT_CONTRACTOR">Non-resident construction / haulage contractor</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">WHT rate</label>
+                    <select className="form-control" value={contractForm.wht_rate} onChange={e => updateContractField('wht_rate', e.target.value)}>
+                      <option value="0">0%</option><option value="0.15">15%</option><option value="0.20">20%</option>
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 mb-3" style={{ fontSize: 13 }}>
+                  <input type="checkbox" checked={contractForm.wht_scope_confirmed} onChange={e => updateContractField('wht_scope_confirmed', e.target.checked)} />
+                  I have reviewed that this payment falls within the selected ZRA WHT category
+                </label>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">WHT exemption certificate/reference</label>
+                    <input className="form-control" value={contractForm.wht_exemption_reference} onChange={e => updateContractField('wht_exemption_reference', e.target.value)} placeholder="Required when category is subject but rate is 0%" />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Exemption valid until</label>
+                    <input className="form-control" type="date" value={contractForm.wht_exemption_valid_until} onChange={e => updateContractField('wht_exemption_valid_until', e.target.value)} />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Reason for classification / statutory review</label>
+                  <textarea className="form-control" rows={2} minLength={10} value={contractReason} onChange={e => setContractReason(e.target.value)} placeholder="Explain why this contract classification and tax treatment are appropriate." required />
+                </div>
+                <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
+                  <button className="btn btn-primary" type="submit" disabled={savingContract || contractReason.trim().length < 10}>
+                    {savingContract ? 'Saving contract…' : 'Save new contract version'}
+                  </button>
+                  {contractData?.contract && <span className="badge badge-gray">Previous versions retained for payroll audit</span>}
+                </div>
+              </form>
+            )}
+          </div>
+        </section>
       )}
 
       <div className="stat-grid">

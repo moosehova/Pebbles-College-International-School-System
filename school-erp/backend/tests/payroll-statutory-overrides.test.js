@@ -578,6 +578,53 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     }
   });
 
+  test('employee statutory overrides apply when the selected contract starts after the payroll period', async () => {
+    await agent
+      .put(`/api/payroll/staff/${staffId1}/overrides`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        napsa_enabled: false,
+        nhima_enabled: false,
+        reason: 'Regression: employee statutory exemptions apply independently of contract effective date',
+      });
+
+    // Simulate a newly issued contract that starts after the payroll month.
+    // The payroll-period contract lookup will therefore return its normal
+    // defaults, but the employee-level statutory switches must still apply.
+    const futureContract = await pool.query(`
+      UPDATE staff_contracts
+      SET effective_from=$1::date, effective_to=NULL, updated_at=NOW()
+      WHERE school_id=$2 AND staff_id=$3 AND is_current=true
+      RETURNING id
+    `, [`${TEST_YEAR + 1}-01-01`, schoolId, staffId1]);
+    expect(futureContract.rows).toHaveLength(1);
+
+    const genRes = await agent
+      .post('/api/payroll/generate')
+      .set('x-csrf-token', csrfToken)
+      .send({ month: 12, year: TEST_YEAR });
+
+    expect(genRes.status).toBe(200);
+    const runId = genRes.body.run?.id || genRes.body.id;
+    currentRunId = runId;
+    createdRunIds.push(runId);
+
+    const itemRes = await pool.query(
+      'SELECT * FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
+      [runId, staffId1]
+    );
+    expect(itemRes.rows).toHaveLength(1);
+    const item = itemRes.rows[0];
+
+    expect(item.napsa_enabled).toBe(false);
+    expect(item.nhima_enabled).toBe(false);
+    expect(Number(item.napsa_employee)).toBe(0);
+    expect(Number(item.napsa_employer)).toBe(0);
+    expect(Number(item.nhima_employee)).toBe(0);
+    expect(Number(item.nhima_employer)).toBe(0);
+    expect(Number(item.employer_sdl)).toBeGreaterThan(0);
+  });
+
   test('NAPSA OFF removes both NAPSA sides while SDL remains employer-only', async () => {
     // staffId1 napsa already off from previous test (no change needed)
     const genRes = await agent

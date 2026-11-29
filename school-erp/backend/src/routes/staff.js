@@ -515,7 +515,9 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     const previous = previousRes.rows[0] || null;
 
     const previousEffectiveFrom = previous
-      ? String(previous.effective_from).slice(0, 10)
+      ? (previous.effective_from instanceof Date
+        ? previous.effective_from.toISOString().slice(0, 10)
+        : String(previous.effective_from).slice(0, 10))
       : null;
     if (previous && effectiveFrom < previousEffectiveFrom) {
       await client.query('ROLLBACK');

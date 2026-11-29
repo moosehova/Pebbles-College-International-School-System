@@ -648,8 +648,19 @@ export default function Payroll() {
                 <button className="btn btn-ghost btn-sm" onClick={handleRegisterCsv} disabled={exportingCsv}><FileDown size={15}/>{exportingCsv ? 'Preparing…' : 'Register CSV'}</button>
                 {run.status === 'processed' && (
                   <>
-                    {run.payment_batch_status === 'APPROVED' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT</button>
+                    {canManagePayroll && ['APPROVED', 'PAID'].includes(run.payment_batch_status) && (
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => handleDownloadExport(
+                          'disbursement.pdf',
+                          `payroll-disbursement-${year}-${String(month).padStart(2, '0')}.pdf`
+                        )}
+                      >
+                        <FileText size={15}/> Bank Disbursement PDF
+                      </button>
+                    )}
+                    {canManagePayroll && run.payment_batch_status === 'APPROVED' && (
+                      <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT CSV</button>
                     )}
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/paye.csv', 'zra-paye-return.csv')}>PAYE</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>

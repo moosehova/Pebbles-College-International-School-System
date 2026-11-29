@@ -448,6 +448,19 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
   }
 
   const effectiveFrom = body.effective_from || new Date().toISOString().slice(0, 10);
+  const effectiveTo = body.effective_to || null;
+  const isValidDateOnly = value => (
+    typeof value === 'string'
+    && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)
+    && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))
+    && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
+  );
+  if (!isValidDateOnly(effectiveFrom) || (effectiveTo && !isValidDateOnly(effectiveTo))) {
+    return res.status(400).json({ error: 'Enter valid contract start and end dates.' });
+  }
+  if (effectiveTo && effectiveTo < effectiveFrom) {
+    return res.status(400).json({ error: 'The contract end date cannot be earlier than its start date.' });
+  }
   const contractFeeAmount = Number(body.contract_fee_amount || 0);
   const hourlyRate = Number(body.hourly_rate || 0);
   if (![contractFeeAmount, hourlyRate].every(value => Number.isFinite(value) && value >= 0)) {
@@ -501,45 +514,104 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     `, [req.user.school_id, req.params.id]);
     const previous = previousRes.rows[0] || null;
 
-    if (previous) {
-      await client.query(`
-        UPDATE staff_contracts
-        SET is_current=false, effective_to=$1::date - INTERVAL '1 day', updated_at=NOW()
-        WHERE id=$2
-      `, [effectiveFrom, previous.id]);
+    const previousEffectiveFrom = previous
+      ? (previous.effective_from instanceof Date
+        ? previous.effective_from.toISOString().slice(0, 10)
+        : String(previous.effective_from).slice(0, 10))
+      : null;
+    if (previous && effectiveFrom < previousEffectiveFrom) {
+      await client.query('ROLLBACK');
+      inTransaction = false;
+      return res.status(409).json({
+        error: 'A new contract version cannot start before the current contract. Use the existing start date to edit this version, or choose a later date to create a new version.',
+      });
     }
 
-    const inserted = await client.query(`
-      INSERT INTO staff_contracts (
-        school_id, staff_id, salary_structure_id, contract_type, contract_reference,
-        effective_from, effective_to, is_current, fee_basis, contract_fee_amount, hourly_rate,
-        paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
-        wht_scope_confirmed, wht_exemption_reference, wht_exemption_valid_until,
-        independent_contractor_verified, classification_reason,
-        classification_reviewed_by, classification_reviewed_at, created_by, updated_at
-      )
-      VALUES (
-        $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,
-        $11,$12,$13,$14,$15,$16,$17,$18,$19::date,
-        $20,$21,$22,NOW(),$22,NOW()
-      )
-      RETURNING *
-    `, [
-      req.user.school_id, req.params.id, structureRes.rows[0].id, contractType,
-      body.contract_reference || null, effectiveFrom, body.effective_to || null,
-      feeBasis, contractFeeAmount, hourlyRate,
-      payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory, taxResidency,
-      whtScopeConfirmed, whtExemptionReference || null, whtExemptionValidUntil,
-      independentContractorVerified, classificationReason, req.user.id,
-    ]);
+    const sameEffectiveDate = Boolean(previous && effectiveFrom === previousEffectiveFrom);
+    let savedContract;
 
-    const nextContract = { ...inserted.rows[0], salary_structure_code: structureRes.rows[0].code };
+    if (sameEffectiveDate) {
+      // Editing the current contract on its original start date must update the
+      // existing version. Closing it one day before that same start date violates
+      // the effective-date constraint and would also create invalid history.
+      const updated = await client.query(`
+        UPDATE staff_contracts
+        SET salary_structure_id=$1,
+            contract_type=$2,
+            contract_reference=$3,
+            effective_to=$4::date,
+            fee_basis=$5,
+            contract_fee_amount=$6,
+            hourly_rate=$7,
+            paye_enabled=$8,
+            napsa_enabled=$9,
+            nhima_enabled=$10,
+            wht_rate=$11,
+            wht_category=$12,
+            tax_residency=$13,
+            wht_scope_confirmed=$14,
+            wht_exemption_reference=$15,
+            wht_exemption_valid_until=$16::date,
+            independent_contractor_verified=$17,
+            classification_reason=$18,
+            classification_reviewed_by=$19,
+            classification_reviewed_at=NOW(),
+            updated_at=NOW()
+        WHERE id=$20
+        RETURNING *
+      `, [
+        structureRes.rows[0].id, contractType, body.contract_reference || null,
+        effectiveTo, feeBasis, contractFeeAmount, hourlyRate,
+        payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory,
+        taxResidency, whtScopeConfirmed, whtExemptionReference || null,
+        whtExemptionValidUntil, independentContractorVerified,
+        classificationReason, req.user.id, previous.id,
+      ]);
+      savedContract = updated.rows[0];
+    } else {
+      if (previous) {
+        // This branch is reached only for a strictly later start date, so the
+        // prior contract ends on or after its own start date.
+        await client.query(`
+          UPDATE staff_contracts
+          SET is_current=false, effective_to=$1::date - INTERVAL '1 day', updated_at=NOW()
+          WHERE id=$2
+        `, [effectiveFrom, previous.id]);
+      }
+
+      const inserted = await client.query(`
+        INSERT INTO staff_contracts (
+          school_id, staff_id, salary_structure_id, contract_type, contract_reference,
+          effective_from, effective_to, is_current, fee_basis, contract_fee_amount, hourly_rate,
+          paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
+          wht_scope_confirmed, wht_exemption_reference, wht_exemption_valid_until,
+          independent_contractor_verified, classification_reason,
+          classification_reviewed_by, classification_reviewed_at, created_by, updated_at
+        )
+        VALUES (
+          $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,
+          $11,$12,$13,$14,$15,$16,$17,$18,$19::date,
+          $20,$21,$22,NOW(),$22,NOW()
+        )
+        RETURNING *
+      `, [
+        req.user.school_id, req.params.id, structureRes.rows[0].id, contractType,
+        body.contract_reference || null, effectiveFrom, effectiveTo,
+        feeBasis, contractFeeAmount, hourlyRate,
+        payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory, taxResidency,
+        whtScopeConfirmed, whtExemptionReference || null, whtExemptionValidUntil,
+        independentContractorVerified, classificationReason, req.user.id,
+      ]);
+      savedContract = inserted.rows[0];
+    }
+
+    const nextContract = { ...savedContract, salary_structure_code: structureRes.rows[0].code };
     await client.query(`
       INSERT INTO staff_contract_audit
         (school_id, staff_id, staff_contract_id, previous_contract, new_contract, reason, changed_by)
       VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)
     `, [
-      req.user.school_id, req.params.id, inserted.rows[0].id,
+      req.user.school_id, req.params.id, savedContract.id,
       previous ? JSON.stringify(previous) : null,
       JSON.stringify(nextContract), classificationReason, req.user.id,
     ]);
@@ -563,6 +635,9 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
       try { await client.query('ROLLBACK'); } catch (_) {}
     }
     console.error('[staff contract PUT]', err.message);
+    if (err.code === '23514' && err.constraint === 'staff_contracts_check') {
+      return res.status(400).json({ error: 'The contract end date cannot be earlier than its start date.' });
+    }
     res.status(500).json({ error: 'Unable to save staff contract.' });
   } finally {
     if (client) client.release();

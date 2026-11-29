@@ -2,7 +2,7 @@ const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
 const pool = require('../src/config/database');
 
 const TEST_MONTH = 12;
-const TEST_YEAR = 2198;
+let TEST_YEAR = 2198;
 
 let agent;
 let csrfToken;
@@ -21,6 +21,18 @@ beforeAll(async () => {
   schoolId = school.rows[0]?.id;
   if (!schoolId) throw new Error('Contract payroll tests require a school record.');
 
+  // Choose a year beyond any already-approved payroll in this shared test
+  // database so contract changes are tested outside immutable payroll periods.
+  const latestApproved = await pool.query(`
+    SELECT MAX(year)::int AS latest_year
+    FROM payroll_runs
+    WHERE school_id=$1 AND status IN ('processed','paid')
+  `, [schoolId]);
+  TEST_YEAR = Math.max(2198, Number(latestApproved.rows[0]?.latest_year || 0) + 1);
+  if (TEST_YEAR > 2200) {
+    throw new Error('Contract payroll tests require an unused tax year at or before 2200.');
+  }
+
   const suffix = Date.now().toString().slice(-8);
   employeeNumber = `EMP-${suffix}`;
   contractorNumber = `CON-${suffix}`;
@@ -28,11 +40,11 @@ beforeAll(async () => {
   const employee = await pool.query(`
     INSERT INTO staff (
       school_id, first_name, last_name, staff_number, employment_type,
-      is_active, basic_salary, bank_name, bank_account
+      employment_date, is_active, basic_salary, bank_name, bank_account
     )
-    VALUES ($1,'Fixed','TermEmployee',$2,'contract',true,15000,'Zanaco','1234567890')
+    VALUES ($1,'Fixed','TermEmployee',$2,'contract',$3::date,true,15000,'Zanaco','1234567890')
     RETURNING id
-  `, [schoolId, employeeNumber]);
+  `, [schoolId, employeeNumber, `${TEST_YEAR}-01-01`]);
   employeeId = employee.rows[0].id;
 
   const contractor = await pool.query(`
@@ -90,6 +102,56 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       });
     expect(rejected.status).toBe(400);
     expect(rejected.body.code).toBe('EMPLOYEE_PAYE_REQUIRED');
+  });
+
+  test('saving a contract on its existing effective date updates the current version safely', async () => {
+    const before = await agent.get(`/api/staff/${employeeId}/contract`);
+    expect(before.status).toBe(200);
+    const currentContract = before.body.contract;
+    const contractId = currentContract.id;
+    const effectiveFrom = String(currentContract.effective_from).slice(0, 10);
+
+    const saved = await agent.put(`/api/staff/${employeeId}/contract`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        contract_type: 'FIXED_TERM',
+        contract_reference: `REVIEW-${employeeNumber}`,
+        effective_from: effectiveFrom,
+        effective_to: null,
+        fee_basis: 'FLAT',
+        contract_fee_amount: 0,
+        hourly_rate: 0,
+        paye_enabled: true,
+        napsa_enabled: true,
+        nhima_enabled: true,
+        wht_rate: 0,
+        wht_category: 'NONE',
+        tax_residency: 'RESIDENT',
+        wht_scope_confirmed: false,
+        independent_contractor_verified: false,
+        classification_reason: 'Reviewed existing fixed-term agreement',
+      });
+
+    expect(saved.status).toBe(200);
+    expect(saved.body.contract.id).toBe(contractId);
+    expect(saved.body.contract.is_current).toBe(true);
+    expect(saved.body.contract.effective_to).toBeNull();
+    expect(saved.body.previous_contract.id).toBe(contractId);
+
+    const history = await pool.query(
+      'SELECT id, is_current, effective_from, effective_to FROM staff_contracts WHERE staff_id=$1 ORDER BY effective_from',
+      [employeeId]
+    );
+    expect(history.rows).toHaveLength(1);
+    expect(history.rows[0].id).toBe(contractId);
+    expect(history.rows[0].is_current).toBe(true);
+    expect(history.rows[0].effective_to).toBeNull();
+
+    const audit = await pool.query(
+      'SELECT id FROM staff_contract_audit WHERE staff_id=$1 AND staff_contract_id=$2',
+      [employeeId, contractId]
+    );
+    expect(audit.rows.length).toBeGreaterThan(0);
   });
 
   test('contractor classification requires verified independence and valid WHT category', async () => {

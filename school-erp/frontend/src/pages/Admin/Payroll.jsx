@@ -761,7 +761,7 @@ export default function Payroll() {
                   </div>
                   <div className="payroll-result-breakdown">
                     <span>Type <b>{item.contract_type}</b></span>
-                    {item.employment_period_days > 0 && <span>Eligible days <b>{item.employment_paid_days}/{item.employment_period_days}</b></span>
+                    {item.employment_period_days > 0 && <span>Eligible days <b>{item.employment_paid_days}/{item.employment_period_days}</b></span>}
                     <span>PAYE <b>{fmtK(item.paye_tax)}</b></span>
                     <span>WHT <b>{fmtK(item.withholding_tax)}</b></span>
                     <span>NAPSA <b>{fmtK(item.napsa_employee)}</b></span>

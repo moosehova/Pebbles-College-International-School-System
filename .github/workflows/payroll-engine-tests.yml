@@ -29,6 +29,9 @@ on:
       - 'school-erp/frontend/src/pages/Admin/Payroll.jsx'
       - 'school-erp/frontend/src/pages/Admin/StaffProfile.jsx'
       - 'school-erp/frontend/src/index.css'
+      - 'school-erp/frontend/src/components/payroll/**'
+      - 'school-erp/frontend/src/utils/payrollPreview.js'
+      - 'school-erp/frontend/tests/payrollPreview.test.js'
       - 'school-erp/backend/tests/payroll-engine.unit.test.js'
       - 'school-erp/backend/package.json'
       - 'school-erp/backend/package-lock.json'
@@ -161,6 +164,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Test live payroll preview calculation
+        run: node --test tests/payrollPreview.test.js
 
       - name: Build frontend
         run: npm run build

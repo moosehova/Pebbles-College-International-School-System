@@ -389,8 +389,8 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
   if (!structureByType[contractType]) {
     return res.status(400).json({ error: 'Select a valid contract classification.' });
   }
-  if (!['FLAT', 'HOURLY'].includes(feeBasis)) {
-    return res.status(400).json({ error: 'fee_basis must be FLAT or HOURLY.' });
+  if (!['FLAT', 'HOURLY', 'UNIT'].includes(feeBasis)) {
+    return res.status(400).json({ error: 'fee_basis must be FLAT, HOURLY or UNIT.' });
   }
 
   const payeEnabled = body.paye_enabled;
@@ -484,8 +484,13 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
   }
   const contractFeeAmount = Number(body.contract_fee_amount || 0);
   const hourlyRate = Number(body.hourly_rate || 0);
-  if (![contractFeeAmount, hourlyRate].every(value => Number.isFinite(value) && value >= 0)) {
-    return res.status(400).json({ error: 'Contract fee and hourly rate must be non-negative amounts.' });
+  const unitRate = Number(body.unit_rate || 0);
+  const unitLabel = String(body.unit_label || 'unit').trim();
+  if (![contractFeeAmount, hourlyRate, unitRate].every(value => Number.isFinite(value) && value >= 0)) {
+    return res.status(400).json({ error: 'Contract fee, hourly rate and unit rate must be non-negative amounts.' });
+  }
+  if (!unitLabel || unitLabel.length > 32) {
+    return res.status(400).json({ error: 'Enter a unit label between 1 and 32 characters.' });
   }
 
   let client;
@@ -564,25 +569,27 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
             fee_basis=$5,
             contract_fee_amount=$6,
             hourly_rate=$7,
-            paye_enabled=$8,
-            napsa_enabled=$9,
-            nhima_enabled=$10,
-            wht_rate=$11,
-            wht_category=$12,
-            tax_residency=$13,
-            wht_scope_confirmed=$14,
-            wht_exemption_reference=$15,
-            wht_exemption_valid_until=$16::date,
-            independent_contractor_verified=$17,
-            classification_reason=$18,
-            classification_reviewed_by=$19,
+            unit_label=$8,
+            unit_rate=$9,
+            paye_enabled=$10,
+            napsa_enabled=$11,
+            nhima_enabled=$12,
+            wht_rate=$13,
+            wht_category=$14,
+            tax_residency=$15,
+            wht_scope_confirmed=$16,
+            wht_exemption_reference=$17,
+            wht_exemption_valid_until=$18::date,
+            independent_contractor_verified=$19,
+            classification_reason=$20,
+            classification_reviewed_by=$21,
             classification_reviewed_at=NOW(),
             updated_at=NOW()
-        WHERE id=$20
+        WHERE id=$22
         RETURNING *
       `, [
         structureRes.rows[0].id, contractType, body.contract_reference || null,
-        effectiveTo, feeBasis, contractFeeAmount, hourlyRate,
+        effectiveTo, feeBasis, contractFeeAmount, hourlyRate, unitLabel, unitRate,
         payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory,
         taxResidency, whtScopeConfirmed, whtExemptionReference || null,
         whtExemptionValidUntil, independentContractorVerified,
@@ -604,21 +611,21 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
         INSERT INTO staff_contracts (
           school_id, staff_id, salary_structure_id, contract_type, contract_reference,
           effective_from, effective_to, is_current, fee_basis, contract_fee_amount, hourly_rate,
-          paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
+          unit_label, unit_rate, paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
           wht_scope_confirmed, wht_exemption_reference, wht_exemption_valid_until,
           independent_contractor_verified, classification_reason,
           classification_reviewed_by, classification_reviewed_at, created_by, updated_at
         )
         VALUES (
-          $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,
-          $11,$12,$13,$14,$15,$16,$17,$18,$19::date,
-          $20,$21,$22,NOW(),$22,NOW()
+          $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,$11,$12,
+          $13,$14,$15,$16,$17,$18,$19,$20::date,
+          $21,$22,$23,NOW(),$23,NOW()
         )
         RETURNING *
       `, [
         req.user.school_id, req.params.id, structureRes.rows[0].id, contractType,
         body.contract_reference || null, effectiveFrom, effectiveTo,
-        feeBasis, contractFeeAmount, hourlyRate,
+        feeBasis, contractFeeAmount, hourlyRate, unitLabel, unitRate,
         payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory, taxResidency,
         whtScopeConfirmed, whtExemptionReference || null, whtExemptionValidUntil,
         independentContractorVerified, classificationReason, req.user.id,

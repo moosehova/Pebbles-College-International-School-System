@@ -995,7 +995,8 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
   try {
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
-             s.bank_name, s.bank_account, s.nrc_number, s.employment_date,
+             s.bank_name, s.bank_account, s.bank_branch, s.bank_branch_code, s.bank_sort_code,
+             s.nrc_number, s.ssn_number, s.nhima_number, s.tpin, s.employment_date,
              sc.name as school_name, sc.address as school_address,
              sc.phone as school_phone, sc.email as school_email, pr.status as run_status,
              pr.statutory_config_snapshot
@@ -1074,6 +1075,13 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           housing_allowance: p.housing_allowance,
           transport_allowance: p.transport_allowance,
           responsibility_allowance: p.responsibility_allowance,
+          lunch_allowance: p.lunch_allowance,
+          children_bus_care_allowance: p.children_bus_care_allowance,
+          gratuity: p.gratuity,
+          gratuity_accrual: p.gratuity_accrual,
+          contract_units: p.contract_units,
+          contract_unit_rate: p.contract_unit_rate,
+          contract_unit_label: p.contract_unit_label,
           bonus: p.bonus,
           overtime: p.overtime,
           commission: p.commission,
@@ -1157,6 +1165,12 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const housing        = parseFloat(sn.housing_allowance        ?? p.housing_allowance        ?? 0);
       const transport      = parseFloat(sn.transport_allowance      ?? p.transport_allowance      ?? 0);
       const responsibility = parseFloat(sn.responsibility_allowance ?? p.responsibility_allowance ?? 0);
+      const lunch = parseFloat(sn.lunch_allowance ?? p.lunch_allowance ?? 0);
+      const busCare = parseFloat(sn.children_bus_care_allowance ?? p.children_bus_care_allowance ?? 0);
+      const gratuity = parseFloat(sn.gratuity ?? p.gratuity ?? 0);
+      const contractUnits = parseFloat(sn.contract_units ?? p.contract_units ?? 0);
+      const contractUnitRate = parseFloat(sn.contract_unit_rate ?? p.contract_unit_rate ?? 0);
+      const contractUnitLabel = sn.contract_unit_label ?? p.contract_unit_label ?? 'session';
       const basicSalary    = sn.basic_salary ?? p.basic_salary;
       const contractFee = parseFloat(sn.contract_fee_amount ?? p.contract_fee_amount ?? 0);
       const reimbursements = parseFloat(sn.contract_reimbursements ?? p.contract_reimbursements ?? 0);
@@ -1164,7 +1178,9 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const earningsItems = isPaymentVoucher
         ? isContractor
           ? [
-              { label: 'Contract service fee', value: fmt(contractFee) },
+              ...(String(sn.contract_snapshot?.feeBasis || p.contract_snapshot?.feeBasis || '').toUpperCase() === 'UNIT'
+                ? [{ label: `${contractUnits} ${contractUnitLabel} × ${fmt(contractUnitRate)}`, value: fmt(contractFee) }]
+                : [{ label: 'Contract service fee', value: fmt(contractFee) }]),
               ...(reimbursements > 0 ? [{ label: 'Agreed reimbursements', value: fmt(reimbursements) }] : []),
             ]
           : [{ label: 'Stipend amount', value: fmt(stipendAmount) }]
@@ -1173,6 +1189,9 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
         if (housing > 0) earningsItems.push({ label: 'Housing allowance', value: fmt(housing) });
         if (transport > 0) earningsItems.push({ label: 'Transport allowance', value: fmt(transport) });
         if (responsibility > 0) earningsItems.push({ label: 'Responsibility allow.', value: fmt(responsibility) });
+        if (lunch > 0) earningsItems.push({ label: 'Lunch allowance', value: fmt(lunch) });
+        if (busCare > 0) earningsItems.push({ label: 'Children on bus care', value: fmt(busCare) });
+        if (gratuity > 0) earningsItems.push({ label: 'Gratuity paid', value: fmt(gratuity) });
         const variableEarningLines = [
           ['Bonus', sn.bonus ?? p.bonus],
           ['Overtime', sn.overtime ?? p.overtime],
@@ -1263,6 +1282,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const employerNapsa = parseFloat(sn.napsa_employer ?? p.napsa_employer ?? 0);
       const employerNhima = parseFloat(sn.nhima_employer ?? p.nhima_employer ?? 0);
       const employerSdl = parseFloat(sn.employer_sdl ?? p.employer_sdl ?? 0);
+      const employerGratuityAccrual = parseFloat(sn.gratuity_accrual ?? p.gratuity_accrual ?? 0);
       const employerStatutory = parseFloat(sn.total_employer_statutory ?? p.total_employer_statutory ?? (employerNapsa + employerNhima + employerSdl));
       const costToCompany = parseFloat(sn.total_cost_to_company ?? p.total_cost_to_company ?? (parseFloat(p.gross_salary || 0) + employerStatutory));
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
@@ -1272,6 +1292,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
         ['NAPSA employer', employerNapsa],
         ['NHIMA employer', employerNhima],
         ['SDL employer', employerSdl],
+        ['Gratuity accrual', employerGratuityAccrual],
         ['Total employer cost (CTC)', costToCompany],
       ];
       const costColW = contentW / costColumns.length;
@@ -1529,10 +1550,12 @@ router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res)
     await client.query('DELETE FROM payroll_payment_batch_items WHERE batch_id=$1', [paymentBatch.id]);
     await client.query(`
       INSERT INTO payroll_payment_batch_items
-        (batch_id, payroll_item_id, staff_id, payee_name, bank_name, bank_account, net_pay, status)
+        (batch_id, payroll_item_id, staff_id, payee_name, bank_name, bank_account, net_pay, status,
+         bank_branch, bank_branch_code, bank_sort_code)
       SELECT $1, pi.id, pi.staff_id,
              CONCAT_WS(' ', s.first_name, s.last_name),
-             s.bank_name, s.bank_account, pi.net_salary, 'APPROVED'
+             s.bank_name, s.bank_account, pi.net_salary, 'APPROVED',
+             s.bank_branch, s.bank_branch_code, s.bank_sort_code
       FROM payroll_items pi
       JOIN staff s ON s.id=pi.staff_id
       WHERE pi.payroll_run_id=$2
@@ -1883,7 +1906,7 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
     const monthName = MONTH_NAMES[(run.month || 1) - 1];
     const headers = [
       'Staff No','Contract Type','Surname','First Name','Position','Department',
-      'Basic Pay','Fixed Allowances','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
+      'Basic Pay','Housing','Transport','Responsibility','Lunch','Bus Care','Gratuity Paid','Gratuity Accrued','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
       'NAPSA (Employee)','NAPSA (Employer)',
       'NHIMA (Employee)','NHIMA (Employer)','SDL (Employer)',
       'PAYE','Withholding Tax','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
@@ -1900,7 +1923,9 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
         .reduce((s,v) => s + (parseFloat(v)||0), 0);
       return [
         item.staff_number, item.contract_type, item.last_name, item.first_name, item.position, item.department,
-        fmtNum(item.basic_salary), fmtNum(item.allowances),
+        fmtNum(item.basic_salary), fmtNum(item.housing_allowance), fmtNum(item.transport_allowance),
+        fmtNum(item.responsibility_allowance), fmtNum(item.lunch_allowance), fmtNum(item.children_bus_care_allowance),
+        fmtNum(item.gratuity), fmtNum(item.gratuity_accrual),
         fmtNum(item.bonus), fmtNum(item.overtime), fmtNum(item.commission),
         fmtNum(item.leave_pay), fmtNum(item.fees), fmtNum(item.other_taxable_emoluments),
         fmtNum(item.variable_earnings_total), fmtNum(item.gross_salary),
@@ -1988,7 +2013,8 @@ router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) =
     if (!batch) return res.status(409).json({ error: 'An approved payment batch is not available for this payroll run.' });
 
     const recipients = await pool.query(`
-      SELECT bi.payee_name, bi.bank_name, bi.bank_account, bi.net_pay,
+      SELECT bi.payee_name, bi.bank_name, bi.bank_account, bi.bank_branch,
+             bi.bank_branch_code, bi.bank_sort_code, bi.net_pay,
              s.staff_number, pi.contract_type,
              CONCAT('PAY-', $2::TEXT, '-', LPAD($3::TEXT, 2, '0'), '-', s.staff_number) AS payment_reference
       FROM payroll_payment_batch_items bi
@@ -2006,10 +2032,10 @@ router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) =
       });
     }
 
-    const headers = ['Payee Name','Bank Name','Account Number','Amount','Currency','Payment Reference','Contract Type'];
+    const headers = ['Payee Name','Bank Name','Branch','Branch Code','Sort Code','Account Number','Amount','Currency','Payment Reference','Contract Type'];
     const esc = value => `"${String(value == null ? '' : value).replace(/"/g, '""')}"`;
     const rows = recipients.rows.map(row => [
-      row.payee_name, row.bank_name, row.bank_account,
+      row.payee_name, row.bank_name, row.bank_branch, row.bank_branch_code, row.bank_sort_code, row.bank_account,
       Number(row.net_pay).toFixed(2), batch.currency, row.payment_reference, row.contract_type,
     ].map(esc).join(','));
     const csv = [headers.map(esc).join(','), ...rows].join('\r\n');
@@ -2031,20 +2057,20 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
     paye: {
       filename: 'zra-paye-return',
       predicate: 'pi.paye_enabled=TRUE',
-      headers: ['Staff No','Surname','First Name','Contract Type','Gross Emoluments','PAYE'],
-      values: row => [row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.paye_tax],
+      headers: ['TPIN','NRC','Staff No','Surname','First Name','Contract Type','Gross Emoluments','PAYE'],
+      values: row => [row.tpin,row.nrc_number,row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.paye_tax],
     },
     napsa: {
       filename: 'napsa-return',
       predicate: 'pi.napsa_enabled=TRUE',
-      headers: ['Staff No','Surname','First Name','Contract Type','Gross Emoluments','NAPSA Employee','NAPSA Employer'],
-      values: row => [row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.napsa_employee,row.napsa_employer],
+      headers: ['NAPSA / SSN Number','NRC','Staff No','Surname','First Name','Contract Type','Gross Emoluments','NAPSA Employee','NAPSA Employer'],
+      values: row => [row.ssn_number,row.nrc_number,row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.napsa_employee,row.napsa_employer],
     },
     nhima: {
       filename: 'nhima-return',
       predicate: 'pi.nhima_enabled=TRUE',
-      headers: ['Staff No','Surname','First Name','Contract Type','Gross Emoluments','NHIMA Employee','NHIMA Employer'],
-      values: row => [row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.nhima_employee,row.nhima_employer],
+      headers: ['NHIMA Number','NRC','Staff No','Surname','First Name','Contract Type','Gross Emoluments','NHIMA Employee','NHIMA Employer'],
+      values: row => [row.nhima_number,row.nrc_number,row.staff_number,row.last_name,row.first_name,row.contract_type,row.gross_salary,row.nhima_employee,row.nhima_employer],
     },
     wht: {
       filename: 'zra-wht-schedule',
@@ -2071,6 +2097,7 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
 
     const result = await pool.query(`
       SELECT pi.*, s.first_name, s.last_name, s.staff_number,
+             s.nrc_number, s.ssn_number, s.nhima_number, s.tpin,
              CONCAT_WS(' ',s.first_name,s.last_name) AS payee_name,
              $2::INTEGER AS month, $3::INTEGER AS year
       FROM payroll_items pi

@@ -207,6 +207,7 @@ router.get('/variable-earnings', requirePermission('payroll.view'), async (req, 
         COALESCE(NULLIF(v.contract_hourly_rate,0), sc.hourly_rate, 0) AS contract_hourly_rate,
         COALESCE(v.contract_reimbursements, 0) AS contract_reimbursements,
         COALESCE(NULLIF(v.stipend_amount,0), sc.contract_fee_amount, 0) AS stipend_amount,
+        COALESCE(v.wht_tax_point_date::TEXT, '') AS wht_tax_point_date,
         COALESCE(v.bonus, 0) AS bonus,
         COALESCE(v.overtime, 0) AS overtime,
         COALESCE(v.commission, 0) AS commission,
@@ -281,6 +282,17 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       }
       contractorFields[field] = Number(raw.toFixed(2));
     }
+    const rawTaxPointDate = typeof entry.wht_tax_point_date === 'string' ? entry.wht_tax_point_date.trim() : '';
+    if (rawTaxPointDate) {
+      const parsedTaxPointDate = new Date(`${rawTaxPointDate}T00:00:00.000Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawTaxPointDate) ||
+          Number.isNaN(parsedTaxPointDate.getTime()) ||
+          parsedTaxPointDate.toISOString().slice(0, 10) !== rawTaxPointDate) {
+        return res.status(400).json({ error: 'wht_tax_point_date must be a valid ISO date (YYYY-MM-DD).' });
+      }
+    }
+    contractorFields.wht_tax_point_date = rawTaxPointDate || null;
+
     const rawCustomDeduction = entry.custom_deduction === '' || entry.custom_deduction == null
       ? 0
       : Number(entry.custom_deduction);
@@ -327,7 +339,8 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
                COALESCE(sc.contract_type, 'PERMANENT') AS contract_type,
                COALESCE(sc.fee_basis, 'FLAT') AS fee_basis,
                COALESCE(sc.contract_fee_amount, 0)::NUMERIC AS contract_default_fee,
-               COALESCE(sc.hourly_rate, 0)::NUMERIC AS contract_default_hourly_rate
+               COALESCE(sc.hourly_rate, 0)::NUMERIC AS contract_default_hourly_rate,
+               COALESCE(sc.wht_rate, 0)::NUMERIC AS contract_wht_rate
         FROM staff s
         LEFT JOIN LATERAL (
           SELECT *
@@ -354,6 +367,14 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
           : (entry.contract_fee_amount || Number(staff.contract_default_fee));
         const contractorGross = contractFee + entry.contract_reimbursements;
         const stipendGross = entry.stipend_amount || Number(staff.contract_default_fee);
+        if (staff.contract_type === 'CONTRACTOR' && Number(staff.contract_wht_rate) > 0 && !entry.wht_tax_point_date) {
+          await client.query('ROLLBACK');
+          transactionStarted = false;
+          return res.status(400).json({
+            error: 'Enter the earliest WHT tax point date (payment, accrual or when the fee becomes due) for every contractor payment with withholding tax.',
+            code: 'WHT_TAX_POINT_DATE_REQUIRED',
+          });
+        }
         const fixedGross = Number(staff.basic_salary) +
           Number(staff.housing_allowance) +
           Number(staff.transport_allowance) +
@@ -380,7 +401,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       const existingRes = await client.query(`
         SELECT bonus, overtime, commission, leave_pay, fees,
                other_taxable_emoluments, contract_fee_amount, contract_hours,
-               contract_hourly_rate, contract_reimbursements, stipend_amount, notes
+               contract_hourly_rate, contract_reimbursements, stipend_amount, wht_tax_point_date, notes
         FROM payroll_variable_earnings
         WHERE school_id=$1 AND staff_id=$2 AND month=$3 AND year=$4
         FOR UPDATE
@@ -399,6 +420,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
         contract_hourly_rate: entry.contract_hourly_rate,
         contract_reimbursements: entry.contract_reimbursements,
         stipend_amount: entry.stipend_amount,
+        wht_tax_point_date: entry.wht_tax_point_date,
         notes: entry.notes || null,
       };
       const hasAnyEarnings = VARIABLE_EARNING_FIELDS.some(field => nextValues[field] > 0) ||
@@ -409,7 +431,8 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
             Number(previous[field] || 0) !== nextValues[field]
           ) || ['contract_fee_amount','contract_hours','contract_hourly_rate','contract_reimbursements','stipend_amount'].some(field =>
             Number(previous[field] || 0) !== nextValues[field]
-          ) || (previous.notes || '') !== (nextValues.notes || '')
+          ) || (previous.wht_tax_point_date ? String(previous.wht_tax_point_date).slice(0,10) : null) !== nextValues.wht_tax_point_date
+          || (previous.notes || '') !== (nextValues.notes || '')
         : hasAnyEarnings || hasNotes;
 
       // A first-time all-zero row is already the default. Do not create noisy
@@ -419,9 +442,9 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
           INSERT INTO payroll_variable_earnings
             (school_id, staff_id, month, year, bonus, overtime, commission,
              leave_pay, fees, other_taxable_emoluments, contract_fee_amount, contract_hours,
-             contract_hourly_rate, contract_reimbursements, stipend_amount,
+             contract_hourly_rate, contract_reimbursements, stipend_amount, wht_tax_point_date,
              notes, created_by, updated_by, updated_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,NOW())
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17,$18,$18,NOW())
           ON CONFLICT (school_id, staff_id, month, year) DO UPDATE SET
             bonus=EXCLUDED.bonus,
             overtime=EXCLUDED.overtime,
@@ -434,6 +457,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
             contract_hourly_rate=EXCLUDED.contract_hourly_rate,
             contract_reimbursements=EXCLUDED.contract_reimbursements,
             stipend_amount=EXCLUDED.stipend_amount,
+            wht_tax_point_date=EXCLUDED.wht_tax_point_date,
             notes=EXCLUDED.notes,
             updated_by=EXCLUDED.updated_by,
             updated_at=NOW()
@@ -442,7 +466,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
           entry.bonus, entry.overtime, entry.commission, entry.leave_pay,
           entry.fees, entry.other_taxable_emoluments, entry.contract_fee_amount,
           entry.contract_hours, entry.contract_hourly_rate, entry.contract_reimbursements,
-          entry.stipend_amount, nextValues.notes, req.user.id,
+          entry.stipend_amount, entry.wht_tax_point_date, nextValues.notes, req.user.id,
         ]);
 
         await client.query(`
@@ -677,6 +701,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
                  COALESCE(NULLIF(v.contract_hourly_rate,0), sc.hourly_rate, 0) AS contract_hourly_rate,
                  COALESCE(v.contract_reimbursements,0) AS contract_reimbursements,
                  COALESCE(NULLIF(v.stipend_amount,0), sc.contract_fee_amount, 0) AS stipend_amount,
+                 v.wht_tax_point_date,
                  COALESCE(d.amount,0) AS custom_deduction
           FROM staff s
           LEFT JOIN payroll_variable_earnings v
@@ -832,10 +857,10 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            employer_sdl, total_employee_deductions, total_employer_statutory, total_cost_to_company,
            contract_type, salary_structure_code, contract_fee_amount, contract_hours,
            contract_hourly_rate, contract_reimbursements, stipend_amount,
-           paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, contract_snapshot)
+           paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, wht_tax_point_date, contract_snapshot)
         VALUES (
           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
-          $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41::jsonb
+          $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42::jsonb
         )
         RETURNING *
       `, [
@@ -852,6 +877,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         contractType, salaryStructureCode, contractorFeeForWht, contractHours,
         contractHourlyRate, contractReimbursements, stipendAmount,
         payeEnabled, napsaEnabled, nhimaEnabled, whtRate, calc.withholding_tax,
+        variable.wht_tax_point_date || null,
         JSON.stringify(contractSnapshot),
       ]);
       items.push(itemRes.rows[0]);
@@ -1937,12 +1963,12 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
     wht: {
       filename: 'zra-wht-schedule',
       predicate: "pi.contract_type='CONTRACTOR' AND pi.wht_rate > 0 AND pi.withholding_tax > 0",
-      headers: ['Payee','Staff No','Contract Type','WHT Category','Tax Residency','Contract Fee','WHT Rate','WHT Deducted','Reimbursements','Payment Period','Remittance Due'],
+      headers: ['Payee','Staff No','Contract Type','WHT Category','Tax Residency','Contract Fee','WHT Rate','WHT Deducted','Reimbursements','WHT Tax Point Date','Remittance Due Date','Payment Period'],
       values: row => [
         row.payee_name,row.staff_number,row.contract_type,
         row.contract_snapshot?.whtCategory || '',row.contract_snapshot?.taxResidency || '',
         row.contract_fee_amount,row.wht_rate,row.withholding_tax,row.contract_reimbursements,
-        `${row.month}/${row.year}`,row.remittance_due,
+        row.wht_tax_point_date,row.remittance_due,`${row.month}/${row.year}`,
       ],
     },
   };
@@ -1967,14 +1993,20 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
       ORDER BY s.last_name,s.first_name
     `, [run.id, run.month, run.year]);
 
-    const dueDate = new Date(Date.UTC(Number(run.year), Number(run.month), 14))
-      .toISOString().slice(0,10);
     const esc = value => `"${String(value == null ? '' : value).replace(/"/g, '""')}"`;
     const fmt = value => typeof value === 'number' || (value != null && value !== '' && !Number.isNaN(Number(value)))
       ? Number(value).toFixed(2)
       : (value ?? '');
     const rows = result.rows.map(row => {
-      const enriched = { ...row, remittance_due: dueDate };
+      let remittanceDue = '';
+      if (kind === 'wht' && row.wht_tax_point_date) {
+        const taxPoint = new Date(`${String(row.wht_tax_point_date).slice(0,10)}T00:00:00.000Z`);
+        if (!Number.isNaN(taxPoint.getTime())) {
+          remittanceDue = new Date(Date.UTC(taxPoint.getUTCFullYear(), taxPoint.getUTCMonth() + 1, 14))
+            .toISOString().slice(0,10);
+        }
+      }
+      const enriched = { ...row, remittance_due: remittanceDue };
       return definition.values(enriched).map(value => esc(fmt(value))).join(',');
     });
     const csv = [definition.headers.map(esc).join(','), ...rows].join('\r\n');

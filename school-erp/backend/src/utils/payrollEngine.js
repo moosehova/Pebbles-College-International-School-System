@@ -151,12 +151,12 @@ function computePayslip(input = {}, config = FALLBACK_CONFIG) {
   const nhimaEnabled = input.nhimaEnabled ?? input.nhima_enabled ?? true;
   const calculatedNapsa = calculateNAPSA(gross, config);
   const employeeNapsa = napsaEnabled ? calculatedNapsa : 0;
-  const employerNapsa = calculatedNapsa;
+  const employerNapsa = employeeNapsa;
 
   const nhimaBasis = String(config.nhima_basis || 'BASIC').toUpperCase() === 'GROSS' ? 'GROSS' : 'BASIC';
   const calculatedNhima = calculateNHIMA(basicSalary, gross, config);
   const employeeNhima = nhimaEnabled ? calculatedNhima : 0;
-  const employerNhima = calculatedNhima;
+  const employerNhima = employeeNhima;
 
   const employerSdl = round2(gross * asNumber(config.sdl_rate, 0.005));
 

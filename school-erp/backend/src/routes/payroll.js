@@ -176,7 +176,7 @@ function validPayrollPeriod(month, year) {
     Number(year) >= 2000 && Number(year) <= 2200;
 }
 
-// Variable emoluments belong to a staff member and payroll period, not their
+// Variable emoluments and custom deductions belong to a staff member and payroll period, not their
 // permanent salary profile.
 router.get('/variable-earnings', requirePermission('payroll.view'), async (req, res) => {
   try {
@@ -228,7 +228,7 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
   }
   const changeReason = typeof reason === 'string' ? reason.trim() : '';
   if (changeReason.length < 5) {
-    return res.status(400).json({ error: 'Enter a reason of at least 5 characters for this payroll earnings update.' });
+    return res.status(400).json({ error: 'Enter a reason of at least 5 characters for this payroll update.' });
   }
 
   const seen = new Set();
@@ -439,8 +439,8 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
       year: Number(year),
       requires_recalculation: requiresRecalculation,
       message: requiresRecalculation
-        ? 'Earnings saved. Recalculate payroll before review and approval.'
-        : 'Variable earnings saved for this payroll period.',
+        ? 'Payroll changes saved. Recalculate before review and approval.'
+        : 'Payroll earnings and deductions saved for this period.',
     });
   } catch (err) {
     if (transactionStarted && client) {

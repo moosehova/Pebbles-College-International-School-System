@@ -2007,7 +2007,7 @@ router.put('/:id/payment-batch/paid', requirePermission('payroll.manage'), async
 // EFT includes all approved payees (employees, verified contractors and
 // stipend payees) with positive net pay. It is sourced from the frozen batch
 // snapshot, not the mutable staff master record.
-router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) => {
+router.get('/:id/eft.csv', requirePermission('payroll.manage'), async (req, res) => {
   try {
     const batchRes = await pool.query(`
       SELECT b.*, pr.month, pr.year
@@ -2059,7 +2059,7 @@ router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) =
 
 // Printable finance-only payout schedule. Full bank details are exposed here,
 // separately from the Monthly Payroll Register, and come from the frozen approved batch.
-router.get('/:id/disbursement.pdf', requirePermission('payroll.documents.download'), async (req, res) => {
+router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (req, res) => {
   try {
     const batchRes = await pool.query(`
       SELECT b.*, pr.month, pr.year,

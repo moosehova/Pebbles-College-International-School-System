@@ -153,8 +153,8 @@ export default function Staff() {
               {form.payment_method === 'BANK' ? (
                 <>
                   <div className="form-row">
-                    <div className="form-group"><label className="form-label">Bank Name *</label><input className="form-control" required value={form.bank_name} onChange={e=>setForm({...form,bank_name:e.target.value})} placeholder="e.g. Zanaco, Stanbic" /></div>
-                    <div className="form-group"><label className="form-label">Bank Account Number *</label><input className="form-control" required value={form.bank_account} onChange={e=>setForm({...form,bank_account:e.target.value})} /></div>
+                    <div className="form-group"><label className="form-label">Bank Name *</label><input className="form-control" value={form.bank_name} onChange={e=>setForm({...form,bank_name:e.target.value})} placeholder="e.g. Zanaco, Stanbic" /></div>
+                    <div className="form-group"><label className="form-label">Bank Account Number *</label><input className="form-control" value={form.bank_account} onChange={e=>setForm({...form,bank_account:e.target.value})} /></div>
                   </div>
                   <div className="form-row">
                     <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={form.bank_branch} onChange={e=>setForm({...form,bank_branch:e.target.value})} /></div>

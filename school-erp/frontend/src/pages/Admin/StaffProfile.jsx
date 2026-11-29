@@ -114,7 +114,11 @@ export default function StaffProfile() {
           contract_type: current.contract_type || 'PERMANENT',
           salary_structure_code: current.salary_structure_code || 'STANDARD_EMPLOYEE',
           contract_reference: current.contract_reference || '',
-          effective_from: current.effective_from ? String(current.effective_from).slice(0, 10) : new Date().toISOString().slice(0, 10),
+          effective_from: current.effective_from
+            ? String(current.effective_from).slice(0, 10)
+            : res.data.employment_date
+              ? String(res.data.employment_date).slice(0, 10)
+              : '',
           effective_to: current.effective_to ? String(current.effective_to).slice(0, 10) : '',
           fee_basis: current.fee_basis || 'FLAT',
           contract_fee_amount: String(current.contract_fee_amount || 0),
@@ -641,6 +645,11 @@ export default function StaffProfile() {
                     <input className="form-control" readOnly value={contractData?.salary_structures?.find(x => x.code === contractForm.salary_structure_code)?.name || contractForm.salary_structure_code} />
                   </div>
                 </div>
+                {!contractData?.employment_date && (
+                  <div className="alert alert-warn mb-3">
+                    The original employment date is missing from this staff profile. Update the employment date in HR details before saving this contract, so payroll does not use the classification date as the employee’s start date.
+                  </div>
+                )}
                 <div className="form-row">
                   <div className="form-group">
                     <label className="form-label">Contract reference</label>

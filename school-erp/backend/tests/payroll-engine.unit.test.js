@@ -207,6 +207,85 @@ test('SDL is employer-only and included in cost to company, never employee deduc
   assert.equal(result.totalCostToCompany, 15975);
 });
 
+test('verified contractor fee uses WHT only and excludes employee statutory lines', () => {
+  const result = computePayslip({
+    contractType: 'CONTRACTOR',
+    basicSalary: 0,
+    taxableAllowances: 11000,
+    contractFeeAmount: 10000,
+    whtRate: 0.15,
+    payeEnabled: false,
+    napsaEnabled: false,
+    nhimaEnabled: false,
+  }, CONFIG_2026);
+
+  assert.equal(result.gross, 11000);
+  assert.equal(result.paye, 0);
+  assert.equal(result.employeeNapsa, 0);
+  assert.equal(result.employerNapsa, 0);
+  assert.equal(result.employeeNhima, 0);
+  assert.equal(result.employerNhima, 0);
+  assert.equal(result.employerSdl, 0);
+  assert.equal(result.withholdingTax, 1500);
+  assert.equal(result.totalEmployeeDeductions, 1500);
+  assert.equal(result.netPay, 9500);
+  assert.equal(result.totalCostToCompany, 11000);
+});
+
+test('contractor WHT is calculated on contract fee, excluding separately paid reimbursements', () => {
+  const result = computePayslip({
+    contractType: 'CONTRACTOR',
+    basicSalary: 0,
+    taxableAllowances: 11000,
+    contractFeeAmount: 10000,
+    whtRate: 0.15,
+    payeEnabled: false,
+    napsaEnabled: false,
+    nhimaEnabled: false,
+    otherDeductions: 250,
+  }, CONFIG_2026);
+
+  assert.equal(result.withholdingTax, 1500);
+  assert.equal(result.gross, 11000);
+  assert.equal(result.netPay, 9250);
+});
+
+test('fixed-term employment stays on employee PAYE and statutory calculation', () => {
+  const result = computePayslip({
+    contractType: 'FIXED_TERM',
+    basicSalary: 15000,
+    taxableAllowances: 0,
+    payeEnabled: true,
+    napsaEnabled: true,
+    nhimaEnabled: true,
+  }, CONFIG_2026);
+
+  assert.equal(result.paye, 3176);
+  assert.equal(result.employeeNapsa, 750);
+  assert.equal(result.employeeNhima, 150);
+  assert.equal(result.employerSdl, 75);
+  assert.equal(result.withholdingTax, 0);
+});
+
+test('stipend payment structure can be configured without employee statutory deductions', () => {
+  const result = computePayslip({
+    contractType: 'STIPEND',
+    basicSalary: 0,
+    taxableAllowances: 2500,
+    payeEnabled: false,
+    napsaEnabled: false,
+    nhimaEnabled: false,
+  }, CONFIG_2026);
+
+  assert.equal(result.gross, 2500);
+  assert.equal(result.paye, 0);
+  assert.equal(result.employeeNapsa, 0);
+  assert.equal(result.employeeNhima, 0);
+  assert.equal(result.employerSdl, 0);
+  assert.equal(result.withholdingTax, 0);
+  assert.equal(result.netPay, 2500);
+});
+
 test('custom deductions are subtracted after PAYE, NAPSA and NHIMA', () => {
   const withoutCustom = computePayslip({
     basicSalary: 15000,

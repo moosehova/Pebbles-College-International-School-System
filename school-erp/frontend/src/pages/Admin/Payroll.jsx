@@ -146,7 +146,7 @@ export default function Payroll() {
       return true
     }
     if (earningsReason.trim().length < 5) {
-      toast.error('Please enter a reason for this payroll earnings update.')
+      toast.error('Please enter a reason for this payroll update.')
       return false
     }
 
@@ -405,8 +405,8 @@ export default function Payroll() {
       <section className="card payroll-earnings-panel mb-4">
         <div className="card-header payroll-panel-header">
           <div>
-            <div className="card-title">Variable taxable emoluments</div>
-            <p className="payroll-card-description">Enter period-specific earnings. These are added to fixed salary and allowances before PAYE is calculated.</p>
+            <div className="card-title">Payroll earnings & deductions</div>
+            <p className="payroll-card-description">Enter period-specific taxable earnings and custom deductions. Earnings are included in gross before PAYE; custom deductions reduce net pay after statutory deductions.</p>
           </div>
           <span className={`badge ${periodProcessed ? 'badge-gray' : 'badge-blue'}`}>{periodProcessed ? 'Period locked' : periodLabel}</span>
         </div>
@@ -496,6 +496,7 @@ export default function Payroll() {
                       </label>
                       <footer className="payroll-employee-card-total">
                         <span>Variable earnings <strong>{fmtK(variableTotal)}</strong></span>
+                        <span>Custom deduction <strong>{fmtK(row.custom_deduction)}</strong></span>
                         <span>Estimated gross <strong>{fmtK(fixedGross + variableTotal)}</strong></span>
                       </footer>
                     </article>
@@ -554,7 +555,7 @@ export default function Payroll() {
           <div className="empty">
             <Calculator size={28}/>
             <div className="empty-title">Payroll has not been calculated</div>
-            <p>Enter any variable earnings above, save them, then calculate payroll for {periodLabel}.</p>
+            <p>Enter any variable earnings or custom deductions above, save them, then calculate payroll for {periodLabel}.</p>
             {canManagePayroll && <button className="btn btn-primary" onClick={handleGenerate} disabled={loading || !variableRows.length || variableDirty && earningsReason.trim().length < 5}>{loading ? 'Calculating…' : 'Calculate payroll'}</button>}
           </div>
         ) : (

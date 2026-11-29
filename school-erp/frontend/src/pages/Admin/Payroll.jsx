@@ -89,6 +89,7 @@ export default function Payroll() {
         paye_enabled: row.paye_enabled !== false,
         napsa_enabled: row.napsa_enabled !== false,
         nhima_enabled: row.nhima_enabled !== false,
+        wht_tax_point_date: row.wht_tax_point_date || '',
       })))
       setVariableDirty(false)
       setEarningsReason('')
@@ -192,6 +193,7 @@ export default function Payroll() {
           contract_hourly_rate: amount(row.contract_hourly_rate),
           contract_reimbursements: amount(row.contract_reimbursements),
           stipend_amount: amount(row.stipend_amount),
+          wht_tax_point_date: row.wht_tax_point_date || '',
           notes: row.notes || '',
         })),
       }
@@ -520,6 +522,13 @@ export default function Payroll() {
                             )}
                             <label className="payroll-earning-field"><span>Agreed reimbursements (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_reimbursements} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_reimbursements', event.target.value)} /></div></label>
                             <div className="payroll-earning-field"><span>Withholding tax ({Math.round(amount(row.wht_rate)*100)}%)</span><strong>{fmtK(rowEstimatedWht(row))}</strong></div>
+                            {amount(row.wht_rate) > 0 && (
+                              <label className="payroll-earning-field">
+                                <span>WHT tax point date</span>
+                                <input className="form-control" type="date" value={row.wht_tax_point_date || ''} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'wht_tax_point_date', event.target.value)} />
+                                <small>Earliest of payment, accrual or when the fee becomes due.</small>
+                              </label>
+                            )}
                           </>
                         ) : row.contract_type === 'STIPEND' ? (
                           <label className="payroll-earning-field"><span>Stipend amount (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.stipend_amount} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'stipend_amount', event.target.value)} /></div></label>

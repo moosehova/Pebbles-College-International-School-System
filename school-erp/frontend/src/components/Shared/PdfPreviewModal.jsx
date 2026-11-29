@@ -96,7 +96,7 @@ export default function PdfPreviewModal({ open, loading, blobUrl, pdfData, diag,
           display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,.3)',
         }}
       >
-        <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+        <div className="pdf-preview-header" style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
           <div>
             <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>Document preview</div>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>{filename}</div>

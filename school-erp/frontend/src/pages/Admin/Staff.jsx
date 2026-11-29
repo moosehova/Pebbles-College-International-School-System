@@ -12,7 +12,7 @@ export default function Staff() {
   const [showForm, setShowForm] = useState(false)
   const [inviting, setInviting] = useState(null)
   const [portalRoles, setPortalRoles] = useState([])
-  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', payment_method:'BANK', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', mobile_money_provider:'AIRTEL_MONEY', mobile_money_provider_other:'', mobile_money_number:'', email:'', photo_url:'', portal_role:'' })
+  const [form, setForm] = useState({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', contract_end_date:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', payment_method:'BANK', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', mobile_money_provider:'AIRTEL_MONEY', mobile_money_provider_other:'', mobile_money_number:'', email:'', photo_url:'', portal_role:'' })
 
   useEffect(() => {
     api.get('/staff').then(r => setStaff(r.data)).catch(() => setStaff([])).finally(() => setLoading(false))
@@ -38,7 +38,7 @@ export default function Staff() {
       return
     }
     setShowForm(false)
-    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', payment_method:'BANK', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', mobile_money_provider:'AIRTEL_MONEY', mobile_money_provider_other:'', mobile_money_number:'', email:'', photo_url:'', portal_role:'' })
+    setForm({ first_name:'', last_name:'', gender:'', position:'', department:'', phone:'', date_of_birth:'', address:'', employment_date:'', employment_type:'permanent', contract_end_date:'', basic_salary:'', housing_allowance:'', transport_allowance:'', responsibility_allowance:'', lunch_allowance:'', children_bus_care_allowance:'', gratuity_opening_balance:'', nrc_number:'', ssn_number:'', nhima_number:'', tpin:'', payment_method:'BANK', bank_name:'', bank_account:'', bank_branch:'', bank_branch_code:'', bank_sort_code:'', mobile_money_provider:'AIRTEL_MONEY', mobile_money_provider_other:'', mobile_money_number:'', email:'', photo_url:'', portal_role:'' })
   }
 
   const handleResendInvite = async (s, e) => {
@@ -121,6 +121,9 @@ export default function Staff() {
                     <option value="permanent">Permanent</option><option value="contract">Contract</option><option value="part_time">Part-time</option>
                   </select>
                 </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Contract End Date</label><input className="form-control" type="date" value={form.contract_end_date} onChange={e=>setForm({...form,contract_end_date:e.target.value})} /><small className="form-hint">Optional for fixed-term employment.</small></div>
               </div>
               <div className="form-row">
                 <div className="form-group" style={{ gridColumn:'1/-1' }}><label className="form-label">Home Address</label><input className="form-control" value={form.address} onChange={e=>setForm({...form,address:e.target.value})} /></div>
@@ -238,7 +241,7 @@ export default function Staff() {
                   <td style={{ fontSize:12 }}>{s.phone}</td>
                   <td style={{ fontWeight:600 }}>K {parseFloat(s.basic_salary||0).toLocaleString()}</td>
                   <td><span className="badge badge-gray" style={{ textTransform:'capitalize' }}>{s.employment_type}</span></td>
-                  <td><span className={`badge ${s.is_active?'badge-green':'badge-gray'}`}>{s.is_active?'Active':'Inactive'}</span></td>
+                  <td><span className={`badge ${({ PENDING:'badge-amber', ACTIVE:'badge-green', NOTICE:'badge-blue', SEPARATED:'badge-gray' })[s.employment_status] || (s.is_active?'badge-green':'badge-gray')}`}>{s.employment_status || (s.is_active?'ACTIVE':'SEPARATED')}</span></td>
                   <td onClick={e => e.stopPropagation()}>
                     {s.user_id && (
                       <button className="btn btn-ghost btn-sm" disabled={inviting === s.id} onClick={e => handleResendInvite(s, e)} title="Resend invite email" style={{ gap:4, whiteSpace:'nowrap' }}>

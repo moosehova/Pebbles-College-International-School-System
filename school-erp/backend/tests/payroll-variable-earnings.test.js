@@ -58,6 +58,8 @@ afterAll(async () => {
     await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
   }
   if (staffId) {
+    await pool.query('DELETE FROM payroll_custom_deductions_audit WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM payroll_custom_deductions WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM payroll_variable_earnings_audit WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM payroll_variable_earnings WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM staff WHERE id=$1', [staffId]);
@@ -75,6 +77,7 @@ describe('period variable taxable emoluments', () => {
     expect(Number(row.bonus)).toBe(0);
     expect(Number(row.overtime)).toBe(0);
     expect(Number(row.commission)).toBe(0);
+    expect(Number(row.custom_deduction)).toBe(0);
   });
 
   test('rejects negative earnings and missing audit reason', async () => {
@@ -87,6 +90,16 @@ describe('period variable taxable emoluments', () => {
         entries: [{ staff_id: staffId, bonus: -1 }],
       });
     expect(negative.status).toBe(400);
+
+    const negativeDeduction = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Test negative custom deduction',
+        entries: [{ staff_id: staffId, custom_deduction: -1 }],
+      });
+    expect(negativeDeduction.status).toBe(400);
 
     const noReason = await agent.put('/api/payroll/variable-earnings')
       .set('x-csrf-token', csrfToken)
@@ -104,13 +117,18 @@ describe('period variable taxable emoluments', () => {
       .send({
         month: TEST_MONTH,
         year: TEST_YEAR,
-        reason: 'Approved monthly variable earnings schedule',
-        entries: [{ staff_id: staffId, ...variableEarnings, notes: 'Approved by Finance' }],
+        reason: 'Approved monthly variable earnings and deductions',
+        entries: [{
+          staff_id: staffId,
+          ...variableEarnings,
+          custom_deduction: 250,
+          notes: 'Approved by Finance',
+        }],
       });
 
     expect(res.status).toBe(200);
     expect(res.body.saved).toBe(1);
-    expect(res.body.changed).toBe(1);
+    expect(res.body.changed).toBe(2);
 
     const audit = await pool.query(
       'SELECT reason, new_values FROM payroll_variable_earnings_audit WHERE staff_id=$1 AND month=$2 AND year=$3',
@@ -120,6 +138,15 @@ describe('period variable taxable emoluments', () => {
     expect(audit.rows[0].reason).toBe('Approved monthly variable earnings schedule');
     expect(Number(audit.rows[0].new_values.bonus)).toBe(1000);
     expect(Number(audit.rows[0].new_values.other_taxable_emoluments)).toBe(10);
+
+    const deductionAudit = await pool.query(
+      'SELECT previous_amount, new_amount, reason FROM payroll_custom_deductions_audit WHERE staff_id=$1 AND month=$2 AND year=$3',
+      [staffId, TEST_MONTH, TEST_YEAR]
+    );
+    expect(deductionAudit.rows).toHaveLength(1);
+    expect(deductionAudit.rows[0].previous_amount).toBeNull();
+    expect(Number(deductionAudit.rows[0].new_amount)).toBe(250);
+    expect(deductionAudit.rows[0].reason).toBe('Approved monthly variable earnings and deductions');
   });
 
   test('includes every taxable earning in gross, PAYE and the saved payslip item', async () => {
@@ -147,6 +174,7 @@ describe('period variable taxable emoluments', () => {
     expect(Number(item.leave_pay)).toBe(100);
     expect(Number(item.fees)).toBe(10);
     expect(Number(item.other_taxable_emoluments)).toBe(10);
+    expect(Number(item.other_deductions)).toBe(250);
 
     const config = await getStatutoryConfig(schoolId, TEST_YEAR);
     expect(Number(item.paye_tax)).toBeCloseTo(
@@ -198,6 +226,7 @@ describe('period variable taxable emoluments', () => {
           staff_id: staffId,
           ...variableEarnings,
           bonus: 1100,
+          custom_deduction: 250,
           notes: 'Corrected bonus approved by Finance',
         }],
       });
@@ -226,6 +255,11 @@ describe('period variable taxable emoluments', () => {
     expect(refreshed.rows).toHaveLength(1);
     expect(Number(refreshed.rows[0].bonus)).toBe(1100);
     expect(Number(refreshed.rows[0].gross_salary)).toBe(expectedGross + 100);
+    const refreshedDeduction = await pool.query(
+      'SELECT other_deductions, total_employee_deductions, net_salary FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
+      [payrollRunId, staffId]
+    );
+    expect(Number(refreshedDeduction.rows[0].other_deductions)).toBe(250);
     expect(Number(refreshed.rows[0].paye_tax)).toBeCloseTo(
       calculatePAYE(expectedGross + 100, config.paye_bands),
       2

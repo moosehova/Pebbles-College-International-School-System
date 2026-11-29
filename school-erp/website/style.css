@@ -1502,3 +1502,82 @@ img{height:auto}
   text-underline-offset: 2px;
   cursor: pointer;
 }
+
+
+/* Visitor live-chat attachments */
+.pebbles-chat-attach {
+  width: 38px;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #dce5ef;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #123d78;
+  cursor: pointer;
+  font-size: 17px;
+}
+.pebbles-chat-attach input { display: none; }
+.pebbles-chat-reply {
+  grid-template-columns: 38px minmax(0,1fr) 42px;
+  align-items: end;
+}
+.pebbles-chat-reply textarea {
+  min-width: 0;
+  min-height: 40px;
+  max-height: 104px;
+  font-size: 14px;
+}
+.pebbles-chat-file-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 13px 8px;
+  padding: 7px 10px;
+  border: 1px solid #dce5ef;
+  border-radius: 8px;
+  background: #f6f8fb;
+  color: #18365c;
+  font-size: 10px;
+}
+.pebbles-chat-file-pending[hidden] { display: none; }
+.pebbles-chat-file-pending span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pebbles-chat-file-pending button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #65758a;
+  font-size: 20px;
+  cursor: pointer;
+}
+.pebbles-chat-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 5px;
+  padding: 9px 11px;
+  border: 1px solid #dce5ef;
+  border-radius: 9px;
+  background: #fff;
+  color: #123d78;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.pebbles-chat-attachment strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media(max-width:520px) {
+  .pebbles-chat-reply { grid-template-columns: 34px minmax(0,1fr) 40px; gap: 6px; }
+  .pebbles-chat-attach { width: 34px; min-height: 42px; }
+  .pebbles-chat-reply button { width: 40px; min-height: 42px; }
+}

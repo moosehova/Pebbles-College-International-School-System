@@ -63,6 +63,7 @@ const MIGRATION_FILES = [
   'add_payroll_contractor_wht_tax_point.sql',
   'add_october_payroll_complete_detail.sql',
   'add_staff_payment_methods.sql',
+  'add_website_contact_live_chat.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

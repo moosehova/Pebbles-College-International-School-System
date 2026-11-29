@@ -78,7 +78,7 @@ test('2026 matrix case 1: NAPSA ON, BASIC NHIMA, PAYE and net pay match the stat
   assert.equal(result.totalCostToCompany, 15975);
 });
 
-test('2026 matrix case 2: NAPSA OFF changes employee net pay only, not PAYE or employer NAPSA', () => {
+test('2026 matrix case 2: NAPSA OFF changes NAPSA and net pay while PAYE stays identical', () => {
   const result = computePayslip({
     basicSalary: 15000,
     taxableAllowances: 0,
@@ -90,8 +90,9 @@ test('2026 matrix case 2: NAPSA OFF changes employee net pay only, not PAYE or e
   assert.equal(result.employeeNapsa, 0);
   assert.equal(result.employeeNhima, 150);
   assert.equal(result.netPay, 11674);
-  assert.equal(result.employerNapsa, 750);
-  assert.equal(result.totalCostToCompany, 15975);
+  assert.equal(result.employerNapsa, 0);
+  assert.equal(result.totalEmployerStatutory, 225);
+  assert.equal(result.totalCostToCompany, 15225);
 });
 
 test('2027 matrix case 3: split earnings, GROSS NHIMA basis and NAPSA earnings ceiling', () => {
@@ -150,7 +151,7 @@ test('PAYE is progressively calculated and rounded to two decimals', () => {
   assert.equal(calculatePAYE(50000, CONFIG_2027.paye_bands), 16451);
 });
 
-test('NAPSA employee toggle never changes PAYE or the employer contribution', () => {
+test('NAPSA contract toggle applies to both NAPSA sides but never changes PAYE', () => {
   const on = computePayrollItem(15000, CONFIG_2026, {
     napsa_enabled: true,
     nhima_enabled: true,
@@ -162,7 +163,7 @@ test('NAPSA employee toggle never changes PAYE or the employer contribution', ()
 
   assert.equal(on.paye_tax, off.paye_tax);
   assert.equal(off.napsa_employee, 0);
-  assert.equal(off.napsa_employer, on.napsa_employer);
+  assert.equal(off.napsa_employer, 0);
   assert.equal(Number((off.net_salary - on.net_salary).toFixed(2)), on.napsa_employee);
 });
 
@@ -172,7 +173,7 @@ test('NAPSA employee and employer contributions each respect the earnings ceilin
   assert.equal(result.napsa_employer, 1861.80);
 });
 
-test('NHIMA basis is configurable and employee exemptions do not remove employer NHIMA', () => {
+test('NHIMA basis is configurable and the contract switch controls both NHIMA sides', () => {
   const basic = computePayslip({
     basicSalary: 35000,
     taxableAllowances: 15000,
@@ -188,9 +189,9 @@ test('NHIMA basis is configurable and employee exemptions do not remove employer
   }, CONFIG_2027);
 
   assert.equal(basic.employeeNhima, 0);
-  assert.equal(basic.employerNhima, 350);
+  assert.equal(basic.employerNhima, 0);
   assert.equal(gross.employeeNhima, 0);
-  assert.equal(gross.employerNhima, 500);
+  assert.equal(gross.employerNhima, 0);
   assert.equal(basic.paye, gross.paye);
 });
 

@@ -189,10 +189,16 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
         other_taxable_emoluments: entry.other_taxable_emoluments,
         notes: entry.notes || null,
       };
-      const changed = !previous || VARIABLE_EARNING_FIELDS.some(field =>
-        Number(previous[field] || 0) !== nextValues[field]
-      ) || (previous.notes || '') !== (nextValues.notes || '');
+      const hasAnyEarnings = VARIABLE_EARNING_FIELDS.some(field => nextValues[field] > 0);
+      const hasNotes = Boolean(nextValues.notes);
+      const changed = previous
+        ? VARIABLE_EARNING_FIELDS.some(field =>
+            Number(previous[field] || 0) !== nextValues[field]
+          ) || (previous.notes || '') !== (nextValues.notes || '')
+        : hasAnyEarnings || hasNotes;
 
+      // A first-time all-zero row is already the default. Do not create noisy
+      // empty records or audit events for staff with no variable earnings.
       if (changed) {
         await client.query(`
           INSERT INTO payroll_variable_earnings

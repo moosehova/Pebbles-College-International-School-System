@@ -496,7 +496,7 @@ export default function StaffProfile() {
         </div>
       </div>
       {canViewPayroll && (
-        <div className="card mb-4">
+        <div className="card mb-4 statutory-deductions-card">
           <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="card-title">Statutory Deductions</span>
             <button
@@ -528,14 +528,14 @@ export default function StaffProfile() {
                   const isSaving = savingOverride === key
                   const isLocked = key === 'napsa_enabled' && overrides?.overrides?.napsa_exemption_locked
                   return (
-                    <div key={key} className="flex items-center justify-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                    <div key={key} className="flex items-center justify-between statutory-control-row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
                       <div>
                         <div style={{ fontWeight: 600, fontSize: 13 }}>{label}</div>
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>{desc}</div>
                       </div>
                       {canManagePayroll ? (
                         <button
-                          className="btn btn-ghost btn-sm btn-icon"
+                          className="btn btn-ghost btn-sm btn-icon statutory-control-button"
                           style={{ color: enabled ? 'var(--green)' : 'var(--muted)', padding: 0 }}
                           onClick={() => handleToggleOverride(key, enabled)}
                           disabled={!!savingOverride || !!isLocked || !overrideReason.trim()}
@@ -557,7 +557,7 @@ export default function StaffProfile() {
                     </div>
                   )
                 })}
-                <div className="flex items-center justify-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                <div className="flex items-center justify-between statutory-control-row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
                       PAYE <Lock size={11} strokeWidth={2} style={{ color: 'var(--muted)' }} />

@@ -761,7 +761,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
       // Employee loans are not carried into a genuine independent-contractor
       // payment voucher. Existing staff loan deductions remain on employee payroll.
       let loanDeduction = 0;
-      if (contractType !== 'CONTRACTOR') {
+      if (!['CONTRACTOR', 'STIPEND'].includes(contractType)) {
         const loansRes = await client.query(`
           SELECT installment_amount, outstanding_balance
           FROM staff_loans
@@ -1177,7 +1177,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
     {
       const loanRepayments   = sn.loan_repayments ?? liveLoanRepayments;
       const loanDeductionAmt = parseFloat(sn.loan_deduction ?? p.loan_deduction ?? 0);
-      if (!isDraftPayslip && loanDeductionAmt > 0 && loanRepayments && loanRepayments.length > 0) {
+      if (!isPaymentVoucher && !isDraftPayslip && loanDeductionAmt > 0 && loanRepayments && loanRepayments.length > 0) {
         doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
           .text('LOAN DEDUCTION SUMMARY', marginX, doc.y, { lineBreak: false });
         doc.y += 14;
@@ -1241,28 +1241,36 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       doc.y += 14;
     }
 
-    // ── Year-to-date (5 columns: Gross, NAPSA, NHIMA, PAYE, Net) ─
+    // Year-to-date for vouchers excludes employee statutory labels.
     {
-      const ytdY    = doc.y;
-      const ytdColW = contentW / 5;
+      const ytdY = doc.y;
+      const ytdColumns = isPaymentVoucher
+        ? [
+            ['CONTRACT FEES', ytd.contract_fees],
+            ['REIMBURSEMENTS', ytd.reimbursements],
+            ['WHT WITHHELD', ytd.withholding_tax],
+            ['STIPENDS', ytd.stipends],
+            ['NET PAID', ytd.net],
+          ]
+        : [
+            ['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['NHIMA', ytd.nhima],
+            ['PAYE', ytd.paye], ['NET PAY', ytd.net],
+          ];
+      const ytdColW = contentW / ytdColumns.length;
       const ytdLblY = ytdY + 16;
       const ytdValY = ytdY + 29;
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)
-        .text(`YEAR TO DATE  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
+        .text(`${isPaymentVoucher ? 'PAYMENTS TO DATE' : 'YEAR TO DATE'}  /  THROUGH ${monthName.toUpperCase()} ${p.year}`,
           marginX, ytdY, { lineBreak: false });
-      const ytdCols = [
-        ['GROSS PAY', ytd.gross], ['NAPSA', ytd.napsa], ['NHIMA', ytd.nhima],
-        ['PAYE', ytd.paye],       ['NET PAY', ytd.net],
-      ];
-      ytdCols.forEach(([lbl], i) => {
-        const x = marginX + ytdColW * i;
+      ytdColumns.forEach(([label], index) => {
+        const x = marginX + ytdColW * index;
         doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.muted)
-          .text(lbl, x, ytdLblY, { width: ytdColW - 8, lineBreak: false });
+          .text(label, x, ytdLblY, { width: ytdColW - 8, lineBreak: false });
       });
-      ytdCols.forEach(([, val], i) => {
-        const x = marginX + ytdColW * i;
-        doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
-          .text(`K ${parseFloat(val||0).toLocaleString('en-ZM',{minimumFractionDigits:2,maximumFractionDigits:2})}`,
+      ytdColumns.forEach(([, value], index) => {
+        const x = marginX + ytdColW * index;
+        doc.font(FONT_BOLD).fontSize(10).fillColor(BRAND.navy)
+          .text(`K ${parseFloat(value || 0).toLocaleString('en-ZM',{minimumFractionDigits:2,maximumFractionDigits:2})}`,
             x, ytdValY, { width: ytdColW - 8, lineBreak: false });
       });
       doc.y = ytdValY + 26;

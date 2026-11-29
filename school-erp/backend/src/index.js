@@ -43,6 +43,7 @@ const usersRoutes = require('./routes/users');
 const settingsRoutes = require('./routes/settings');
 const maintenanceRoutes = require('./routes/maintenance');
 const publicRoutes = require('./routes/public');
+const websiteInboxRoutes = require('./routes/website-inbox');
 const healthRoutes = require('./routes/health');
 const portalRoutes = require('./routes/portal');
 const chatRoutes = require('./routes/chat');
@@ -143,6 +144,7 @@ app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/health', healthRoutes);
 app.use('/api/portal', portalRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/website-inbox', websiteInboxRoutes);
 
 // Public website endpoints — open CORS, no auth
 app.options('/api/public/*', (req, res) => res.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Content-Type').sendStatus(200));

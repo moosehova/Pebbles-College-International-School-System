@@ -965,11 +965,12 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
            paye_enabled, napsa_enabled, nhima_enabled, wht_rate, withholding_tax, wht_tax_point_date, contract_snapshot,
            lunch_allowance, children_bus_care_allowance, gratuity, gratuity_accrual,
            contract_units, contract_unit_rate, contract_unit_label,
-           employment_paid_days, employment_period_days, employment_proration_factor, employment_proration_applied)
+           employment_paid_days, employment_period_days, employment_proration_factor, employment_proration_applied,
+           employment_period_start_date, employment_period_end_date)
         VALUES (
           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,
           $29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42::jsonb,
-          $43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53
+          $43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55
         )
         RETURNING *
       `, [
@@ -992,6 +993,7 @@ router.post('/generate', requirePermission('payroll.manage'), async (req, res) =
         contractUnits, contractUnitRate, contractUnitLabel,
         employmentProration.paidDays, employmentProration.periodDays,
         employmentProration.factor, employmentProrationApplied,
+        employmentProration.eligibleStartDate, employmentProration.eligibleEndDate,
       ]);
       items.push(itemRes.rows[0]);
     }
@@ -1128,6 +1130,8 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           employment_proration_factor: p.employment_proration_factor,
           employment_proration_applied: p.employment_proration_applied,
           employment_proration_method: p.employment_proration_method,
+          employment_period_start_date: p.employment_period_start_date,
+          employment_period_end_date: p.employment_period_end_date,
           contract_units: p.contract_units,
           contract_unit_rate: p.contract_unit_rate,
           contract_unit_label: p.contract_unit_label,

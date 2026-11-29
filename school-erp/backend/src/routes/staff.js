@@ -822,7 +822,12 @@ router.patch('/:id/employment', authorize('admin','super_admin'), async (req, re
   }
   const status = String(employment_status).toUpperCase();
   const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-  const isDate = value => !value || (datePattern.test(String(value)) && !Number.isNaN(Date.parse(String(value) + 'T00:00:00Z')));
+  const isDate = value => {
+    if (!value) return true;
+    if (!datePattern.test(String(value))) return false;
+    const parsed = new Date(String(value) + 'T00:00:00Z');
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === String(value);
+  };
   if (![notice_date,last_working_date,separation_date,contract_end_date].every(isDate)) {
     return res.status(400).json({ error: 'Enter valid employment dates.' });
   }

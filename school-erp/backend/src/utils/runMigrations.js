@@ -57,6 +57,7 @@ const MIGRATION_FILES = [
   'add_class_placement_pending_stage.sql',
   'add_employee_statutory_deduction_controls.sql',
   'add_payroll_variable_earnings.sql',
+  'add_year_versioned_statutory_config.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

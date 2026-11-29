@@ -54,6 +54,7 @@ router.get('/enquiries', async (req, res) => {
       where + " ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, created_at DESC LIMIT 200",
       params
     );
+    res.set({ 'Cache-Control': 'private, no-store, no-cache, max-age=0, must-revalidate', Pragma: 'no-cache', Expires: '0' });
     res.json(result.rows);
   } catch (err) {
     console.error('[website inbox enquiries]', err.message);
@@ -90,6 +91,7 @@ router.get('/chats', async (req, res) => {
       'FROM website_chat_conversations c ' + where + ' ORDER BY c.last_message_at DESC LIMIT 200',
       params
     );
+    res.set({ 'Cache-Control': 'private, no-store, no-cache, max-age=0, must-revalidate', Pragma: 'no-cache', Expires: '0' });
     res.json(result.rows);
   } catch (err) {
     console.error('[website inbox chats]', err.message);

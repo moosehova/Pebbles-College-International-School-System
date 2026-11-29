@@ -652,11 +652,13 @@ export default function StaffProfile() {
         )}
         <div className="stat-card">
           <div className="stat-label">Allowances</div>
-          <div className="stat-value">K {(parseFloat(staff.housing_allowance||0)+parseFloat(staff.transport_allowance||0)+parseFloat(staff.responsibility_allowance||0)).toLocaleString()}</div>
+          <div className="stat-value">K {(parseFloat(staff.housing_allowance||0)+parseFloat(staff.transport_allowance||0)+parseFloat(staff.responsibility_allowance||0)+parseFloat(staff.lunch_allowance||0)+parseFloat(staff.children_bus_care_allowance||0)).toLocaleString()}</div>
           <div className="stat-sub" style={{ lineHeight: 1.6 }}>
             {parseFloat(staff.housing_allowance||0) > 0 && <div>Housing: K {parseFloat(staff.housing_allowance).toLocaleString()}</div>}
             {parseFloat(staff.transport_allowance||0) > 0 && <div>Transport: K {parseFloat(staff.transport_allowance).toLocaleString()}</div>}
             {parseFloat(staff.responsibility_allowance||0) > 0 && <div>Responsibility: K {parseFloat(staff.responsibility_allowance).toLocaleString()}</div>}
+            {parseFloat(staff.lunch_allowance||0) > 0 && <div>Lunch: K {parseFloat(staff.lunch_allowance).toLocaleString()}</div>}
+            {parseFloat(staff.children_bus_care_allowance||0) > 0 && <div>Children on bus care: K {parseFloat(staff.children_bus_care_allowance).toLocaleString()}</div>}
           </div>
         </div>
         <div className="stat-card"><div className="stat-label">Employment</div><div className="stat-value" style={{ fontSize: 16, textTransform: 'capitalize' }}>{staff.employment_type}</div></div>

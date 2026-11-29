@@ -263,7 +263,7 @@ export default function ChatWidget() {
       )}
 
       {open && (
-        <div style={panelStyle}>
+        <div className="staff-chat-panel" style={panelStyle}>
           {/* Header */}
           <div style={{
             background: 'linear-gradient(135deg, #1E3A8A, #4C1D95)',

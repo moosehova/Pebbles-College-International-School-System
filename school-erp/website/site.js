@@ -147,7 +147,15 @@ enquiryModal.querySelector('form').addEventListener('submit',async e=>{
  }
 });
 
-// Keep contact CTAs on the website. Email addresses in the header/footer remain normal mail links.
+// Explicit in-page enquiry links are the preferred CTA pattern.
+document.addEventListener('click',e=>{
+ const trigger=e.target.closest('[data-enquiry-topic],a[href="#enquiry"]');
+ if(!trigger)return;
+ e.preventDefault();
+ openEnquiry(trigger.dataset.enquiryTopic||'General enquiry');
+});
+
+// Keep legacy contact CTAs on the website. Email addresses in the header/footer remain normal mail links.
 document.addEventListener('click',e=>{
  const link=e.target.closest('a[href^="mailto:Office.pebblescollege@gmail.com"]');
  if(!link||link.closest('.topline,footer,.contactcard'))return;

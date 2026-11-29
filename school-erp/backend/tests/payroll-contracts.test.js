@@ -67,17 +67,26 @@ beforeAll(async () => {
   `, [schoolId, contractorNumber]);
   contractorId = contractor.rows[0].id;
 
-  const mobilePayee = await pool.query(`
-    INSERT INTO staff (
-      school_id, first_name, last_name, staff_number, employment_type,
-      employment_date, is_active, basic_salary, payment_method,
-      mobile_money_provider, mobile_money_number
-    )
-    VALUES ($1,'Mobile','Payee',$2,'permanent',$3::date,true,7000,
-      'MOBILE_MONEY','AIRTEL_MONEY',$4)
-    RETURNING id
-  `, [schoolId, mobileMoneyStaffNumber, `${TEST_YEAR}-01-01`, mobileMoneyNumber]);
-  mobileMoneyId = mobilePayee.rows[0].id;
+  const mobilePayee = await agent.post('/api/staff')
+    .set('x-csrf-token', csrfToken)
+    .send({
+      first_name: 'Mobile',
+      last_name: 'Payee',
+      position: 'Test Staff',
+      employment_type: 'permanent',
+      employment_date: `${TEST_YEAR}-01-01`,
+      basic_salary: 7000,
+      payment_method: 'MOBILE_MONEY',
+      mobile_money_provider: 'AIRTEL_MONEY',
+      mobile_money_number: mobileMoneyNumber,
+    });
+  if (mobilePayee.status !== 201) {
+    throw new Error(`Mobile money staff creation failed: ${mobilePayee.status} ${JSON.stringify(mobilePayee.body)}`);
+  }
+  mobileMoneyId = mobilePayee.body.id;
+  expect(mobilePayee.body.payment_method).toBe('MOBILE_MONEY');
+  expect(mobilePayee.body.mobile_money_provider).toBe('AIRTEL_MONEY');
+  expect(mobilePayee.body.mobile_money_number).toBe(mobileMoneyNumber);
 }, 60000);
 
 afterAll(async () => {

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Inbox, MessageCircle, Mail, RefreshCw, Send, CheckCircle2, Clock3, UserRound, Phone, ExternalLink } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Inbox, MessageCircle, Mail, RefreshCw, Send, CheckCircle2, Clock3, UserRound, Phone, ChevronRight, ArrowLeft } from 'lucide-react'
 import api from '../../utils/api'
 
 const STATUS_LABEL = { new: 'New', in_progress: 'In progress', resolved: 'Resolved' }
@@ -129,7 +129,7 @@ export default function WebsiteInbox() {
         <button className="btn btn-secondary" onClick={load}><RefreshCw size={15}/> Refresh</button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 12, marginBottom: 18 }}>
+      <div className="website-inbox-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 12, marginBottom: 18 }}>
         <div className="card" style={{ padding: 16 }}>
           <div style={{ color: 'var(--muted)', fontSize: 12 }}>New enquiries</div>
           <div style={{ fontSize: 25, fontWeight: 800, color: 'var(--ink)' }}>{enquiries.filter(e => e.status === 'new').length}</div>
@@ -151,8 +151,8 @@ export default function WebsiteInbox() {
 
       {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: selected ? 'minmax(270px,340px) minmax(0,1fr)' : 'minmax(0,1fr)', gap: 14, alignItems: 'start' }}>
-        <section className="card" style={{ padding: 0, overflow: 'hidden' }}>
+      <div className="website-inbox-layout" style={{ display: 'grid', gridTemplateColumns: selected ? 'minmax(270px,340px) minmax(0,1fr)' : 'minmax(0,1fr)', gap: 14, alignItems: 'start' }}>
+        <section className={`website-inbox-list card ${selected ? 'mobile-list-hidden' : ''}`} style={{ padding: 0, overflow: 'hidden' }}>
           <div style={{ padding: '15px 17px', borderBottom: '1px solid var(--border)' }}>
             <div style={{ fontWeight: 750 }}>{title}</div>
             <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>{subtitle}</div>
@@ -166,7 +166,7 @@ export default function WebsiteInbox() {
                 const active = selected?.id === item.id
                 const name = tab === 'enquiries' ? item.full_name : item.visitor_name
                 const preview = tab === 'enquiries' ? item.message : item.last_message
-                return <button key={item.id} onClick={() => tab === 'enquiries' ? setSelected(item) : openChat(item)}
+                return <button key={item.id} className="website-inbox-item" onClick={() => tab === 'enquiries' ? setSelected(item) : openChat(item)}
                   style={{ width: '100%', display: 'block', textAlign: 'left', padding: '13px 16px', border: 0, borderBottom: '1px solid var(--border)', background: active ? 'var(--surface-2)' : 'transparent', cursor: 'pointer' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                     <strong style={{ color: 'var(--ink)', fontSize: 13 }}>{name}</strong>
@@ -178,15 +178,16 @@ export default function WebsiteInbox() {
                     <span className="badge">{tab === 'enquiries' ? (STATUS_LABEL[item.status] || item.status) : item.status}</span>
                     {tab === 'chats' && Number(item.unread) > 0 && <span className="badge badge-blue">{item.unread} new</span>}
                   </div>
+                  <span className="website-inbox-open-hint">Open {tab === 'enquiries' ? 'enquiry' : 'conversation'} <ChevronRight size={14}/></span>
                 </button>
               })}
             </div>}
         </section>
 
         {selected && tab === 'enquiries' && (
-          <section className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          <section className="website-inbox-detail card" style={{ padding: 0, overflow: 'hidden' }}>
             <div style={{ padding: 18, borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', gap: 14 }}>
-              <div><div style={{ fontWeight: 800, fontSize: 16 }}>{selected.topic}</div><div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 4 }}>Received {timeLabel(selected.created_at)}</div></div>
+              <div><button className="website-inbox-mobile-back btn btn-ghost" onClick={() => setSelected(null)}><ArrowLeft size={15}/> Back to inbox</button><div style={{ fontWeight: 800, fontSize: 16 }}>{selected.topic}</div><div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 4 }}>Received {timeLabel(selected.created_at)}</div></div>
               <button className="btn btn-ghost" onClick={() => setSelected(null)}>Close</button>
             </div>
             <div style={{ padding: 20 }}>
@@ -207,21 +208,21 @@ export default function WebsiteInbox() {
         )}
 
         {selected && tab === 'chats' && (
-          <section className="card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 520 }}>
+          <section className="website-inbox-detail website-inbox-chat-detail card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 520 }}>
             <div style={{ padding: 16, borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-              <div><strong>{selected.visitor_name}</strong><div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 3 }}>{selected.visitor_email}</div></div>
+              <div><button className="website-inbox-mobile-back btn btn-ghost" onClick={() => setSelected(null)}><ArrowLeft size={15}/> Back to inbox</button><strong>{selected.visitor_name}</strong><div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 3 }}>{selected.visitor_email}</div></div>
               <div style={{ display: 'flex', gap: 7 }}>
                 <button className="btn btn-secondary" onClick={() => setChatStatus(selected.status === 'open' ? 'closed' : 'open')}>{selected.status === 'open' ? 'Close chat' : 'Reopen chat'}</button>
                 <button className="btn btn-ghost" onClick={() => setSelected(null)}>×</button>
               </div>
             </div>
-            <div style={{ flex: 1, overflowY: 'auto', padding: 18, display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 'calc(100vh - 430px)' }}>
+            <div className="website-inbox-chat-messages" style={{ flex: 1, overflowY: 'auto', padding: 18, display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 'calc(100vh - 430px)' }}>
               {messages.map(message => <div key={message.id} style={{ alignSelf: message.sender_type === 'staff' ? 'flex-end' : 'flex-start', maxWidth: '82%' }}>
                 <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 4 }}>{message.sender_name} · {timeLabel(message.created_at)}</div>
                 <div style={{ padding: '10px 13px', borderRadius: 12, background: message.sender_type === 'staff' ? 'var(--accent)' : 'var(--surface-2)', color: message.sender_type === 'staff' ? '#fff' : 'var(--ink)', whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.5 }}>{message.body}</div>
               </div>)}
             </div>
-            <form onSubmit={sendReply} style={{ display: 'flex', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
+            <form className="website-inbox-chat-form" onSubmit={sendReply} style={{ display: 'flex', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
               <textarea value={reply} onChange={e => setReply(e.target.value)} rows={2} placeholder={selected.status === 'closed' ? 'Reopen this chat to reply.' : 'Write a reply…'} disabled={selected.status === 'closed'} style={{ flex: 1, resize: 'vertical', border: '1px solid var(--border)', borderRadius: 8, padding: 10, background: 'var(--surface)', color: 'var(--ink)' }}/>
               <button className="btn btn-primary" type="submit" disabled={sending || selected.status === 'closed' || !reply.trim()}><Send size={14}/>{sending ? 'Sending…' : 'Send'}</button>
             </form>

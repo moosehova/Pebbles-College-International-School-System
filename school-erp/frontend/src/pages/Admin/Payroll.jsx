@@ -670,9 +670,9 @@ export default function Payroll() {
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/nhima.csv', 'nhima-return.csv')}>NHIMA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/wht.csv', 'zra-wht-schedule.csv')}>WHT</button>
                     {run.payment_batch_status === 'APPROVED' && canManagePayroll && (
-                      <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark EFT paid</button>
+                      <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark payouts paid</button>
                     )}
-                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Bank batch {run.payment_batch_status}</span>}
+                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Payout batch {run.payment_batch_status}</span>}
                   </>
                 )}
               </>

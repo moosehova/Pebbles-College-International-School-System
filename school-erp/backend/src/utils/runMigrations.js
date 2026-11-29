@@ -65,6 +65,7 @@ const MIGRATION_FILES = [
   'add_staff_payment_methods.sql',
   'add_website_contact_live_chat.sql',
   'add_website_chat_attachments.sql',
+  'add_employee_lifecycle_payroll_eligibility.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

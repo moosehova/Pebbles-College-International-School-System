@@ -996,7 +996,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
     const result = await pool.query(`
       SELECT pi.*, pr.month, pr.year, s.first_name, s.last_name, s.staff_number, s.position, s.department,
              s.bank_name, s.bank_account, s.bank_branch, s.bank_branch_code, s.bank_sort_code,
-             s.nrc_number, s.ssn_number, s.nhima_number, s.tpin, s.employment_date,
+             s.nrc_number, s.ssn_number, s.nhima_number, s.tpin, s.gratuity_opening_balance, s.employment_date,
              sc.name as school_name, sc.address as school_address,
              sc.phone as school_phone, sc.email as school_email, pr.status as run_status,
              pr.statutory_config_snapshot
@@ -1079,6 +1079,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           children_bus_care_allowance: p.children_bus_care_allowance,
           gratuity: p.gratuity,
           gratuity_accrual: p.gratuity_accrual,
+          gratuity_opening_balance: p.gratuity_opening_balance,
           contract_units: p.contract_units,
           contract_unit_rate: p.contract_unit_rate,
           contract_unit_label: p.contract_unit_label,
@@ -1168,6 +1169,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const lunch = parseFloat(sn.lunch_allowance ?? p.lunch_allowance ?? 0);
       const busCare = parseFloat(sn.children_bus_care_allowance ?? p.children_bus_care_allowance ?? 0);
       const gratuity = parseFloat(sn.gratuity ?? p.gratuity ?? 0);
+      const gratuityOpeningBalance = parseFloat(sn.gratuity_opening_balance ?? p.gratuity_opening_balance ?? 0);
       const contractUnits = parseFloat(sn.contract_units ?? p.contract_units ?? 0);
       const contractUnitRate = parseFloat(sn.contract_unit_rate ?? p.contract_unit_rate ?? 0);
       const contractUnitLabel = sn.contract_unit_label ?? p.contract_unit_label ?? 'session';
@@ -1304,6 +1306,11 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
           .text(fmt(value), x, doc.y + 12, { width: costColW - 8, lineBreak: false });
       });
       doc.y += 34;
+      if (gratuityOpeningBalance > 0 || employerGratuityAccrual > 0) {
+        doc.font(FONT_REG).fontSize(8).fillColor(BRAND.muted)
+          .text(`Gratuity opening balance: ${fmt(gratuityOpeningBalance)}  |  Accrued this period: ${fmt(employerGratuityAccrual)}`, marginX, doc.y, { width: contentW });
+        doc.y += 14;
+      }
     }
 
     doc.moveTo(marginX, doc.y).lineTo(pageW - marginX, doc.y)
@@ -1896,7 +1903,8 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
 
     const itemsRes = await pool.query(`
       SELECT pi.*, s.first_name, s.last_name, s.staff_number, s.position, s.department,
-             s.bank_name, s.bank_account
+             s.bank_name, s.bank_account, s.bank_branch, s.bank_branch_code, s.bank_sort_code,
+             s.gratuity_opening_balance
       FROM payroll_items pi
       JOIN staff s ON s.id = pi.staff_id
       WHERE pi.payroll_run_id=$1
@@ -1906,12 +1914,12 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
     const monthName = MONTH_NAMES[(run.month || 1) - 1];
     const headers = [
       'Staff No','Contract Type','Surname','First Name','Position','Department',
-      'Basic Pay','Housing','Transport','Responsibility','Lunch','Bus Care','Gratuity Paid','Gratuity Accrued','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
+      'Basic Pay','Housing','Transport','Responsibility','Lunch','Bus Care','Gratuity Opening Balance','Gratuity Paid','Gratuity Accrued','Contract Units','Contract Unit Rate','Contract Unit','Bonus','Overtime','Commission','Leave Pay','Fees','Other Taxable Emoluments','Variable Earnings Total','Gross Pay',
       'NAPSA (Employee)','NAPSA (Employer)',
       'NHIMA (Employee)','NHIMA (Employer)','SDL (Employer)',
       'PAYE','Withholding Tax','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
       'Employer Statutory Total','Employer Cost (CTC)',
-      'Bank','Account','Insufficient Pay',
+      'Bank','Branch','Branch Code','Sort Code','Account','Insufficient Pay',
     ];
 
     const esc    = (v) => `"${String(v == null ? '' : v).replace(/"/g,'""')}"`;
@@ -1925,7 +1933,8 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
         item.staff_number, item.contract_type, item.last_name, item.first_name, item.position, item.department,
         fmtNum(item.basic_salary), fmtNum(item.housing_allowance), fmtNum(item.transport_allowance),
         fmtNum(item.responsibility_allowance), fmtNum(item.lunch_allowance), fmtNum(item.children_bus_care_allowance),
-        fmtNum(item.gratuity), fmtNum(item.gratuity_accrual),
+        fmtNum(item.gratuity_opening_balance), fmtNum(item.gratuity), fmtNum(item.gratuity_accrual),
+        fmtNum(item.contract_units), fmtNum(item.contract_unit_rate), item.contract_unit_label,
         fmtNum(item.bonus), fmtNum(item.overtime), fmtNum(item.commission),
         fmtNum(item.leave_pay), fmtNum(item.fees), fmtNum(item.other_taxable_emoluments),
         fmtNum(item.variable_earnings_total), fmtNum(item.gross_salary),
@@ -1935,7 +1944,7 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
         fmtNum(item.loan_deduction), fmtNum(item.other_deductions), fmtNum(item.total_employee_deductions ?? totalDed),
         fmtNum(item.net_salary),
         fmtNum(item.total_employer_statutory), fmtNum(item.total_cost_to_company),
-        item.bank_name, item.bank_account,
+        item.bank_name, item.bank_branch, item.bank_branch_code, item.bank_sort_code, item.bank_account,
         item.insufficient_pay ? 'Yes' : 'No',
       ].map(esc).join(',');
     });

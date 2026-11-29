@@ -16,7 +16,9 @@ on:
       - 'school-erp/backend/migrations/add_year_versioned_statutory_config.sql'
       - 'school-erp/backend/migrations/add_staff_contracts_and_payment_batches.sql'
       - 'school-erp/backend/src/routes/staff.js'
+      - 'school-erp/backend/tests/payroll-contracts.test.js'
       - 'school-erp/frontend/src/pages/Admin/StaffProfile.jsx'
+      - 'school-erp/frontend/src/pages/Admin/Payroll.jsx'
       - 'school-erp/backend/schema.sql'
       - 'school-erp/backend/tests/payroll-variable-earnings.test.js'
       - 'school-erp/backend/tests/payroll-statutory-overrides.test.js'
@@ -70,6 +72,12 @@ jobs:
 
       - name: Check statutory override integration test syntax
         run: node --check tests/payroll-statutory-overrides.test.js
+
+      - name: Check staff contract integration test syntax
+        run: node --check tests/payroll-contracts.test.js
+
+      - name: Check staff contract route syntax
+        run: node --check src/routes/staff.js
 
       - name: Check isolated test database reset syntax
         run: node --check tests/globalSetup.js
@@ -126,6 +134,9 @@ jobs:
 
       - name: Run statutory configuration and override integration tests
         run: npx jest tests/payroll-statutory-overrides.test.js --runInBand
+
+      - name: Run contract classification and mixed EFT integration tests
+        run: npx jest tests/payroll-contracts.test.js --runInBand
 
 
   frontend-build:

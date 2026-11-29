@@ -126,7 +126,7 @@ CREATE TABLE staff (
   photo_url TEXT,
   is_active BOOLEAN DEFAULT true,
   created_at TIMESTAMP DEFAULT NOW(),
-  CHECK (
+  CONSTRAINT staff_payout_destination_check CHECK (
     (payment_method = 'BANK'
       AND mobile_money_provider IS NULL
       AND mobile_money_provider_other IS NULL

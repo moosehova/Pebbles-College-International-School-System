@@ -1,0 +1,173 @@
+const { app, loginAsAdmin, waitForMigrations } = require('./helpers');
+const pool = require('../src/config/database');
+const { calculatePAYE, getStatutoryConfig } = require('../src/utils/payrollEngine');
+
+const TEST_MONTH = 12;
+const TEST_YEAR = 2199;
+
+let agent;
+let csrfToken;
+let schoolId;
+let staffId;
+let payrollRunId;
+
+const variableEarnings = {
+  bonus: 1000,
+  overtime: 500,
+  commission: 200,
+  leave_pay: 100,
+  fees: 10,
+  other_taxable_emoluments: 10,
+};
+
+const expectedFixedGross = 10800;
+const expectedVariableGross = 1820;
+const expectedGross = expectedFixedGross + expectedVariableGross;
+
+beforeAll(async () => {
+  await waitForMigrations();
+  ({ agent, csrfToken } = await loginAsAdmin());
+
+  const school = await pool.query('SELECT id FROM schools ORDER BY created_at NULLS LAST LIMIT 1');
+  schoolId = school.rows[0]?.id;
+  if (!schoolId) throw new Error('Payroll variable earnings test requires a school record.');
+
+  const staffNumber = `VAR-${Date.now().toString().slice(-9)}`;
+  const created = await pool.query(`
+    INSERT INTO staff (
+      school_id, first_name, last_name, staff_number, employment_type,
+      is_active, basic_salary, housing_allowance, transport_allowance,
+      responsibility_allowance
+    )
+    VALUES ($1,'Variable','Earnings',$2,'permanent',true,10000,500,100,200)
+    RETURNING id
+  `, [schoolId, staffNumber]);
+  staffId = created.rows[0].id;
+}, 60000);
+
+afterAll(async () => {
+  if (payrollRunId) {
+    await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [payrollRunId]);
+    await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
+  }
+  if (staffId) {
+    await pool.query('DELETE FROM payroll_variable_earnings_audit WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM payroll_variable_earnings WHERE staff_id=$1', [staffId]);
+    await pool.query('DELETE FROM staff WHERE id=$1', [staffId]);
+  }
+});
+
+describe('period variable taxable emoluments', () => {
+  test('returns employee with zero variable amounts before entry', async () => {
+    const res = await agent.get('/api/payroll/variable-earnings')
+      .query({ month: TEST_MONTH, year: TEST_YEAR });
+
+    expect(res.status).toBe(200);
+    const row = res.body.find(item => item.staff_id === staffId);
+    expect(row).toBeDefined();
+    expect(Number(row.bonus)).toBe(0);
+    expect(Number(row.overtime)).toBe(0);
+    expect(Number(row.commission)).toBe(0);
+  });
+
+  test('rejects negative earnings and missing audit reason', async () => {
+    const negative = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Test negative amount',
+        entries: [{ staff_id: staffId, bonus: -1 }],
+      });
+    expect(negative.status).toBe(400);
+
+    const noReason = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        entries: [{ staff_id: staffId, bonus: 100 }],
+      });
+    expect(noReason.status).toBe(400);
+  });
+
+  test('saves variable emoluments with an auditable reason', async () => {
+    const res = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Approved monthly variable earnings schedule',
+        entries: [{ staff_id: staffId, ...variableEarnings, notes: 'Approved by Finance' }],
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.saved).toBe(1);
+    expect(res.body.changed).toBe(1);
+
+    const audit = await pool.query(
+      'SELECT reason, new_values FROM payroll_variable_earnings_audit WHERE staff_id=$1 AND month=$2 AND year=$3',
+      [staffId, TEST_MONTH, TEST_YEAR]
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0].reason).toBe('Approved monthly variable earnings schedule');
+    expect(Number(audit.rows[0].new_values.bonus)).toBe(1000);
+    expect(Number(audit.rows[0].new_values.other_taxable_emoluments)).toBe(10);
+  });
+
+  test('includes every taxable earning in gross, PAYE and the saved payslip item', async () => {
+    const res = await agent.post('/api/payroll/generate')
+      .set('x-csrf-token', csrfToken)
+      .send({ month: TEST_MONTH, year: TEST_YEAR });
+
+    expect(res.status).toBe(200);
+    payrollRunId = res.body.run.id;
+
+    const saved = await pool.query(
+      'SELECT * FROM payroll_items WHERE payroll_run_id=$1 AND staff_id=$2',
+      [payrollRunId, staffId]
+    );
+    expect(saved.rows).toHaveLength(1);
+    const item = saved.rows[0];
+
+    expect(Number(item.basic_salary)).toBe(10000);
+    expect(Number(item.allowances)).toBe(800);
+    expect(Number(item.variable_earnings_total)).toBe(expectedVariableGross);
+    expect(Number(item.gross_salary)).toBe(expectedGross);
+    expect(Number(item.bonus)).toBe(1000);
+    expect(Number(item.overtime)).toBe(500);
+    expect(Number(item.commission)).toBe(200);
+    expect(Number(item.leave_pay)).toBe(100);
+    expect(Number(item.fees)).toBe(10);
+    expect(Number(item.other_taxable_emoluments)).toBe(10);
+
+    const config = await getStatutoryConfig(schoolId, TEST_YEAR);
+    expect(Number(item.paye_tax)).toBeCloseTo(
+      calculatePAYE(expectedGross, config.paye_bands),
+      2
+    );
+
+    const csvRun = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
+    expect(csvRun.status).toBe(200);
+    expect(csvRun.text).toContain('Other Taxable Emoluments');
+    expect(csvRun.text).toContain('1000.00');
+  });
+
+  test('prevents editing variable earnings after the payroll period is processed', async () => {
+    await pool.query(
+      "UPDATE payroll_runs SET status='processed', processed_at=NOW() WHERE id=$1",
+      [payrollRunId]
+    );
+
+    const res = await agent.put('/api/payroll/variable-earnings')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        month: TEST_MONTH,
+        year: TEST_YEAR,
+        reason: 'Attempt to change approved amount',
+        entries: [{ staff_id: staffId, bonus: 2000 }],
+      });
+
+    expect(res.status).toBe(409);
+  });
+});

@@ -106,6 +106,7 @@ const authenticate = async (req, res, next) => {
         EXISTS (
           SELECT 1 FROM staff st
           WHERE st.user_id = u.id
+            AND st.is_active = TRUE
             AND (
               st.employment_status = 'SEPARATED'
               OR (st.last_working_date IS NOT NULL AND st.last_working_date < ((CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Lusaka')::date))

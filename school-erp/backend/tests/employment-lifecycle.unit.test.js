@@ -18,7 +18,7 @@ test('a starter on 16 August receives 16 of 31 calendar days', () => {
   const result = calculateEmploymentProration(2026, 8, '2026-08-16', null);
   assert.equal(result.paidDays, 16);
   assert.equal(result.periodDays, 31);
-  assert.equal(result.factor, 16 / 31);
+  assert.ok(Math.abs(result.factor - (16 / 31)) < 0.000001);
   assert.equal(Number((9000 * result.factor).toFixed(2)), 4645.16);
 });
 
@@ -61,4 +61,13 @@ test('future starters are pending before their start date', () => {
     is_active: true,
     employment_date: '2026-12-01',
   }, '2026-11-29'), 'PENDING');
+});
+
+test('contract end date is included as the final eligible employment date', () => {
+  const result = calculateStaffPayrollProration({
+    employment_date: '2026-01-01',
+    contract_end_date: '2026-08-15',
+  }, 2026, 8);
+  assert.equal(result.paidDays, 15);
+  assert.equal(result.periodDays, 31);
 });

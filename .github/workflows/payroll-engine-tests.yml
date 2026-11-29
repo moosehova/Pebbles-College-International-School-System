@@ -55,5 +55,8 @@ jobs:
       - name: Check payroll engine syntax
         run: node --check src/utils/payrollEngine.js
 
+      - name: Check variable earnings integration test syntax
+        run: node --check tests/payroll-variable-earnings.test.js
+
       - name: Run payroll engine regression tests
         run: npm run test:payroll-engine

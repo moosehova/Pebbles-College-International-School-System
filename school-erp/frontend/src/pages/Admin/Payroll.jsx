@@ -660,7 +660,10 @@ export default function Payroll() {
                       </button>
                     )}
                     {canManagePayroll && run.payment_batch_status === 'APPROVED' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT CSV</button>
+                      <>
+                        <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT CSV</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('mobile-money.csv', 'mobile-money-payout.csv')}><Wallet size={15}/> Mobile Money CSV</button>
+                      </>
                     )}
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/paye.csv', 'zra-paye-return.csv')}>PAYE</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>

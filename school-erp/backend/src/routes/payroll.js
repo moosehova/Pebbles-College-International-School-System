@@ -624,7 +624,7 @@ router.get('/:id/items', requirePermission('payroll.view'), async (req, res) => 
   try {
     const result = await pool.query(`
       SELECT pi.*, s.first_name || ' ' || s.last_name as staff_name,
-             s.staff_number, s.position, s.department, s.bank_name, s.bank_account
+             s.staff_number, s.position, s.department
       FROM payroll_items pi
       JOIN staff s ON s.id = pi.staff_id
       WHERE pi.payroll_run_id = $1
@@ -1654,21 +1654,21 @@ router.post('/:id/reverse', requirePermission('payroll.manage'), async (req, res
 
 // Register columns: key from item row, header label, width fraction, alignment
 const REG_COLS = [
-  { key: 'staff_number',           hdr: 'EMP NO',  w: 0.05, align: 'left' },
-  { key: 'contract_type',          hdr: 'TYPE',    w: 0.06, align: 'left' },
-  { key: 'staff_name',             hdr: 'NAME',    w: 0.105, align: 'left', bold: true },
-  { key: 'basic_salary',           hdr: 'BASIC',   w: 0.06, align: 'right' },
-  { key: 'allowances',             hdr: 'ALLOW.',  w: 0.05, align: 'right' },
-  { key: 'variable_earnings_total',hdr: 'VARIABLE',w: 0.06, align: 'right' },
-  { key: 'gross_salary',           hdr: 'GROSS',   w: 0.07, align: 'right', bold: true },
-  { key: 'napsa_employee',         hdr: 'NAPSA',   w: 0.05, align: 'right' },
-  { key: 'nhima_employee',         hdr: 'NHIMA',   w: 0.045, align: 'right' },
-  { key: 'paye_tax',               hdr: 'PAYE',    w: 0.05, align: 'right' },
-  { key: 'withholding_tax',        hdr: 'WHT',     w: 0.05, align: 'right' },
-  { key: 'loan_deduction',         hdr: 'LOANS',   w: 0.05, align: 'right' },
-  { key: 'other_deductions',       hdr: 'OTHER',   w: 0.05, align: 'right' },
-  { key: '_total_ded',             hdr: 'TOTAL DED.', w: 0.11, align: 'right', bold: true },
-  { key: 'net_salary',             hdr: 'NET PAY', w: 0.14, align: 'right', bold: true },
+  { key: 'staff_number',            hdr: 'EMP NO',      w: 0.05,  align: 'left' },
+  { key: 'contract_type',           hdr: 'TYPE',        w: 0.045, align: 'left' },
+  { key: 'staff_name',              hdr: 'NAME',        w: 0.15,  align: 'left', bold: true },
+  { key: 'basic_salary',            hdr: 'BASIC',       w: 0.06,  align: 'right' },
+  { key: 'allowances',              hdr: 'ALLOW.',      w: 0.065, align: 'right' },
+  { key: 'variable_earnings_total', hdr: 'VARIABLE',    w: 0.05,  align: 'right' },
+  { key: 'gross_salary',            hdr: 'GROSS',       w: 0.065, align: 'right', bold: true },
+  { key: 'napsa_employee',          hdr: 'NAPSA',       w: 0.048, align: 'right' },
+  { key: 'nhima_employee',          hdr: 'NHIMA',       w: 0.045, align: 'right' },
+  { key: 'paye_tax',                hdr: 'PAYE',        w: 0.05,  align: 'right' },
+  { key: 'withholding_tax',        hdr: 'WHT',         w: 0.045, align: 'right' },
+  { key: 'loan_deduction',          hdr: 'LOANS',       w: 0.048, align: 'right' },
+  { key: 'other_deductions',       hdr: 'OTHER',       w: 0.048, align: 'right' },
+  { key: '_total_ded',             hdr: 'TOTAL DED.',  w: 0.11,  align: 'right', bold: true },
+  { key: 'net_salary',              hdr: 'NET PAY',     w: 0.121, align: 'right', bold: true },
 ];
 
 const fmtAmt = (n) => {
@@ -1738,12 +1738,14 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
       doc.moveTo(MX, atY).lineTo(pw-MX, atY).lineWidth(0.35).strokeColor(BRAND.border).stroke();
       doc.moveTo(MX, atY+HDR).lineTo(pw-MX, atY+HDR).lineWidth(0.35).strokeColor(BRAND.border).stroke();
       let x = MX;
-      for (const col of REG_COLS) {
-        const colPx = Math.floor(cw * col.w);
+      REG_COLS.forEach((col, index) => {
+        const colPx = index === REG_COLS.length - 1
+          ? (pw - MX) - x
+          : Math.floor(cw * col.w);
         doc.font(FONT_BOLD).fontSize(6).fillColor(BRAND.slate)
-          .text(col.hdr, x+2, atY+8, { width: colPx-4, align: col.align, lineBreak: false });
+          .text(col.hdr, x + 3, atY + 8, { width: colPx - 6, align: col.align, lineBreak: false });
         x += colPx;
-      }
+      });
       return atY + HDR;
     };
 
@@ -1768,14 +1770,25 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
       doc.moveTo(MX, y+ROW_H).lineTo(pw-MX, y+ROW_H).lineWidth(0.2).strokeColor(BRAND.border).stroke();
 
       let x = MX;
-      for (const col of REG_COLS) {
-        const colPx = Math.floor(cw * col.w);
-        const raw   = rowData[col.key];
-        const val   = (col.key === 'staff_number' || col.key === 'staff_name') ? (raw ?? '') : fmtAmt(raw);
-        doc.font(col.bold ? FONT_BOLD : FONT_REG).fontSize(7.5).fillColor(BRAND.navy)
-          .text(String(val), x+2, y+5, { width: colPx-4, align: col.align, lineBreak: false });
+      REG_COLS.forEach((col, colIndex) => {
+        const colPx = colIndex === REG_COLS.length - 1
+          ? (pw - MX) - x
+          : Math.floor(cw * col.w);
+        const raw = rowData[col.key];
+        const val = (col.key === 'staff_number' || col.key === 'staff_name')
+          ? String(raw ?? '')
+          : fmtAmt(raw);
+        const font = col.bold ? FONT_BOLD : FONT_REG;
+        let fontSize = col.key === 'staff_name' ? 7.1 : 6.6;
+        doc.font(font).fontSize(fontSize);
+        while (doc.widthOfString(val) > colPx - 6 && fontSize > 5.4) {
+          fontSize = Math.max(5.4, fontSize - 0.2);
+          doc.font(font).fontSize(fontSize);
+        }
+        doc.fillColor(BRAND.navy)
+          .text(val, x + 3, y + 5, { width: colPx - 6, align: col.align, lineBreak: false });
         x += colPx;
-      }
+      });
       y += ROW_H;
     });
 
@@ -1783,7 +1796,7 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
     if (y + 24 > doc.page.height - 55) {
       doc.addPage({ size: 'A4', layout: 'landscape', margin: 0 });
       drawRegHeader();
-      y = 50;
+      y = drawColHdr(50);
     }
     {
       const pw = doc.page.width;
@@ -1806,16 +1819,29 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
 
       doc.rect(MX, y, cw, 22).fill(BRAND.blue);
       let tx = MX;
-      for (const col of REG_COLS) {
-        const colPx = Math.floor(cw * col.w);
+      REG_COLS.forEach((col, colIndex) => {
+        const colPx = colIndex === REG_COLS.length - 1
+          ? (pw - MX) - tx
+          : Math.floor(cw * col.w);
         const val = col.key === 'staff_number' ? `${items.length} payees`
                   : col.key === 'staff_name'   ? 'TOTALS'
                   : fmtAmt(totals[col.key]);
-        doc.font(FONT_BOLD).fontSize(7.5).fillColor('#FFFFFF')
-          .text(String(val), tx+2, y+7, { width: colPx-4, align: col.align, lineBreak: false });
+        let fontSize = 6.6;
+        doc.font(FONT_BOLD).fontSize(fontSize);
+        while (doc.widthOfString(String(val)) > colPx - 6 && fontSize > 5.2) {
+          fontSize = Math.max(5.2, fontSize - 0.2);
+          doc.font(FONT_BOLD).fontSize(fontSize);
+        }
+        doc.fillColor('#FFFFFF')
+          .text(String(val), tx + 3, y + 7, { width: colPx - 6, align: col.align, lineBreak: false });
         tx += colPx;
-      }
+      });
       y += 34;
+      if (y + 32 > doc.page.height - 88) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin: 0 });
+        drawRegHeader();
+        y = 58;
+      }
 
       // Employer contributions note
       doc.font(FONT_BOLD).fontSize(7.5).fillColor(BRAND.navy)
@@ -1856,21 +1882,7 @@ router.get('/:id/register.pdf', requirePermission('payroll.documents.download'),
               MX, ph - 20, { width: cw, align: 'center', lineBreak: false });
     }
 
-    // Watermark on every page for draft registers
-    if (isDraft) {
-      const range = doc.bufferedPageRange();
-      for (let pg = 0; pg < range.count; pg++) {
-        doc.switchToPage(range.start + pg);
-        const pgW = doc.page.width;
-        const pgH = doc.page.height;
-        doc.save();
-        doc.rotate(-30, { origin: [pgW / 2, pgH / 2] });
-        doc.font(FONT_BOLD).fontSize(50).fillColor('#DFE5EC')
-          .text('DRAFT — NOT FOR PAYMENT', pgW / 2 - 260, pgH / 2 - 25,
-                { lineBreak: false, characterSpacing: 2 });
-        doc.restore();
-      }
-    }
+    // Draft status remains visible in the document title and reference line.
 
     doc.flushPages();
     doc.end();
@@ -1893,7 +1905,6 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
 
     const itemsRes = await pool.query(`
       SELECT pi.*, s.first_name, s.last_name, s.staff_number, s.position, s.department,
-             s.bank_name, s.bank_account, s.bank_branch, s.bank_branch_code, s.bank_sort_code,
              s.gratuity_opening_balance
       FROM payroll_items pi
       JOIN staff s ON s.id = pi.staff_id
@@ -1908,8 +1919,7 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
       'NAPSA (Employee)','NAPSA (Employer)',
       'NHIMA (Employee)','NHIMA (Employer)','SDL (Employer)',
       'PAYE','Withholding Tax','Loan Deductions','Other Deductions','Total Deductions','Net Pay',
-      'Employer Statutory Total','Employer Cost (CTC)',
-      'Bank','Branch','Branch Code','Sort Code','Account','Insufficient Pay',
+      'Employer Statutory Total','Employer Cost (CTC)','Insufficient Pay',
     ];
 
     const esc    = (v) => `"${String(v == null ? '' : v).replace(/"/g,'""')}"`;
@@ -1934,7 +1944,6 @@ router.get('/:id/register.csv', requirePermission('payroll.view'), async (req, r
         fmtNum(item.loan_deduction), fmtNum(item.other_deductions), fmtNum(item.total_employee_deductions ?? totalDed),
         fmtNum(item.net_salary),
         fmtNum(item.total_employer_statutory), fmtNum(item.total_cost_to_company),
-        item.bank_name, item.bank_branch, item.bank_branch_code, item.bank_sort_code, item.bank_account,
         item.insufficient_pay ? 'Yes' : 'No',
       ].map(esc).join(',');
     });
@@ -2045,6 +2054,214 @@ router.get('/:id/eft.csv', requirePermission('payroll.view'), async (req, res) =
   } catch (err) {
     console.error('[payroll EFT export]', err.message);
     res.status(500).json({ error: 'Unable to generate the approved bank EFT file.' });
+  }
+});
+
+// Printable finance-only payout schedule. Full bank details are exposed here,
+// separately from the Monthly Payroll Register, and come from the frozen approved batch.
+router.get('/:id/disbursement.pdf', requirePermission('payroll.documents.download'), async (req, res) => {
+  try {
+    const batchRes = await pool.query(`
+      SELECT b.*, pr.month, pr.year, pr.status AS run_status,
+             sc.name AS school_name, sc.address AS school_address
+      FROM payroll_payment_batches b
+      JOIN payroll_runs pr ON pr.id=b.payroll_run_id
+      JOIN schools sc ON sc.id=pr.school_id
+      WHERE b.payroll_run_id=$1 AND b.school_id=$2
+        AND pr.status='processed' AND b.status IN ('APPROVED','PAID')
+      LIMIT 1
+    `, [req.params.id, req.user.school_id]);
+    const batch = batchRes.rows[0];
+    if (!batch) {
+      return res.status(409).json({ error: 'A processed payroll run with an approved or paid payment batch is required to generate the disbursement schedule.' });
+    }
+
+    const recipientsRes = await pool.query(`
+      SELECT bi.payee_name, bi.bank_name, bi.bank_account, bi.bank_branch,
+             bi.bank_branch_code, bi.bank_sort_code, bi.net_pay, bi.status,
+             s.staff_number, pi.contract_type
+      FROM payroll_payment_batch_items bi
+      JOIN payroll_items pi ON pi.id=bi.payroll_item_id
+      JOIN staff s ON s.id=bi.staff_id
+      WHERE bi.batch_id=$1 AND bi.status IN ('APPROVED','PAID') AND bi.net_pay > 0
+      ORDER BY bi.payee_name
+    `, [batch.id]);
+    const recipients = recipientsRes.rows;
+    if (!recipients.length) {
+      return res.status(409).json({ error: 'The approved payment batch has no positive-net-pay recipients.' });
+    }
+
+    const monthName = MONTH_NAMES[(batch.month || 1) - 1];
+    const monthCode = String(batch.month).padStart(2, '0');
+    const fmtMoney = value => Number(value || 0).toLocaleString('en-ZM', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const totalNet = recipients.reduce((sum, row) => sum + Number(row.net_pay || 0), 0);
+    const missingBank = recipients.filter(row => !row.bank_name || !row.bank_account);
+    const runRef = `PAY-${batch.year}-${monthCode}`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition',
+      `inline; filename="payroll-disbursement-${monthName.toLowerCase()}-${batch.year}.pdf"`);
+
+    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0, bufferPages: true });
+    registerFonts(doc);
+    doc.pipe(res);
+
+    const MX = MARGIN;
+    const pageW = doc.page.width;
+    const pageH = doc.page.height;
+    const contentW = pageW - MX * 2;
+    const columns = [
+      { key: 'row_no', label: '#', w: 0.035, align: 'left' },
+      { key: 'staff_number', label: 'STAFF NO.', w: 0.07, align: 'left' },
+      { key: 'payee_name', label: 'PAYEE NAME', w: 0.16, align: 'left' },
+      { key: 'bank_name', label: 'BANK', w: 0.13, align: 'left' },
+      { key: 'bank_branch', label: 'BRANCH', w: 0.11, align: 'left' },
+      { key: 'bank_branch_code', label: 'BRANCH CODE', w: 0.08, align: 'left' },
+      { key: 'bank_sort_code', label: 'SORT CODE', w: 0.075, align: 'left' },
+      { key: 'bank_account', label: 'ACCOUNT NUMBER', w: 0.14, align: 'left' },
+      { key: 'net_pay', label: 'NET PAY (K)', w: 0.09, align: 'right' },
+      { key: 'payment_reference', label: 'PAYMENT REF.', w: 0.11, align: 'left' },
+    ];
+
+    const drawHeader = () => {
+      doc.rect(0, 0, pageW, 4).fill(BRAND.blue);
+      try { doc.image(LOGO_PATH, MX, 9, { width: 82 }); } catch (_) {}
+      doc.font(FONT_BOLD).fontSize(11).fillColor(BRAND.navy)
+        .text('PAYMENT DISBURSEMENT SCHEDULE', MX + 92, 10, {
+          width: contentW - 92, align: 'right', lineBreak: false,
+        });
+      doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.navy)
+        .text(batch.school_name || '', MX + 92, 25, {
+          width: contentW - 92, align: 'right', lineBreak: false,
+        });
+      doc.font(FONT_REG).fontSize(7).fillColor(BRAND.slate)
+        .text(`${monthName} ${batch.year}  ·  ${batch.currency || 'ZMW'}  ·  ${batch.status}  ·  FINANCE COPY`,
+          MX + 92, 38, { width: contentW - 92, align: 'right', lineBreak: false });
+      doc.moveTo(MX, 51).lineTo(pageW - MX, 51)
+        .lineWidth(0.45).strokeColor(BRAND.border).stroke();
+    };
+
+    const drawColumnHeader = atY => {
+      const headerH = 22;
+      doc.rect(MX, atY, contentW, headerH).fill(BRAND.bg);
+      doc.moveTo(MX, atY + headerH).lineTo(pageW - MX, atY + headerH)
+        .lineWidth(0.35).strokeColor(BRAND.border).stroke();
+      let x = MX;
+      columns.forEach((col, index) => {
+        const w = index === columns.length - 1
+          ? pageW - MX - x
+          : Math.floor(contentW * col.w);
+        doc.font(FONT_BOLD).fontSize(6.1).fillColor(BRAND.slate)
+          .text(col.label, x + 3, atY + 8, {
+            width: w - 6, align: col.align, lineBreak: false,
+          });
+        x += w;
+      });
+      return atY + headerH;
+    };
+
+    drawHeader();
+    let y = drawColumnHeader(57);
+    const rowH = 19;
+
+    recipients.forEach((row, index) => {
+      if (y + rowH > pageH - 54) {
+        doc.addPage({ size: 'A4', layout: 'landscape', margin: 0 });
+        drawHeader();
+        y = drawColumnHeader(57);
+      }
+      doc.rect(MX, y, contentW, rowH)
+        .fill(index % 2 ? BRAND.bg : '#FFFFFF');
+      doc.moveTo(MX, y + rowH).lineTo(pageW - MX, y + rowH)
+        .lineWidth(0.2).strokeColor(BRAND.border).stroke();
+
+      const values = {
+        row_no: String(index + 1),
+        staff_number: row.staff_number || '—',
+        payee_name: row.payee_name || '—',
+        bank_name: row.bank_name || 'MISSING',
+        bank_branch: row.bank_branch || '—',
+        bank_branch_code: row.bank_branch_code || '—',
+        bank_sort_code: row.bank_sort_code || '—',
+        bank_account: row.bank_account || 'MISSING',
+        net_pay: fmtMoney(row.net_pay),
+        payment_reference: `${runRef}-${row.staff_number || String(index + 1).padStart(3, '0')}`,
+      };
+      let x = MX;
+      columns.forEach((col, colIndex) => {
+        const w = colIndex === columns.length - 1
+          ? pageW - MX - x
+          : Math.floor(contentW * col.w);
+        const value = values[col.key];
+        const isMissing = value === 'MISSING';
+        const font = col.key === 'payee_name' ? FONT_BOLD : FONT_REG;
+        let fontSize = col.key === 'payee_name' ? 6.8 : 6.3;
+        doc.font(font).fontSize(fontSize);
+        while (doc.widthOfString(String(value)) > w - 6 && fontSize > 5.1) {
+          fontSize = Math.max(5.1, fontSize - 0.2);
+          doc.font(font).fontSize(fontSize);
+        }
+        doc.fillColor(isMissing ? BRAND.amber : BRAND.navy)
+          .text(String(value), x + 3, y + 6, {
+            width: w - 6, align: col.align, lineBreak: false,
+          });
+        x += w;
+      });
+      y += rowH;
+    });
+
+    const summaryHeight = 94;
+    if (y + summaryHeight > pageH - 17) {
+      doc.addPage({ size: 'A4', layout: 'landscape', margin: 0 });
+      drawHeader();
+      y = 66;
+    }
+    doc.moveTo(MX, y + 8).lineTo(pageW - MX, y + 8)
+      .lineWidth(0.45).strokeColor(BRAND.border).stroke();
+    doc.font(FONT_BOLD).fontSize(8.5).fillColor(BRAND.navy)
+      .text(`TOTAL RECIPIENTS: ${recipients.length}     TOTAL NET PAY: K ${fmtMoney(totalNet)}`,
+        MX, y + 18, { lineBreak: false });
+    if (missingBank.length) {
+      doc.font(FONT_BOLD).fontSize(7.5).fillColor(BRAND.amber)
+        .text(`ACTION REQUIRED: ${missingBank.length} payee(s) have missing bank name or account number. Confirm details before transfer.`,
+          MX, y + 34, { width: contentW, lineBreak: false });
+    } else {
+      doc.font(FONT_REG).fontSize(7.5).fillColor(BRAND.slate)
+        .text('Bank details shown here are the frozen payout details captured when payroll was approved.',
+          MX, y + 34, { width: contentW, lineBreak: false });
+    }
+
+    const sigY = y + 55;
+    const sigW = (contentW - 40) / 3;
+    ['PREPARED BY', 'CHECKED BY', 'PAYMENT CONFIRMED BY'].forEach((label, index) => {
+      const x = MX + index * (sigW + 20);
+      doc.font(FONT_BOLD).fontSize(6.8).fillColor(BRAND.slate)
+        .text(label, x, sigY, { width: sigW, lineBreak: false });
+      doc.moveTo(x, sigY + 18).lineTo(x + sigW - 4, sigY + 18)
+        .lineWidth(0.4).strokeColor(BRAND.border).stroke();
+      doc.font(FONT_REG).fontSize(6.6).fillColor(BRAND.muted)
+        .text('Name: ___________________________', x, sigY + 23, { width: sigW, lineBreak: false });
+      doc.font(FONT_REG).fontSize(6.6).fillColor(BRAND.muted)
+        .text('Date: ___________________________', x, sigY + 35, { width: sigW, lineBreak: false });
+    });
+
+    const range = doc.bufferedPageRange();
+    for (let pageIndex = 0; pageIndex < range.count; pageIndex += 1) {
+      doc.switchToPage(range.start + pageIndex);
+      doc.font(FONT_REG).fontSize(6).fillColor(BRAND.muted)
+        .text(`CONFIDENTIAL · FINANCE ONLY · ${monthName} ${batch.year} · Page ${pageIndex + 1} of ${range.count}`,
+          MX, pageH - 18, { width: contentW, align: 'center', lineBreak: false });
+    }
+
+    doc.flushPages();
+    doc.end();
+  } catch (err) {
+    console.error('[payroll disbursement PDF]', err.message);
+    if (!res.headersSent) res.status(500).json({ error: 'Unable to generate the disbursement schedule.' });
+    else res.end();
   }
 });
 

@@ -43,7 +43,7 @@ export default function Login() {
 
       // Role gate: admissions portal is for parents only
       if (user.role !== 'parent') {
-        setError('This portal is for parents only. Please use the main staff portal.')
+        setError('This sign-in is for parents and guardians. Please use the account provided for your school role.')
         return
       }
 
@@ -52,7 +52,6 @@ export default function Login() {
     } catch (err) {
       const msg = err.response?.data?.error || ''
       if (err.response?.status === 401 && msg === 'Account inactive') {
-        // Could be unverified — guide them
         setError('Your account is not yet verified. Please check your email or request a new verification link.')
       } else {
         setError(msg || 'Login failed. Please check your credentials and try again.')
@@ -64,8 +63,11 @@ export default function Login() {
 
   return (
     <AuthLayout>
-      <h1>Welcome back</h1>
-      <p className="auth-subtitle">Sign in to your admissions account</p>
+      <div className="auth-form-heading">
+        <span className="auth-form-eyebrow">PARENT &amp; GUARDIAN ACCESS</span>
+        <h1>Welcome back</h1>
+        <p className="auth-subtitle">Sign in to continue your child&apos;s admissions journey.</p>
+      </div>
 
       {params.get('session') === 'expired' && (
         <div className="alert alert-warning">Your session has expired. Please sign in again.</div>
@@ -84,21 +86,22 @@ export default function Login() {
             value={form.email}
             onChange={set('email')}
             autoComplete="email"
-            autoFocus
+            autoCapitalize="none"
+            spellCheck="false"
           />
         </div>
 
         <div className="form-group">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <div className="auth-password-heading">
             <label className="form-label" htmlFor="password">Password</label>
-            <Link to="/forgot-password" style={{ fontSize: '0.8125rem' }}>Forgot password?</Link>
+            <Link to="/forgot-password">Forgot password?</Link>
           </div>
           <div className="input-wrap">
             <input
               id="password"
               type={showPw ? 'text' : 'password'}
               className="form-input has-toggle"
-              placeholder="••••••••"
+              placeholder="Enter your password"
               value={form.password}
               onChange={set('password')}
               autoComplete="current-password"
@@ -109,15 +112,25 @@ export default function Login() {
           </div>
         </div>
 
-        <button type="submit" className="btn btn-primary" disabled={loading} style={{ marginTop: '0.25rem' }}>
+        <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
           {loading ? <><span className="spinner" /> Signing in…</> : 'Sign in'}
+          {!loading && <span className="auth-submit-arrow" aria-hidden="true">→</span>}
         </button>
       </form>
 
-      <div className="form-footer">
-        Don&apos;t have an account?{' '}
-        <Link to="/register">Create one</Link>
+      <div className="auth-new-account">
+        <div>
+          <strong>New to Pebbles?</strong>
+          <span>Create a parent account to begin an application.</span>
+        </div>
+        <Link to="/register" className="auth-create-link">
+          Create account <span aria-hidden="true">↗</span>
+        </Link>
       </div>
+
+      <p className="auth-form-footnote">
+        You can return at any time to check your application&apos;s progress and see what happens next.
+      </p>
     </AuthLayout>
   )
 }

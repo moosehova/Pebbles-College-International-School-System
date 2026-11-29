@@ -513,7 +513,7 @@ export default function StaffProfile() {
             ) : (
               <>
                 <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
-                  Employee-side statutory contribution settings. PAYE is always calculated on gross emoluments. These switches affect employee deductions only; employer contributions remain calculated separately.
+                  Contract statutory settings. PAYE is always calculated on gross emoluments. NAPSA and NHIMA employee/employer lines follow the corresponding contract switches; SDL remains employer-only.
                 </p>
                 {[
                   { key: 'napsa_enabled', label: 'NAPSA', desc: 'National Pension Scheme Authority contribution' },

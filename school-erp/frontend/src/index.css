@@ -1241,3 +1241,48 @@ tbody tr:hover td { background: #FAFBFC; }
   .main-content .stat-grid .stat-card { min-width: 0; }
   .bottom-tab { font-size: 9px; }
 }
+
+
+/* Shared mobile components used across multiple role dashboards. */
+@media (max-width: 768px) {
+  .staff-checkin-row {
+    flex-wrap: wrap;
+    align-items: flex-start !important;
+    gap: 10px;
+  }
+  .staff-checkin-row > div,
+  .staff-checkin-row > button {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .staff-checkin-row > button {
+    flex: 0 1 auto;
+    min-height: 44px;
+  }
+  .photo-upload-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .photo-upload-row > label {
+    max-width: 100%;
+  }
+  .staff-chat-panel {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    max-height: 92dvh !important;
+    min-height: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .pwa-install-overlay { z-index: 12000 !important; }
+  .pwa-install-sheet {
+    z-index: 12001 !important;
+    width: 100%;
+    max-width: 100vw;
+    max-height: 92dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom)) !important;
+  }
+}

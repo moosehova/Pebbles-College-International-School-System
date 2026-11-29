@@ -167,6 +167,31 @@ describe('payrollEngine.computePayrollItem — statutory override options', () =
   });
 });
 
+// ─── Year-versioned statutory configuration ────────────────────────────────────
+
+describe('GET /api/payroll/statutory-config — exact tax-year versions', () => {
+  test('returns the 2026 four-band schedule and the provisional 2027 five-band schedule', async () => {
+    const config2026 = await agent.get('/api/payroll/statutory-config').query({ year: 2026 });
+    expect(config2026.status).toBe(200);
+    expect(config2026.body.isFallback).toBe(false);
+    expect(config2026.body.taxYear).toBe(2026);
+    expect(config2026.body.nhima_basis).toBe('BASIC');
+    expect(config2026.body.paye_bands).toHaveLength(4);
+    expect(config2026.body.paye_bands[3].rate).toBe(0.37);
+
+    const config2027 = await agent.get('/api/payroll/statutory-config').query({ taxYear: 2027 });
+    expect(config2027.status).toBe(200);
+    expect(config2027.body.isFallback).toBe(false);
+    expect(config2027.body.taxYear).toBe(2027);
+    expect(config2027.body.nhima_basis).toBe('GROSS');
+    expect(config2027.body.is_provisional).toBe(true);
+    expect(config2027.body.napsa_earnings_ceiling).toBe('37236.00');
+    expect(config2027.body.paye_bands).toHaveLength(5);
+    expect(Number(config2027.body.paye_bands[3].upTo)).toBe(37000);
+    expect(Number(config2027.body.paye_bands[4].rate)).toBe(0.395);
+  });
+});
+
 // ─── API: GET overrides ───────────────────────────────────────────────────────
 
 describe('GET /api/payroll/staff/:id/overrides', () => {
@@ -436,6 +461,13 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
     currentRunId = runId;
     createdRunIds.push(runId);
 
+    const runSnapshotRes = await pool.query(
+      'SELECT statutory_config_snapshot FROM payroll_runs WHERE id=$1',
+      [runId]
+    );
+    expect(runSnapshotRes.rows).toHaveLength(1);
+    expect(runSnapshotRes.rows[0].statutory_config_snapshot.taxYear).toBe(TEST_YEAR);
+
     const itemsRes = await pool.query(
       'SELECT * FROM payroll_items WHERE payroll_run_id=$1',
       [runId]
@@ -487,10 +519,22 @@ describe('POST /api/payroll/generate — per-employee overrides', () => {
 
     // Employee-side deduction is 0 (toggled off)
     expect(parseFloat(item.napsa_employee)).toBe(0);
-    // Employer obligation is independent — must still be calculated
+    // Employer obligations are independent — they remain payable.
     expect(parseFloat(item.napsa_employer)).toBeGreaterThan(0);
-    // NHIMA employer also unaffected by NAPSA toggle
     expect(parseFloat(item.nhima_employer)).toBeGreaterThan(0);
+    expect(parseFloat(item.employer_sdl)).toBeGreaterThan(0);
+    expect(parseFloat(item.total_employer_statutory)).toBeCloseTo(
+      parseFloat(item.napsa_employer) + parseFloat(item.nhima_employer) + parseFloat(item.employer_sdl),
+      2
+    );
+    expect(parseFloat(item.total_cost_to_company)).toBeCloseTo(
+      parseFloat(item.gross_salary) + parseFloat(item.total_employer_statutory),
+      2
+    );
+    expect(parseFloat(item.total_employee_deductions)).toBeCloseTo(
+      parseFloat(item.paye_tax) + parseFloat(item.nhima_employee) + parseFloat(item.loan_deduction),
+      2
+    );
   });
 
   test('disabling one employee does not affect another (cross-employee isolation)', async () => {

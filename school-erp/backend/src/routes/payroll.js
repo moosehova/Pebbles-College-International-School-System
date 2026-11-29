@@ -1285,6 +1285,7 @@ router.get('/items/:id/payslip.pdf', requirePermission('payroll.documents.downlo
       const employerNhima = parseFloat(sn.nhima_employer ?? p.nhima_employer ?? 0);
       const employerSdl = parseFloat(sn.employer_sdl ?? p.employer_sdl ?? 0);
       const employerGratuityAccrual = parseFloat(sn.gratuity_accrual ?? p.gratuity_accrual ?? 0);
+      const gratuityOpeningBalance = parseFloat(sn.gratuity_opening_balance ?? p.gratuity_opening_balance ?? 0);
       const employerStatutory = parseFloat(sn.total_employer_statutory ?? p.total_employer_statutory ?? (employerNapsa + employerNhima + employerSdl));
       const costToCompany = parseFloat(sn.total_cost_to_company ?? p.total_cost_to_company ?? (parseFloat(p.gross_salary || 0) + employerStatutory));
       doc.font(FONT_BOLD).fontSize(8).fillColor(BRAND.blue)

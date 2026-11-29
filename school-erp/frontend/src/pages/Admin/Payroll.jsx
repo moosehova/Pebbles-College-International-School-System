@@ -76,6 +76,19 @@ export default function Payroll() {
         fees: String(amount(row.fees)),
         other_taxable_emoluments: String(amount(row.other_taxable_emoluments)),
         custom_deduction: String(amount(row.custom_deduction)),
+        contract_fee_amount: String(amount(row.contract_fee_amount || row.contract_default_fee_amount)),
+        contract_hours: String(amount(row.contract_hours)),
+        contract_hourly_rate: String(amount(row.contract_hourly_rate || row.contract_default_hourly_rate)),
+        contract_reimbursements: String(amount(row.contract_reimbursements)),
+        stipend_amount: String(amount(row.stipend_amount || row.contract_default_fee_amount)),
+        contract_type: row.contract_type || 'PERMANENT',
+        salary_structure_code: row.salary_structure_code || 'STANDARD_EMPLOYEE',
+        fee_basis: row.fee_basis || 'FLAT',
+        wht_rate: amount(row.wht_rate),
+        wht_category: row.wht_category || 'NONE',
+        paye_enabled: row.paye_enabled !== false,
+        napsa_enabled: row.napsa_enabled !== false,
+        nhima_enabled: row.nhima_enabled !== false,
       })))
       setVariableDirty(false)
       setEarningsReason('')
@@ -114,6 +127,9 @@ export default function Payroll() {
       gross: acc.gross + gross,
       variable: acc.variable + amount(item.variable_earnings_total),
       customDeductions: acc.customDeductions + amount(item.other_deductions),
+      withholdingTax: acc.withholdingTax + amount(item.withholding_tax),
+      contractors: acc.contractors + (item.contract_type === 'CONTRACTOR' ? 1 : 0),
+      stipends: acc.stipends + (item.contract_type === 'STIPEND' ? 1 : 0),
       napsa: acc.napsa + amount(item.napsa_employee),
       nhima: acc.nhima + amount(item.nhima_employee),
       paye: acc.paye + amount(item.paye_tax),
@@ -123,7 +139,7 @@ export default function Payroll() {
       employerStatutory: acc.employerStatutory + employerStatutory,
       employerCost: acc.employerCost + amount(item.total_cost_to_company || gross + employerStatutory),
     }
-  }, { gross: 0, variable: 0, customDeductions: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
+  }, { gross: 0, variable: 0, customDeductions: 0, withholdingTax: 0, contractors: 0, stipends: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
 
   const insufficientCount = items.filter(item => item.insufficient_pay).length
   const fmtK = value => `K ${amount(value).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -138,6 +154,17 @@ export default function Payroll() {
   const rowVariableTotal = row => VARIABLE_FIELDS.reduce((sum, field) => sum + amount(row[field.key]), 0)
   const rowFixedGross = row => amount(row.basic_salary) + amount(row.housing_allowance) +
     amount(row.transport_allowance) + amount(row.responsibility_allowance)
+  const rowContractFee = row => row.fee_basis === 'HOURLY'
+    ? amount(row.contract_hours) * amount(row.contract_hourly_rate)
+    : amount(row.contract_fee_amount)
+  const rowEstimatedGross = row => row.contract_type === 'CONTRACTOR'
+    ? rowContractFee(row) + amount(row.contract_reimbursements)
+    : row.contract_type === 'STIPEND'
+      ? amount(row.stipend_amount)
+      : rowFixedGross(row) + rowVariableTotal(row)
+  const rowEstimatedWht = row => row.contract_type === 'CONTRACTOR'
+    ? rowContractFee(row) * amount(row.wht_rate)
+    : 0
 
   const handleSaveVariableEarnings = async () => {
     if (!canManagePayroll || periodProcessed || savingEarnings) return false
@@ -160,6 +187,11 @@ export default function Payroll() {
           staff_id: row.staff_id,
           ...Object.fromEntries(VARIABLE_FIELDS.map(field => [field.key, amount(row[field.key])])),
           custom_deduction: amount(row.custom_deduction),
+          contract_fee_amount: amount(row.contract_fee_amount),
+          contract_hours: amount(row.contract_hours),
+          contract_hourly_rate: amount(row.contract_hourly_rate),
+          contract_reimbursements: amount(row.contract_reimbursements),
+          stipend_amount: amount(row.stipend_amount),
           notes: row.notes || '',
         })),
       }
@@ -287,6 +319,16 @@ export default function Payroll() {
     }
   }
 
+  const handleDownloadExport = async (path, filename) => {
+    if (!run || run.status !== 'processed') return
+    try {
+      const response = await api.get(`/payroll/${run.id}/${path}`, { responseType: 'blob' })
+      downloadBlob(response.data, filename)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to download this payroll export.')
+    }
+  }
+
   if (!canViewPayroll) {
     return (
       <main className="payroll-page">
@@ -382,6 +424,8 @@ export default function Payroll() {
         <div className="stat-card"><div className="stat-label">PAYE</div><div className="stat-value">{fmtK(totals.paye)}</div></div>
         <div className="stat-card"><div className="stat-label">Loan repayments</div><div className="stat-value">{fmtK(totals.loans)}</div></div>
         <div className="stat-card"><div className="stat-label">Custom deductions</div><div className="stat-value">{fmtK(totals.customDeductions)}</div></div>
+        <div className="stat-card"><div className="stat-label">Contractor WHT</div><div className="stat-value">{fmtK(totals.withholdingTax)}</div></div>
+        <div className="stat-card"><div className="stat-label">Contractors / stipends</div><div className="stat-value">{totals.contractors} / {totals.stipends}</div></div>
         <div className="stat-card"><div className="stat-label">SDL employer</div><div className="stat-value">{fmtK(totals.employerSdl)}</div></div>
         <div className="stat-card"><div className="stat-label">Employer statutory</div><div className="stat-value">{fmtK(totals.employerStatutory)}</div></div>
         <div className="stat-card"><div className="stat-label">Employer cost (CTC)</div><div className="stat-value">{fmtK(totals.employerCost)}</div></div>
@@ -441,6 +485,7 @@ export default function Payroll() {
                         <div>
                           <strong>{row.first_name} {row.last_name}</strong>
                           <span>{row.staff_number || 'No staff number'}{row.position ? ` · ${row.position}` : ''}</span>
+                          <span className="badge badge-gray">{row.contract_type === 'CONTRACTOR' ? 'Independent contractor' : row.contract_type === 'STIPEND' ? 'Stipend' : row.contract_type === 'FIXED_TERM' ? 'Fixed-term employee' : 'Permanent employee'}</span>
                         </div>
                         <div className="payroll-fixed-pay">
                           <small>Fixed gross</small>
@@ -448,7 +493,22 @@ export default function Payroll() {
                         </div>
                       </header>
                       <div className="payroll-earning-fields">
-                        {VARIABLE_FIELDS.map(field => (
+                        {row.contract_type === 'CONTRACTOR' ? (
+                          <>
+                            {row.fee_basis === 'HOURLY' ? (
+                              <>
+                                <label className="payroll-earning-field"><span>Contract hours</span><input className="form-control" type="number" min="0" step="0.01" value={row.contract_hours} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_hours', event.target.value)} /></label>
+                                <label className="payroll-earning-field"><span>Hourly rate (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_hourly_rate} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_hourly_rate', event.target.value)} /></div></label>
+                              </>
+                            ) : (
+                              <label className="payroll-earning-field"><span>Flat contract fee (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_fee_amount} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_fee_amount', event.target.value)} /></div></label>
+                            )}
+                            <label className="payroll-earning-field"><span>Agreed reimbursements (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_reimbursements} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_reimbursements', event.target.value)} /></div></label>
+                            <div className="payroll-earning-field"><span>Withholding tax ({Math.round(amount(row.wht_rate)*100)}%)</span><strong>{fmtK(rowEstimatedWht(row))}</strong></div>
+                          </>
+                        ) : row.contract_type === 'STIPEND' ? (
+                          <label className="payroll-earning-field"><span>Stipend amount (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.stipend_amount} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'stipend_amount', event.target.value)} /></div></label>
+                        ) : VARIABLE_FIELDS.map(field => (
                           <label className="payroll-earning-field" key={field.key}>
                             <span>{field.label}</span>
                             <div className="payroll-amount-input">
@@ -497,7 +557,7 @@ export default function Payroll() {
                       <footer className="payroll-employee-card-total">
                         <span>Variable earnings <strong>{fmtK(variableTotal)}</strong></span>
                         <span>Custom deduction <strong>{fmtK(row.custom_deduction)}</strong></span>
-                        <span>Estimated gross <strong>{fmtK(fixedGross + variableTotal)}</strong></span>
+                        <span>Estimated payment <strong>{fmtK(rowEstimatedGross(row))}</strong></span>
                       </footer>
                     </article>
                   )
@@ -538,7 +598,16 @@ export default function Payroll() {
             {run && (
               <>
                 <button className="btn btn-ghost btn-sm" onClick={handleRegisterPdf} disabled={exportingPdf}><FileText size={15}/>{exportingPdf ? 'Preparing…' : 'PDF'}</button>
-                <button className="btn btn-ghost btn-sm" onClick={handleRegisterCsv} disabled={exportingCsv}><FileDown size={15}/>{exportingCsv ? 'Preparing…' : 'CSV'}</button>
+                <button className="btn btn-ghost btn-sm" onClick={handleRegisterCsv} disabled={exportingCsv}><FileDown size={15}/>{exportingCsv ? 'Preparing…' : 'Register CSV'}</button>
+                {run.status === 'processed' && (
+                  <>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('eft.csv', 'commercial-bank-eft.csv')}><Wallet size={15}/> Bank EFT</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/paye.csv', 'zra-paye-return.csv')}>PAYE</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/nhima.csv', 'nhima-return.csv')}>NHIMA</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/wht.csv', 'zra-wht-schedule.csv')}>WHT</button>
+                  </>
+                )}
               </>
             )}
             {canManagePayroll && (
@@ -565,7 +634,7 @@ export default function Payroll() {
                 <thead>
                   <tr>
                     <th>Staff</th><th>Basic + fixed</th><th>Variable</th><th>Gross</th>
-                    <th>NAPSA</th><th>NHIMA</th><th>PAYE</th><th>Loans</th><th>Custom</th><th>Net pay</th><th></th>
+                    <th>Type</th><th>NAPSA</th><th>NHIMA</th><th>PAYE</th><th>WHT</th><th>Loans</th><th>Custom</th><th>Net pay</th><th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -575,8 +644,9 @@ export default function Payroll() {
                       <td>{fmtK(amount(item.basic_salary) + amount(item.allowances))}</td>
                       <td>{fmtK(item.variable_earnings_total)}</td>
                       <td><strong>{fmtK(item.gross_salary)}</strong></td>
+                      <td>{item.contract_type}</td>
                       <td>{fmtK(item.napsa_employee)}</td><td>{fmtK(item.nhima_employee)}</td>
-                      <td>{fmtK(item.paye_tax)}</td><td>{fmtK(item.loan_deduction)}</td><td>{fmtK(item.other_deductions)}</td>
+                      <td>{fmtK(item.paye_tax)}</td><td>{fmtK(item.withholding_tax)}</td><td>{fmtK(item.loan_deduction)}</td><td>{fmtK(item.other_deductions)}</td>
                       <td><strong className="payroll-net-text">{fmtK(item.net_salary)}</strong></td>
                       <td><button className="btn btn-ghost btn-sm" onClick={() => handlePayslip(item)}><Eye size={14}/> Slip</button></td>
                     </tr>
@@ -596,7 +666,9 @@ export default function Payroll() {
                     <div><span>Net pay</span><strong className="payroll-net-text">{fmtK(item.net_salary)}</strong></div>
                   </div>
                   <div className="payroll-result-breakdown">
+                    <span>Type <b>{item.contract_type}</b></span>
                     <span>PAYE <b>{fmtK(item.paye_tax)}</b></span>
+                    <span>WHT <b>{fmtK(item.withholding_tax)}</b></span>
                     <span>NAPSA <b>{fmtK(item.napsa_employee)}</b></span>
                     <span>NHIMA <b>{fmtK(item.nhima_employee)}</b></span>
                     <span>Variable <b>{fmtK(item.variable_earnings_total)}</b></span>

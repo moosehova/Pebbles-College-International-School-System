@@ -18,10 +18,12 @@ const variableEarnings = {
   leave_pay: 100,
   fees: 10,
   other_taxable_emoluments: 10,
+  gratuity: 500,
+  gratuity_accrual: 700,
 };
 
-const expectedFixedGross = 10800;
-const expectedVariableGross = 1820;
+const expectedFixedGross = 10900;
+const expectedVariableGross = 2320;
 const expectedGross = expectedFixedGross + expectedVariableGross;
 
 beforeAll(async () => {
@@ -37,9 +39,9 @@ beforeAll(async () => {
     INSERT INTO staff (
       school_id, first_name, last_name, staff_number, employment_type,
       is_active, basic_salary, housing_allowance, transport_allowance,
-      responsibility_allowance
+      responsibility_allowance, lunch_allowance, children_bus_care_allowance
     )
-    VALUES ($1,'Variable','Earnings',$2,'permanent',true,10000,500,100,200)
+    VALUES ($1,'Variable','Earnings',$2,'permanent',true,10000,500,100,200,25,75)
     RETURNING id
   `, [schoolId, staffNumber]);
   staffId = created.rows[0].id;
@@ -165,7 +167,11 @@ describe('period variable taxable emoluments', () => {
     const item = saved.rows[0];
 
     expect(Number(item.basic_salary)).toBe(10000);
-    expect(Number(item.allowances)).toBe(800);
+    expect(Number(item.allowances)).toBe(900);
+    expect(Number(item.lunch_allowance)).toBe(25);
+    expect(Number(item.children_bus_care_allowance)).toBe(75);
+    expect(Number(item.gratuity)).toBe(500);
+    expect(Number(item.gratuity_accrual)).toBe(700);
     expect(Number(item.variable_earnings_total)).toBe(expectedVariableGross);
     expect(Number(item.gross_salary)).toBe(expectedGross);
     expect(Number(item.bonus)).toBe(1000);
@@ -196,7 +202,7 @@ describe('period variable taxable emoluments', () => {
       2
     );
     expect(Number(item.total_cost_to_company)).toBeCloseTo(
-      expectedGross + Number(item.total_employer_statutory),
+      expectedGross + Number(item.total_employer_statutory) + 700,
       2
     );
 
@@ -210,6 +216,9 @@ describe('period variable taxable emoluments', () => {
     const csvRun = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
     expect(csvRun.status).toBe(200);
     expect(csvRun.text).toContain('Other Taxable Emoluments');
+    expect(csvRun.text).toContain('Gratuity Paid');
+    expect(csvRun.text).toContain('Gratuity Accrued');
+    expect(csvRun.text).toContain('Bus Care');
     expect(csvRun.text).toContain('SDL (Employer)');
     expect(csvRun.text).toContain('Employer Cost (CTC)');
     expect(csvRun.text).toContain('1000.00');

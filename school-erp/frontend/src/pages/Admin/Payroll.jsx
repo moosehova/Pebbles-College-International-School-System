@@ -17,6 +17,7 @@ const VARIABLE_FIELDS = [
   { key: 'leave_pay', label: 'Leave pay' },
   { key: 'fees', label: 'Employment fees' },
   { key: 'other_taxable_emoluments', label: 'Other taxable' },
+  { key: 'gratuity', label: 'Gratuity paid' },
 ]
 const amount = value => Number.parseFloat(value || 0) || 0
 
@@ -75,6 +76,11 @@ export default function Payroll() {
         leave_pay: String(amount(row.leave_pay)),
         fees: String(amount(row.fees)),
         other_taxable_emoluments: String(amount(row.other_taxable_emoluments)),
+        gratuity: String(amount(row.gratuity)),
+        gratuity_accrual: String(amount(row.gratuity_accrual)),
+        contract_units: String(amount(row.contract_units)),
+        contract_unit_rate: String(amount(row.contract_unit_rate || row.contract_default_unit_rate)),
+        contract_unit_label: row.contract_unit_label || 'session',
         custom_deduction: String(amount(row.custom_deduction)),
         contract_fee_amount: String(amount(row.contract_fee_amount || row.contract_default_fee_amount)),
         contract_hours: String(amount(row.contract_hours)),
@@ -154,10 +160,13 @@ export default function Payroll() {
 
   const rowVariableTotal = row => VARIABLE_FIELDS.reduce((sum, field) => sum + amount(row[field.key]), 0)
   const rowFixedGross = row => amount(row.basic_salary) + amount(row.housing_allowance) +
-    amount(row.transport_allowance) + amount(row.responsibility_allowance)
+    amount(row.transport_allowance) + amount(row.responsibility_allowance) +
+    amount(row.lunch_allowance) + amount(row.children_bus_care_allowance)
   const rowContractFee = row => row.fee_basis === 'HOURLY'
     ? amount(row.contract_hours) * amount(row.contract_hourly_rate)
-    : amount(row.contract_fee_amount)
+    : row.fee_basis === 'UNIT'
+      ? amount(row.contract_units) * amount(row.contract_unit_rate)
+      : amount(row.contract_fee_amount)
   const rowEstimatedGross = row => row.contract_type === 'CONTRACTOR'
     ? rowContractFee(row) + amount(row.contract_reimbursements)
     : row.contract_type === 'STIPEND'
@@ -191,6 +200,9 @@ export default function Payroll() {
           contract_fee_amount: amount(row.contract_fee_amount),
           contract_hours: amount(row.contract_hours),
           contract_hourly_rate: amount(row.contract_hourly_rate),
+          contract_units: amount(row.contract_units),
+          contract_unit_rate: amount(row.contract_unit_rate),
+          gratuity_accrual: amount(row.gratuity_accrual),
           contract_reimbursements: amount(row.contract_reimbursements),
           stipend_amount: amount(row.stipend_amount),
           wht_tax_point_date: row.wht_tax_point_date || '',
@@ -517,6 +529,11 @@ export default function Payroll() {
                                 <label className="payroll-earning-field"><span>Contract hours</span><input className="form-control" type="number" min="0" step="0.01" value={row.contract_hours} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_hours', event.target.value)} /></label>
                                 <label className="payroll-earning-field"><span>Hourly rate (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_hourly_rate} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_hourly_rate', event.target.value)} /></div></label>
                               </>
+                            ) : row.fee_basis === 'UNIT' ? (
+                              <>
+                                <label className="payroll-earning-field"><span>{row.contract_unit_label || 'Unit'} quantity</span><input className="form-control" type="number" min="0" step="0.01" value={row.contract_units} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_units', event.target.value)} /></label>
+                                <label className="payroll-earning-field"><span>Rate per {row.contract_unit_label || 'unit'} (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_unit_rate} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_unit_rate', event.target.value)} /></div></label>
+                              </>
                             ) : (
                               <label className="payroll-earning-field"><span>Flat contract fee (K)</span><div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.contract_fee_amount} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'contract_fee_amount', event.target.value)} /></div></label>
                             )}
@@ -550,6 +567,12 @@ export default function Payroll() {
                             </div>
                           </label>
                         ))}
+                        { !['CONTRACTOR','STIPEND'].includes(row.contract_type) && (
+                          <label className="payroll-earning-field">
+                            <span>Employer gratuity accrual (not deducted from net pay)</span>
+                            <div className="payroll-amount-input"><b>K</b><input type="number" min="0" step="0.01" value={row.gratuity_accrual} disabled={!canManagePayroll || periodProcessed} onChange={event => updateVariableField(row.staff_id, 'gratuity_accrual', event.target.value)} /></div>
+                          </label>
+                        )}
                         <label className="payroll-earning-field payroll-custom-deduction-field">
                           <span>Custom deduction</span>
                           <div className="payroll-amount-input">

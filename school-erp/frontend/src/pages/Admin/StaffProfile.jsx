@@ -113,6 +113,8 @@ export default function StaffProfile() {
           fee_basis: current.fee_basis || 'FLAT',
           contract_fee_amount: String(current.contract_fee_amount || 0),
           hourly_rate: String(current.hourly_rate || 0),
+          unit_label: current.unit_label || 'session',
+          unit_rate: String(current.unit_rate || 0),
           paye_enabled: current.paye_enabled !== false,
           napsa_enabled: current.napsa_enabled !== false,
           nhima_enabled: current.nhima_enabled !== false,
@@ -175,6 +177,8 @@ export default function StaffProfile() {
         fee_basis: contractForm.fee_basis,
         contract_fee_amount: Number(contractForm.contract_fee_amount || 0),
         hourly_rate: Number(contractForm.hourly_rate || 0),
+        unit_label: contractForm.unit_label || 'session',
+        unit_rate: Number(contractForm.unit_rate || 0),
         wht_rate: Number(contractForm.wht_rate || 0),
         classification_reason: contractReason.trim(),
       }
@@ -231,7 +235,11 @@ export default function StaffProfile() {
       employment_type: s.employment_type || 'permanent',
       basic_salary: s.basic_salary || '', housing_allowance: s.housing_allowance || '',
       transport_allowance: s.transport_allowance || '', responsibility_allowance: s.responsibility_allowance || '',
-      nrc_number: s.nrc_number || '', bank_name: s.bank_name || '', bank_account: s.bank_account || '',
+      lunch_allowance: s.lunch_allowance || '', children_bus_care_allowance: s.children_bus_care_allowance || '',
+      gratuity_opening_balance: s.gratuity_opening_balance || '',
+      nrc_number: s.nrc_number || '', ssn_number: s.ssn_number || '', nhima_number: s.nhima_number || '', tpin: s.tpin || '',
+      bank_name: s.bank_name || '', bank_account: s.bank_account || '', bank_branch: s.bank_branch || '',
+      bank_branch_code: s.bank_branch_code || '', bank_sort_code: s.bank_sort_code || '',
       is_active: s.is_active, photo_url: s.photo_url || '',
     })
     setShowEdit(true)
@@ -375,6 +383,11 @@ export default function StaffProfile() {
                 <div className="form-group"><label className="form-label">NRC Number</label><input className="form-control" value={editForm.nrc_number} onChange={e => setEditForm(f => ({ ...f, nrc_number: e.target.value }))} placeholder="123456/78/1" /></div>
               </div>
               <div className="form-row">
+                <div className="form-group"><label className="form-label">NAPSA / SSN Number</label><input className="form-control" value={editForm.ssn_number} onChange={e => setEditForm(f => ({ ...f, ssn_number: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">NHIMA Number</label><input className="form-control" value={editForm.nhima_number} onChange={e => setEditForm(f => ({ ...f, nhima_number: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">ZRA TPIN</label><input className="form-control" value={editForm.tpin} onChange={e => setEditForm(f => ({ ...f, tpin: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
                 <div className="form-group"><label className="form-label">Employment Date</label><input className="form-control" type="date" value={editForm.employment_date} onChange={e => setEditForm(f => ({ ...f, employment_date: e.target.value }))} /></div>
                 <div className="form-group"><label className="form-label">Employment Type</label>
                   <select className="form-control" value={editForm.employment_type} onChange={e => setEditForm(f => ({ ...f, employment_type: e.target.value }))}>
@@ -391,11 +404,24 @@ export default function StaffProfile() {
               </div>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Transport Allowance</label><input className="form-control" type="number" min="0" value={editForm.transport_allowance} onChange={e => setEditForm(f => ({ ...f, transport_allowance: e.target.value }))} /></div>
-                <div className="form-group"><label className="form-label">Responsibility Allowance</label><input className="form-control" type="number" min="0" value={editForm.responsibility_allowance} onChange={e => setEditForm(f => ({ ...f, responsibility_allowance: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Responsibility Allowance</label><input className="form-control" type="number" min="0" step="0.01" value={editForm.responsibility_allowance} onChange={e => setEditForm(f => ({ ...f, responsibility_allowance: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Lunch Allowance</label><input className="form-control" type="number" min="0" step="0.01" value={editForm.lunch_allowance} onChange={e => setEditForm(f => ({ ...f, lunch_allowance: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Children on Bus Care</label><input className="form-control" type="number" min="0" step="0.01" value={editForm.children_bus_care_allowance} onChange={e => setEditForm(f => ({ ...f, children_bus_care_allowance: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Gratuity opening balance (ZMW)</label><input className="form-control" type="number" min="0" step="0.01" value={editForm.gratuity_opening_balance} onChange={e => setEditForm(f => ({ ...f, gratuity_opening_balance: e.target.value }))} /></div>
+                <div />
               </div>
               <div className="form-row">
                 <div className="form-group"><label className="form-label">Bank Name</label><input className="form-control" value={editForm.bank_name} onChange={e => setEditForm(f => ({ ...f, bank_name: e.target.value }))} placeholder="Zanaco, Stanbic…" /></div>
                 <div className="form-group"><label className="form-label">Bank Account Number</label><input className="form-control" value={editForm.bank_account} onChange={e => setEditForm(f => ({ ...f, bank_account: e.target.value }))} /></div>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label className="form-label">Bank Branch</label><input className="form-control" value={editForm.bank_branch} onChange={e => setEditForm(f => ({ ...f, bank_branch: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Branch Code</label><input className="form-control" value={editForm.bank_branch_code} onChange={e => setEditForm(f => ({ ...f, bank_branch_code: e.target.value }))} /></div>
+                <div className="form-group"><label className="form-label">Sort Code</label><input className="form-control" value={editForm.bank_sort_code} onChange={e => setEditForm(f => ({ ...f, bank_sort_code: e.target.value }))} /></div>
               </div>
               <div className="flex gap-2">
                 <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
@@ -462,7 +488,7 @@ export default function StaffProfile() {
                       <div className="form-group">
                         <label className="form-label">Contract fee basis</label>
                         <select className="form-control" value={contractForm.fee_basis} onChange={e => updateContractField('fee_basis', e.target.value)}>
-                          <option value="FLAT">Flat fee</option><option value="HOURLY">Hours × agreed rate</option>
+                          <option value="FLAT">Flat fee</option><option value="HOURLY">Hours × agreed rate</option><option value="UNIT">Sessions / units × agreed rate</option>
                         </select>
                       </div>
                       {contractForm.fee_basis === 'FLAT' ? (
@@ -470,11 +496,22 @@ export default function StaffProfile() {
                           <label className="form-label">Agreed default fee (K)</label>
                           <input className="form-control" type="number" min="0" step="0.01" value={contractForm.contract_fee_amount} onChange={e => updateContractField('contract_fee_amount', e.target.value)} />
                         </div>
-                      ) : (
+                      ) : contractForm.fee_basis === 'HOURLY' ? (
                         <div className="form-group">
                           <label className="form-label">Agreed hourly rate (K)</label>
                           <input className="form-control" type="number" min="0" step="0.01" value={contractForm.hourly_rate} onChange={e => updateContractField('hourly_rate', e.target.value)} />
                         </div>
+                      ) : (
+                        <>
+                          <div className="form-group">
+                            <label className="form-label">Unit label</label>
+                            <input className="form-control" maxLength={32} value={contractForm.unit_label} onChange={e => updateContractField('unit_label', e.target.value)} placeholder="e.g. session" />
+                          </div>
+                          <div className="form-group">
+                            <label className="form-label">Agreed rate per unit (K)</label>
+                            <input className="form-control" type="number" min="0" step="0.01" value={contractForm.unit_rate} onChange={e => updateContractField('unit_rate', e.target.value)} />
+                          </div>
+                        </>
                       )}
                     </div>
                   </>

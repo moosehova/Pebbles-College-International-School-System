@@ -9,6 +9,7 @@ let csrfToken;
 let schoolId;
 let employeeId;
 let contractorId;
+let profileFieldStaffId;
 let employeeNumber;
 let contractorNumber;
 let payrollRunId;
@@ -40,9 +41,11 @@ beforeAll(async () => {
   const employee = await pool.query(`
     INSERT INTO staff (
       school_id, first_name, last_name, staff_number, employment_type,
-      employment_date, is_active, basic_salary, bank_name, bank_account
+      employment_date, is_active, basic_salary, bank_name, bank_account,
+      bank_branch, bank_branch_code, bank_sort_code, nrc_number, ssn_number, nhima_number, tpin
     )
-    VALUES ($1,'Fixed','TermEmployee',$2,'contract',$3::date,true,15000,'Zanaco','1234567890')
+    VALUES ($1,'Fixed','TermEmployee',$2,'contract',$3::date,true,15000,'Zanaco','1234567890',
+      'Lusaka Main','010101','011010','111111/11/1','NAPSA-EMP-TEST','NHIMA-EMP-TEST','TPIN-EMP-TEST')
     RETURNING id
   `, [schoolId, employeeNumber, `${TEST_YEAR}-01-01`]);
   employeeId = employee.rows[0].id;
@@ -50,9 +53,11 @@ beforeAll(async () => {
   const contractor = await pool.query(`
     INSERT INTO staff (
       school_id, first_name, last_name, staff_number, employment_type,
-      is_active, basic_salary, bank_name, bank_account
+      is_active, basic_salary, bank_name, bank_account,
+      bank_branch, bank_branch_code, bank_sort_code, nrc_number, ssn_number, nhima_number, tpin
     )
-    VALUES ($1,'Visiting','Consultant',$2,'contract',true,0,'Stanbic','9876543210')
+    VALUES ($1,'Visiting','Consultant',$2,'contract',true,0,'Stanbic','9876543210',
+      'Kitwe Main','020202','022020','222222/22/2','NAPSA-CON-TEST','NHIMA-CON-TEST','TPIN-CON-TEST')
     RETURNING id
   `, [schoolId, contractorNumber]);
   contractorId = contractor.rows[0].id;
@@ -72,7 +77,7 @@ afterAll(async () => {
     await pool.query('DELETE FROM payroll_items WHERE payroll_run_id=$1', [payrollRunId]);
     await pool.query('DELETE FROM payroll_runs WHERE id=$1', [payrollRunId]);
   }
-  for (const staffId of [employeeId, contractorId].filter(Boolean)) {
+  for (const staffId of [employeeId, contractorId, profileFieldStaffId].filter(Boolean)) {
     await pool.query('DELETE FROM staff_statutory_override_audit WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM staff_statutory_overrides WHERE staff_id=$1', [staffId]);
     await pool.query('DELETE FROM payroll_variable_earnings_audit WHERE staff_id=$1', [staffId]);
@@ -154,6 +159,59 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(audit.rows.length).toBeGreaterThan(0);
   });
 
+  test('staff create and edit persist statutory IDs, bank routing, named allowances and gratuity balance', async () => {
+    const created = await agent.post('/api/staff')
+      .set('x-csrf-token', csrfToken)
+      .send({
+        first_name: 'Payroll',
+        last_name: 'Profile',
+        position: 'Test Staff',
+        department: 'Finance',
+        employment_type: 'permanent',
+        employment_date: `${TEST_YEAR}-01-01`,
+        basic_salary: 1000,
+        housing_allowance: 100,
+        transport_allowance: 50,
+        responsibility_allowance: 25,
+        lunch_allowance: 30,
+        children_bus_care_allowance: 40,
+        gratuity_opening_balance: 9000,
+        nrc_number: '333333/33/3',
+        ssn_number: 'NAPSA-PROFILE-TEST',
+        nhima_number: 'NHIMA-PROFILE-TEST',
+        tpin: 'TPIN-PROFILE-TEST',
+        bank_name: 'Test Bank',
+        bank_account: '1234509876',
+        bank_branch: 'Test Branch',
+        bank_branch_code: '030303',
+        bank_sort_code: '033030',
+      });
+    expect(created.status).toBe(201);
+    profileFieldStaffId = created.body.id;
+    expect(Number(created.body.lunch_allowance)).toBe(30);
+    expect(Number(created.body.children_bus_care_allowance)).toBe(40);
+    expect(Number(created.body.gratuity_opening_balance)).toBe(9000);
+    expect(created.body.ssn_number).toBe('NAPSA-PROFILE-TEST');
+
+    const updated = await agent.put(`/api/staff/${profileFieldStaffId}`)
+      .set('x-csrf-token', csrfToken)
+      .send({
+        ...created.body,
+        is_active: false,
+        lunch_allowance: 35,
+        children_bus_care_allowance: 45,
+        gratuity_opening_balance: 9500,
+        bank_branch: 'Updated Branch',
+        bank_branch_code: '040404',
+      });
+    expect(updated.status).toBe(200);
+    expect(Number(updated.body.lunch_allowance)).toBe(35);
+    expect(Number(updated.body.children_bus_care_allowance)).toBe(45);
+    expect(Number(updated.body.gratuity_opening_balance)).toBe(9500);
+    expect(updated.body.bank_branch).toBe('Updated Branch');
+    expect(updated.body.bank_branch_code).toBe('040404');
+  });
+
   test('contractor classification requires verified independence and valid WHT category', async () => {
     const unverified = await agent.put(`/api/staff/${contractorId}/contract`)
       .set('x-csrf-token', csrfToken)
@@ -178,8 +236,10 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       .send({
         contract_type: 'CONTRACTOR',
         effective_from: `${TEST_YEAR}-01-01`,
-        fee_basis: 'FLAT',
-        contract_fee_amount: 10000,
+        fee_basis: 'UNIT',
+        contract_fee_amount: 0,
+        unit_label: 'session',
+        unit_rate: 300,
         paye_enabled: false,
         napsa_enabled: false,
         nhima_enabled: false,
@@ -192,6 +252,9 @@ describe('dated staff contract classifications and mixed payment batch', () => {
       });
     expect(saved.status).toBe(200);
     expect(saved.body.contract.contract_type).toBe('CONTRACTOR');
+    expect(saved.body.contract.fee_basis).toBe('UNIT');
+    expect(saved.body.contract.unit_label).toBe('session');
+    expect(Number(saved.body.contract.unit_rate)).toBe(300);
     expect(saved.body.contract.paye_enabled).toBe(false);
     expect(Number(saved.body.contract.wht_rate)).toBe(0.15);
   });
@@ -248,9 +311,11 @@ describe('dated staff contract classifications and mixed payment batch', () => {
             leave_pay: 0,
             fees: 0,
             other_taxable_emoluments: 0,
-            contract_fee_amount: 10000,
+            contract_fee_amount: 0,
             contract_hours: 0,
             contract_hourly_rate: 0,
+            contract_units: 7,
+            contract_unit_rate: 300,
             contract_reimbursements: 1000,
             stipend_amount: 0,
             custom_deduction: 250,
@@ -278,8 +343,10 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(employeeItem.employer_sdl)).toBeGreaterThan(0);
 
     expect(contractorItem.contract_type).toBe('CONTRACTOR');
-    expect(Number(contractorItem.gross_salary)).toBe(11000);
-    expect(Number(contractorItem.contract_fee_amount)).toBe(10000);
+    expect(Number(contractorItem.gross_salary)).toBe(3100);
+    expect(Number(contractorItem.contract_fee_amount)).toBe(2100);
+    expect(Number(contractorItem.contract_units)).toBe(7);
+    expect(Number(contractorItem.contract_unit_rate)).toBe(300);
     expect(Number(contractorItem.contract_reimbursements)).toBe(1000);
     expect(Number(contractorItem.paye_tax)).toBe(0);
     expect(Number(contractorItem.napsa_employee)).toBe(0);
@@ -287,10 +354,10 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(Number(contractorItem.nhima_employee)).toBe(0);
     expect(Number(contractorItem.nhima_employer)).toBe(0);
     expect(Number(contractorItem.employer_sdl)).toBe(0);
-    expect(Number(contractorItem.withholding_tax)).toBe(1500);
+    expect(Number(contractorItem.withholding_tax)).toBe(315);
     expect(String(contractorItem.wht_tax_point_date).slice(0,10)).toBe('2198-12-31');
     expect(Number(contractorItem.other_deductions)).toBe(250);
-    expect(Number(contractorItem.net_salary)).toBe(9250);
+    expect(Number(contractorItem.net_salary)).toBe(2535);
     expect(contractorItem.contract_snapshot.whtCategory).toBe('MANAGEMENT_CONSULTANCY');
 
     const approved = await agent.put(`/api/payroll/${payrollRunId}/approve`)
@@ -311,26 +378,33 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(eft.text).toContain(employeeNumber);
     expect(eft.text).toContain(contractorNumber);
     expect(eft.text).toContain('9876543210');
+    expect(eft.text).toContain('Lusaka Main');
+    expect(eft.text).toContain('010101');
+    expect(eft.text).toContain('022020');
 
     const paye = await agent.get(`/api/payroll/${payrollRunId}/returns/paye.csv`);
     expect(paye.status).toBe(200);
     expect(paye.text).toContain(employeeNumber);
+    expect(paye.text).toContain('TPIN-EMP-TEST');
+    expect(paye.text).toContain('111111/11/1');
     expect(paye.text).not.toContain(contractorNumber);
 
     const napsa = await agent.get(`/api/payroll/${payrollRunId}/returns/napsa.csv`);
     expect(napsa.status).toBe(200);
     expect(napsa.text).toContain(employeeNumber);
+    expect(napsa.text).toContain('NAPSA-EMP-TEST');
     expect(napsa.text).not.toContain(contractorNumber);
 
     const nhima = await agent.get(`/api/payroll/${payrollRunId}/returns/nhima.csv`);
     expect(nhima.status).toBe(200);
     expect(nhima.text).toContain(employeeNumber);
+    expect(nhima.text).toContain('NHIMA-EMP-TEST');
     expect(nhima.text).not.toContain(contractorNumber);
 
     const wht = await agent.get(`/api/payroll/${payrollRunId}/returns/wht.csv`);
     expect(wht.status).toBe(200);
     expect(wht.text).toContain(contractorNumber);
-    expect(wht.text).toContain('1500.00');
+    expect(wht.text).toContain('315.00');
     expect(wht.text).toContain('2198-12-31');
     expect(wht.text).toContain('2199-01-14');
 
@@ -351,8 +425,8 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(registerHeaders).toContain('Contract Type');
     expect(registerHeaders).toContain('Withholding Tax');
     expect(contractorValues[registerHeaders.indexOf('Contract Type')]).toBe('CONTRACTOR');
-    expect(contractorValues[registerHeaders.indexOf('Withholding Tax')]).toBe('1500.00');
-    expect(contractorValues[registerHeaders.indexOf('Total Deductions')]).toBe('1750.00');
+    expect(contractorValues[registerHeaders.indexOf('Withholding Tax')]).toBe('315.00');
+    expect(contractorValues[registerHeaders.indexOf('Total Deductions')]).toBe('565.00');
   });
 
   test('marks the approved batch paid after bank confirmation and prevents a duplicate EFT export', async () => {

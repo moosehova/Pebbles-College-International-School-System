@@ -76,7 +76,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, nrc_number, bank_account, bank_name, email, photo_url, portal_role } = req.body;
+    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance, nrc_number, ssn_number, nhima_number, tpin, bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, email, photo_url, portal_role } = req.body;
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
     const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
     let user_id = null;
@@ -129,8 +129,29 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
       }
     }
 
-    const result = await client.query(`INSERT INTO staff (user_id,school_id,staff_number,first_name,last_name,gender,date_of_birth,phone,address,department,position,employment_date,employment_type,basic_salary,housing_allowance,transport_allowance,responsibility_allowance,nrc_number,bank_account,bank_name,photo_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
-      [user_id, req.user.school_id, staff_number, first_name, last_name, gender, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, photo_url||null]);
+    const result = await client.query(`
+      INSERT INTO staff (
+        user_id, school_id, staff_number, first_name, last_name, gender, date_of_birth,
+        phone, address, department, position, employment_date, employment_type,
+        basic_salary, housing_allowance, transport_allowance, responsibility_allowance,
+        lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
+        nrc_number, ssn_number, nhima_number, tpin,
+        bank_name, bank_account, bank_branch, bank_branch_code, bank_sort_code, photo_url
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+        $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30
+      ) RETURNING *
+    `, [
+      user_id, req.user.school_id, staff_number, first_name, last_name, gender,
+      date_of_birth || null, phone, address, department, position,
+      employment_date || null, employment_type || 'permanent',
+      basic_salary || 0, housing_allowance || 0, transport_allowance || 0,
+      responsibility_allowance || 0, lunch_allowance || 0,
+      children_bus_care_allowance || 0, gratuity_opening_balance || 0,
+      nrc_number || null, ssn_number || null, nhima_number || null, tpin || null,
+      bank_name || null, bank_account || null, bank_branch || null,
+      bank_branch_code || null, bank_sort_code || null, photo_url || null,
+    ]);
     await client.query('COMMIT');
 
     // Send invite outside the transaction — mailer failure must not block account creation
@@ -368,8 +389,8 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
   if (!structureByType[contractType]) {
     return res.status(400).json({ error: 'Select a valid contract classification.' });
   }
-  if (!['FLAT', 'HOURLY'].includes(feeBasis)) {
-    return res.status(400).json({ error: 'fee_basis must be FLAT or HOURLY.' });
+  if (!['FLAT', 'HOURLY', 'UNIT'].includes(feeBasis)) {
+    return res.status(400).json({ error: 'fee_basis must be FLAT, HOURLY or UNIT.' });
   }
 
   const payeEnabled = body.paye_enabled;
@@ -463,8 +484,13 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
   }
   const contractFeeAmount = Number(body.contract_fee_amount || 0);
   const hourlyRate = Number(body.hourly_rate || 0);
-  if (![contractFeeAmount, hourlyRate].every(value => Number.isFinite(value) && value >= 0)) {
-    return res.status(400).json({ error: 'Contract fee and hourly rate must be non-negative amounts.' });
+  const unitRate = Number(body.unit_rate || 0);
+  const unitLabel = String(body.unit_label || 'unit').trim();
+  if (![contractFeeAmount, hourlyRate, unitRate].every(value => Number.isFinite(value) && value >= 0)) {
+    return res.status(400).json({ error: 'Contract fee, hourly rate and unit rate must be non-negative amounts.' });
+  }
+  if (!unitLabel || unitLabel.length > 32) {
+    return res.status(400).json({ error: 'Enter a unit label between 1 and 32 characters.' });
   }
 
   let client;
@@ -543,25 +569,27 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
             fee_basis=$5,
             contract_fee_amount=$6,
             hourly_rate=$7,
-            paye_enabled=$8,
-            napsa_enabled=$9,
-            nhima_enabled=$10,
-            wht_rate=$11,
-            wht_category=$12,
-            tax_residency=$13,
-            wht_scope_confirmed=$14,
-            wht_exemption_reference=$15,
-            wht_exemption_valid_until=$16::date,
-            independent_contractor_verified=$17,
-            classification_reason=$18,
-            classification_reviewed_by=$19,
+            unit_label=$8,
+            unit_rate=$9,
+            paye_enabled=$10,
+            napsa_enabled=$11,
+            nhima_enabled=$12,
+            wht_rate=$13,
+            wht_category=$14,
+            tax_residency=$15,
+            wht_scope_confirmed=$16,
+            wht_exemption_reference=$17,
+            wht_exemption_valid_until=$18::date,
+            independent_contractor_verified=$19,
+            classification_reason=$20,
+            classification_reviewed_by=$21,
             classification_reviewed_at=NOW(),
             updated_at=NOW()
-        WHERE id=$20
+        WHERE id=$22
         RETURNING *
       `, [
         structureRes.rows[0].id, contractType, body.contract_reference || null,
-        effectiveTo, feeBasis, contractFeeAmount, hourlyRate,
+        effectiveTo, feeBasis, contractFeeAmount, hourlyRate, unitLabel, unitRate,
         payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory,
         taxResidency, whtScopeConfirmed, whtExemptionReference || null,
         whtExemptionValidUntil, independentContractorVerified,
@@ -583,21 +611,21 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
         INSERT INTO staff_contracts (
           school_id, staff_id, salary_structure_id, contract_type, contract_reference,
           effective_from, effective_to, is_current, fee_basis, contract_fee_amount, hourly_rate,
-          paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
+          unit_label, unit_rate, paye_enabled, napsa_enabled, nhima_enabled, wht_rate, wht_category, tax_residency,
           wht_scope_confirmed, wht_exemption_reference, wht_exemption_valid_until,
           independent_contractor_verified, classification_reason,
           classification_reviewed_by, classification_reviewed_at, created_by, updated_at
         )
         VALUES (
-          $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,
-          $11,$12,$13,$14,$15,$16,$17,$18,$19::date,
-          $20,$21,$22,NOW(),$22,NOW()
+          $1,$2,$3,$4,$5,$6::date,$7::date,true,$8,$9,$10,$11,$12,
+          $13,$14,$15,$16,$17,$18,$19,$20,$21::date,
+          $22,$23,$24,NOW(),$24,NOW()
         )
         RETURNING *
       `, [
         req.user.school_id, req.params.id, structureRes.rows[0].id, contractType,
         body.contract_reference || null, effectiveFrom, effectiveTo,
-        feeBasis, contractFeeAmount, hourlyRate,
+        feeBasis, contractFeeAmount, hourlyRate, unitLabel, unitRate,
         payeEnabled, napsaEnabled, nhimaEnabled, whtRate, whtCategory, taxResidency,
         whtScopeConfirmed, whtExemptionReference || null, whtExemptionValidUntil,
         independentContractorVerified, classificationReason, req.user.id,
@@ -646,16 +674,33 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
 
 router.put('/:id', authorize('admin','super_admin'), async (req, res) => {
   try {
-    const { first_name, last_name, gender, date_of_birth, phone, address, department, position, employment_date, employment_type, basic_salary, housing_allowance, transport_allowance, responsibility_allowance, nrc_number, bank_account, bank_name, is_active, photo_url } = req.body;
+    const {
+      first_name, last_name, gender, date_of_birth, phone, address, department, position,
+      employment_date, employment_type, basic_salary, housing_allowance, transport_allowance,
+      responsibility_allowance, lunch_allowance, children_bus_care_allowance, gratuity_opening_balance,
+      nrc_number, ssn_number, nhima_number, tpin,
+      bank_account, bank_name, bank_branch, bank_branch_code, bank_sort_code, is_active, photo_url,
+    } = req.body;
     const result = await pool.query(
       `UPDATE staff SET
         first_name=$1, last_name=$2, gender=$3, date_of_birth=$4, phone=$5, address=$6,
         department=$7, position=$8, employment_date=$9, employment_type=$10,
         basic_salary=$11, housing_allowance=$12, transport_allowance=$13, responsibility_allowance=$14,
-        nrc_number=$15, bank_account=$16, bank_name=$17,
-        is_active=$18, photo_url=COALESCE($19,photo_url)
-       WHERE id=$20 AND school_id=$21 RETURNING *`,
-      [first_name, last_name, gender||null, date_of_birth||null, phone, address, department, position, employment_date||null, employment_type||'permanent', basic_salary||0, housing_allowance||0, transport_allowance||0, responsibility_allowance||0, nrc_number||null, bank_account||null, bank_name||null, is_active, photo_url, req.params.id, req.user.school_id]);
+        lunch_allowance=$15, children_bus_care_allowance=$16, gratuity_opening_balance=$17,
+        nrc_number=$18, ssn_number=$19, nhima_number=$20, tpin=$21,
+        bank_account=$22, bank_name=$23, bank_branch=$24, bank_branch_code=$25, bank_sort_code=$26,
+        is_active=$27, photo_url=COALESCE($28,photo_url)
+       WHERE id=$29 AND school_id=$30 RETURNING *`,
+      [
+        first_name, last_name, gender || null, date_of_birth || null, phone, address,
+        department, position, employment_date || null, employment_type || 'permanent',
+        basic_salary || 0, housing_allowance || 0, transport_allowance || 0,
+        responsibility_allowance || 0, lunch_allowance || 0, children_bus_care_allowance || 0,
+        gratuity_opening_balance || 0, nrc_number || null, ssn_number || null,
+        nhima_number || null, tpin || null, bank_account || null, bank_name || null,
+        bank_branch || null, bank_branch_code || null, bank_sort_code || null,
+        is_active, photo_url, req.params.id, req.user.school_id,
+      ]);
     if (!result.rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
   } catch (err) { res.status(500).json({ error: 'Server error' }); }

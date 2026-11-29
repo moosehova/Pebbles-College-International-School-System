@@ -1,86 +1,235 @@
+'use strict';
+
 const pool = require('../config/database');
 
-// Statutory rates live in payroll_statutory_config so they can be corrected as
-// ZRA/NHIMA update them without a code deploy. This is only a last-resort
-// fallback if a school has no config row for the requested year.
+const PAYE_BANDS_2026 = [
+  { upTo: 5100, rate: 0 },
+  { upTo: 7100, rate: 0.20 },
+  { upTo: 9200, rate: 0.30 },
+  { upTo: null, rate: 0.37 },
+];
+
+const PAYE_BANDS_2027 = [
+  { upTo: 5100, rate: 0 },
+  { upTo: 7100, rate: 0.20 },
+  { upTo: 9200, rate: 0.30 },
+  { upTo: 37000, rate: 0.37 },
+  { upTo: null, rate: 0.395 },
+];
+
 const FALLBACK_CONFIG = {
-  napsa_rate:   0.05,
+  taxYear: 2026,
+  year: 2026,
+  napsa_rate: 0.05,
+  // Legacy field retained as a contribution cap for older callers.
   napsa_ceiling: 1861.80,
-  nhima_rate:   0.01,
-  paye_bands: [{ upTo: 5100, rate: 0 }, { upTo: 7100, rate: 0.20 }, { upTo: 9200, rate: 0.30 }, { upTo: null, rate: 0.37 }],
+  napsa_earnings_ceiling: 37236,
+  nhima_rate: 0.01,
+  nhima_basis: 'BASIC',
+  sdl_rate: 0.005,
+  paye_bands: PAYE_BANDS_2026,
+  effective_from: '2026-01-01',
+  is_provisional: false,
 };
 
-async function getStatutoryConfig(schoolId, year) {
-  const result = await pool.query(`
-    SELECT * FROM payroll_statutory_config WHERE school_id = $1 AND year <= $2
-    ORDER BY year DESC LIMIT 1
-  `, [schoolId, year]);
-  return result.rows[0] || FALLBACK_CONFIG;
+const FALLBACK_CONFIG_2027 = {
+  ...FALLBACK_CONFIG,
+  taxYear: 2027,
+  year: 2027,
+  napsa_ceiling: 1861.80,
+  napsa_earnings_ceiling: 37236,
+  nhima_basis: 'GROSS',
+  paye_bands: PAYE_BANDS_2027,
+  effective_from: '2027-01-01',
+  is_provisional: true,
+  notes: 'Provisional 2027 settings. NAPSA earnings ceiling remains a K37,236 placeholder pending the 2027 NAPSA notice. NHIMA GROSS basis is pending final guidance.',
+};
+
+const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+function asNumber(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
 }
 
-function calculatePAYE(taxableIncome, bands) {
-  let tax = 0;
-  let lastCap = 0;
-  for (const band of bands) {
-    const cap = band.upTo === null ? Infinity : parseFloat(band.upTo);
-    if (taxableIncome <= lastCap) break;
-    const taxableInBand = Math.min(taxableIncome, cap) - lastCap;
-    if (taxableInBand > 0) tax += taxableInBand * parseFloat(band.rate);
-    lastCap = cap;
+function normaliseConfig(row, requestedYear) {
+  const fallback = Number(requestedYear) >= 2027 ? FALLBACK_CONFIG_2027 : FALLBACK_CONFIG;
+  if (!row) return { ...fallback, taxYear: Number(requestedYear), year: Number(requestedYear), is_fallback: true };
+
+  let bands = row.paye_bands ?? fallback.paye_bands;
+  if (typeof bands === 'string') {
+    try { bands = JSON.parse(bands); } catch (_) { bands = fallback.paye_bands; }
   }
-  return tax;
-}
 
-function calculateNAPSA(gross, config) {
-  const contribution = gross * parseFloat(config.napsa_rate);
-  return Math.min(contribution, parseFloat(config.napsa_ceiling));
-}
+  const rate = asNumber(row.napsa_rate, fallback.napsa_rate);
+  const legacyContributionCap = asNumber(row.napsa_ceiling, fallback.napsa_ceiling);
+  const earningsCeiling = row.napsa_earnings_ceiling == null
+    ? (rate > 0 ? legacyContributionCap / rate : fallback.napsa_earnings_ceiling)
+    : asNumber(row.napsa_earnings_ceiling, fallback.napsa_earnings_ceiling);
 
-function calculateNHIMA(gross, config) {
-  const rate = parseFloat(config.nhima_rate ?? 0.01);
-  return parseFloat((gross * rate).toFixed(2));
-}
-
-// Runs one staff member's full payroll calculation for chargeable gross emoluments.
-// PAYE is calculated on full chargeable gross, with no deduction for employee
-// NAPSA or NHIMA contributions. This follows ZRA's pension-contribution treatment
-// effective 1 January 2018. Employee statutory deductions affect net pay only.
-// NAPSA/NHIMA switches apply only to employee deductions. Employer contributions
-// remain independent statutory obligations; PAYE is never toggleable.
-// NAPSA exceptions require a separate documented statutory-compliance approval.
-function computePayrollItem(gross, config, {
-  loanDeduction = 0,
-  napsa_enabled = true,
-  nhima_enabled = true,
-} = {}) {
-  const napsa_employee = napsa_enabled ? calculateNAPSA(gross, config) : 0;
-  const napsa_employer = calculateNAPSA(gross, config);
-  const nhima_employee = nhima_enabled ? calculateNHIMA(gross, config) : 0;
-  const nhima_employer = calculateNHIMA(gross, config);
-  // Pension contributions never reduce PAYE chargeable emoluments.
-  const paye_tax = calculatePAYE(gross, config.paye_bands);
-  const availableAfterStatutory = gross - napsa_employee - nhima_employee - paye_tax;
-  const actualLoan = parseFloat(Math.min(
-    parseFloat(loanDeduction.toFixed(2)),
-    Math.max(0, parseFloat(availableAfterStatutory.toFixed(2)))
-  ).toFixed(2));
-  const insufficient_pay = loanDeduction > 0 && actualLoan < loanDeduction - 0.005;
-  const net_salary = parseFloat((availableAfterStatutory - actualLoan).toFixed(2));
   return {
-    napsa_employee: parseFloat(napsa_employee.toFixed(2)),
-    napsa_employer: parseFloat(napsa_employer.toFixed(2)),
-    nhima_employee,
-    nhima_employer,
-    paye_tax:       parseFloat(paye_tax.toFixed(2)),
-    net_salary,
-    loan_deduction: actualLoan,
-    insufficient_pay,
+    ...row,
+    taxYear: Number(row.year ?? requestedYear),
+    year: Number(row.year ?? requestedYear),
+    napsa_rate: rate,
+    napsa_ceiling: legacyContributionCap,
+    napsa_earnings_ceiling: earningsCeiling,
+    nhima_rate: asNumber(row.nhima_rate, fallback.nhima_rate),
+    nhima_basis: String(row.nhima_basis || fallback.nhima_basis).toUpperCase() === 'GROSS' ? 'GROSS' : 'BASIC',
+    sdl_rate: asNumber(row.sdl_rate, fallback.sdl_rate),
+    paye_bands: Array.isArray(bands) ? bands : fallback.paye_bands,
+    effective_from: row.effective_from || fallback.effective_from,
+    is_provisional: Boolean(row.is_provisional ?? fallback.is_provisional),
+    is_fallback: false,
   };
 }
 
-// Chargeable emoluments include basic pay, fixed taxable allowances and
-// all period-specific taxable earnings. Non-taxable reimbursements must not be
-// passed into this function.
+// Configurations are selected by exact tax year. We never silently apply a
+// prior year's row to another year; an explicit fallback is returned instead.
+async function getStatutoryConfig(schoolId, year) {
+  const taxYear = Number(year);
+  const result = await pool.query(
+    'SELECT * FROM payroll_statutory_config WHERE school_id=$1 AND year=$2 LIMIT 1',
+    [schoolId, taxYear]
+  );
+  return normaliseConfig(result.rows[0], taxYear);
+}
+
+function calculatePAYE(chargeableGross, bands) {
+  const gross = Math.max(0, asNumber(chargeableGross));
+  let tax = 0;
+  let previousLimit = 0;
+
+  for (const band of (Array.isArray(bands) ? bands : [])) {
+    const bandLimit = band.limit !== undefined ? band.limit : band.upTo;
+    const upper = bandLimit == null ? Infinity : asNumber(bandLimit, NaN);
+    const rate = asNumber(band.rate, NaN);
+    if (!Number.isFinite(upper) && upper !== Infinity) {
+      throw new Error('PAYE band limit must be a number or null.');
+    }
+    if (!Number.isFinite(rate) || rate < 0 || rate > 1) {
+      throw new Error('PAYE band rate must be a decimal between 0 and 1.');
+    }
+    if (gross <= previousLimit) break;
+    const taxableInBand = Math.max(0, Math.min(gross, upper) - previousLimit);
+    tax += taxableInBand * rate;
+    previousLimit = upper;
+  }
+
+  return round2(tax);
+}
+
+function calculateNAPSA(gross, config = FALLBACK_CONFIG) {
+  const rate = asNumber(config.napsa_rate, 0.05);
+  const earningsCeiling = config.napsa_earnings_ceiling == null
+    ? (rate > 0 ? asNumber(config.napsa_ceiling, 1861.80) / rate : asNumber(gross))
+    : asNumber(config.napsa_earnings_ceiling, asNumber(gross));
+  const contributionBase = Math.min(Math.max(0, asNumber(gross)), Math.max(0, earningsCeiling));
+  return round2(contributionBase * rate);
+}
+
+function calculateNHIMA(basicSalary, gross, config = FALLBACK_CONFIG) {
+  const rate = asNumber(config.nhima_rate, 0.01);
+  const basis = String(config.nhima_basis || 'BASIC').toUpperCase() === 'GROSS'
+    ? Math.max(0, asNumber(gross))
+    : Math.max(0, asNumber(basicSalary));
+  return round2(basis * rate);
+}
+
+// Accepts either the TypeScript reference shape (camelCase) or the legacy
+// payroll database shape (snake_case). Employer contributions remain separate
+// from employee deduction switches.
+function computePayslip(input = {}, config = FALLBACK_CONFIG) {
+  const basicSalary = round2(input.basicSalary ?? input.basic_salary ?? 0);
+  const taxableAllowances = round2(
+    input.taxableAllowances ?? input.taxable_allowances ?? input.fixedTaxableAllowances ?? 0
+  );
+  const gross = round2(basicSalary + taxableAllowances);
+  const paye = calculatePAYE(gross, config.paye_bands);
+
+  const napsaEnabled = input.napsaEnabled ?? input.napsa_enabled ?? true;
+  const nhimaEnabled = input.nhimaEnabled ?? input.nhima_enabled ?? true;
+  const calculatedNapsa = calculateNAPSA(gross, config);
+  const employeeNapsa = napsaEnabled ? calculatedNapsa : 0;
+  const employerNapsa = calculatedNapsa;
+
+  const nhimaBasis = String(config.nhima_basis || 'BASIC').toUpperCase() === 'GROSS' ? 'GROSS' : 'BASIC';
+  const calculatedNhima = calculateNHIMA(basicSalary, gross, config);
+  const employeeNhima = nhimaEnabled ? calculatedNhima : 0;
+  const employerNhima = calculatedNhima;
+
+  const employerSdl = round2(gross * asNumber(config.sdl_rate, 0.005));
+
+  const requestedOtherDeductions = round2(input.otherDeductions ?? input.other_deductions ?? input.customDeductions ?? 0);
+  const requestedLoan = round2(input.loanDeduction ?? input.loan_deduction ?? 0);
+  const availableAfterStatutory = Math.max(0, round2(
+    gross - paye - employeeNapsa - employeeNhima
+  ));
+  const otherDeductions = Math.min(requestedOtherDeductions, availableAfterStatutory);
+  const availableForLoan = Math.max(0, round2(availableAfterStatutory - otherDeductions));
+  const loanDeduction = Math.min(requestedLoan, availableForLoan);
+
+  const totalEmployeeDeductions = round2(
+    paye + employeeNapsa + employeeNhima + otherDeductions + loanDeduction
+  );
+  const netPay = round2(Math.max(0, gross - totalEmployeeDeductions));
+  const totalEmployerStatutory = round2(employerNapsa + employerNhima + employerSdl);
+  const totalCostToCompany = round2(gross + totalEmployerStatutory);
+
+  return {
+    gross,
+    paye,
+    employeeNapsa: round2(employeeNapsa),
+    employerNapsa: round2(employerNapsa),
+    employeeNhima: round2(employeeNhima),
+    employerNhima: round2(employerNhima),
+    employerSdl: round2(employerSdl),
+    otherDeductions: round2(otherDeductions),
+    loanDeduction: round2(loanDeduction),
+    totalEmployeeDeductions,
+    netPay,
+    totalEmployerStatutory,
+    totalCostToCompany,
+    nhimaBasis,
+    taxYear: Number(config.taxYear ?? config.year ?? new Date().getFullYear()),
+    insufficientPay: requestedLoan > loanDeduction + 0.005,
+  };
+}
+
+function computePayrollItem(gross, config = FALLBACK_CONFIG, options = {}) {
+  const totalGross = round2(gross);
+  const basicSalary = round2(options.basicSalary ?? options.basic_salary ?? totalGross);
+  const taxableAllowances = round2(
+    options.taxableAllowances ?? options.taxable_allowances ?? Math.max(0, totalGross - basicSalary)
+  );
+  const result = computePayslip({
+    basicSalary,
+    taxableAllowances,
+    otherDeductions: options.otherDeductions ?? options.other_deductions ?? 0,
+    loanDeduction: options.loanDeduction ?? options.loan_deduction ?? 0,
+    napsaEnabled: options.napsaEnabled ?? options.napsa_enabled ?? true,
+    nhimaEnabled: options.nhimaEnabled ?? options.nhima_enabled ?? true,
+  }, config);
+
+  return {
+    napsa_employee: result.employeeNapsa,
+    napsa_employer: result.employerNapsa,
+    nhima_employee: result.employeeNhima,
+    nhima_employer: result.employerNhima,
+    employer_sdl: result.employerSdl,
+    paye_tax: result.paye,
+    total_employee_deductions: result.totalEmployeeDeductions,
+    total_employer_statutory: result.totalEmployerStatutory,
+    total_cost_to_company: result.totalCostToCompany,
+    net_salary: result.netPay,
+    loan_deduction: result.loanDeduction,
+    other_deductions: result.otherDeductions,
+    nhima_basis: result.nhimaBasis,
+    tax_year: result.taxYear,
+    insufficient_pay: result.insufficientPay,
+  };
+}
+
 function calculateChargeableGross(earnings = {}) {
   const fields = [
     'basic_salary',
@@ -95,10 +244,24 @@ function calculateChargeableGross(earnings = {}) {
     'other_taxable_emoluments',
   ];
   const total = fields.reduce((sum, field) => {
-    const value = parseFloat(earnings[field] || 0);
-    return sum + (Number.isFinite(value) ? value : 0);
+    const value = asNumber(earnings[field], 0);
+    return sum + value;
   }, 0);
-  return parseFloat(total.toFixed(2));
+  return round2(total);
 }
 
-module.exports = { FALLBACK_CONFIG, getStatutoryConfig, calculatePAYE, calculateNAPSA, calculateNHIMA, calculateChargeableGross, computePayrollItem };
+module.exports = {
+  PAYE_BANDS_2026,
+  PAYE_BANDS_2027,
+  FALLBACK_CONFIG,
+  FALLBACK_CONFIG_2027,
+  round2,
+  getStatutoryConfig,
+  calculatePAYE,
+  calculatePaye: calculatePAYE,
+  calculateNAPSA,
+  calculateNHIMA,
+  calculateChargeableGross,
+  computePayslip,
+  computePayrollItem,
+};

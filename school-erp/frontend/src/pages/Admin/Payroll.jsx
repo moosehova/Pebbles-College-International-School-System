@@ -75,6 +75,7 @@ export default function Payroll() {
         leave_pay: String(amount(row.leave_pay)),
         fees: String(amount(row.fees)),
         other_taxable_emoluments: String(amount(row.other_taxable_emoluments)),
+        custom_deduction: String(amount(row.custom_deduction)),
       })))
       setVariableDirty(false)
       setEarningsReason('')
@@ -99,6 +100,9 @@ export default function Payroll() {
   const variableTotals = useMemo(() => variableRows.reduce((sum, row) => {
     return sum + VARIABLE_FIELDS.reduce((rowSum, field) => rowSum + amount(row[field.key]), 0)
   }, 0), [variableRows])
+  const customDeductionTotals = useMemo(() => variableRows.reduce(
+    (sum, row) => sum + amount(row.custom_deduction), 0
+  ), [variableRows])
 
   const totals = useMemo(() => items.reduce((acc, item) => {
     const employerNapsa = amount(item.napsa_employer)
@@ -109,6 +113,7 @@ export default function Payroll() {
     return {
       gross: acc.gross + gross,
       variable: acc.variable + amount(item.variable_earnings_total),
+      customDeductions: acc.customDeductions + amount(item.other_deductions),
       napsa: acc.napsa + amount(item.napsa_employee),
       nhima: acc.nhima + amount(item.nhima_employee),
       paye: acc.paye + amount(item.paye_tax),
@@ -118,7 +123,7 @@ export default function Payroll() {
       employerStatutory: acc.employerStatutory + employerStatutory,
       employerCost: acc.employerCost + amount(item.total_cost_to_company || gross + employerStatutory),
     }
-  }, { gross: 0, variable: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
+  }, { gross: 0, variable: 0, customDeductions: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
 
   const insufficientCount = items.filter(item => item.insufficient_pay).length
   const fmtK = value => `K ${amount(value).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -154,6 +159,7 @@ export default function Payroll() {
         entries: variableRows.map(row => ({
           staff_id: row.staff_id,
           ...Object.fromEntries(VARIABLE_FIELDS.map(field => [field.key, amount(row[field.key])])),
+          custom_deduction: amount(row.custom_deduction),
           notes: row.notes || '',
         })),
       }
@@ -375,6 +381,7 @@ export default function Payroll() {
         <div className="stat-card"><div className="stat-label">NHIMA employee</div><div className="stat-value">{fmtK(totals.nhima)}</div></div>
         <div className="stat-card"><div className="stat-label">PAYE</div><div className="stat-value">{fmtK(totals.paye)}</div></div>
         <div className="stat-card"><div className="stat-label">Loan repayments</div><div className="stat-value">{fmtK(totals.loans)}</div></div>
+        <div className="stat-card"><div className="stat-label">Custom deductions</div><div className="stat-value">{fmtK(totals.customDeductions)}</div></div>
         <div className="stat-card"><div className="stat-label">SDL employer</div><div className="stat-value">{fmtK(totals.employerSdl)}</div></div>
         <div className="stat-card"><div className="stat-label">Employer statutory</div><div className="stat-value">{fmtK(totals.employerStatutory)}</div></div>
         <div className="stat-card"><div className="stat-label">Employer cost (CTC)</div><div className="stat-value">{fmtK(totals.employerCost)}</div></div>
@@ -420,7 +427,7 @@ export default function Payroll() {
               <div className="payroll-earnings-intro">
                 <div>
                   <strong>{variableRows.length} employees</strong>
-                  <span> · Variable earnings entered: {fmtK(variableTotals)}</span>
+                  <span> · Variable earnings: {fmtK(variableTotals)} · Custom deductions: {fmtK(customDeductionTotals)}</span>
                 </div>
                 {variableDirty && <span className="badge badge-amber">Unsaved changes</span>}
               </div>
@@ -459,6 +466,22 @@ export default function Payroll() {
                             </div>
                           </label>
                         ))}
+                        <label className="payroll-earning-field payroll-custom-deduction-field">
+                          <span>Custom deduction</span>
+                          <div className="payroll-amount-input">
+                            <b>K</b>
+                            <input
+                              aria-label={`Custom deduction for ${row.first_name} ${row.last_name}`}
+                              inputMode="decimal"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={row.custom_deduction}
+                              disabled={!canManagePayroll || periodProcessed}
+                              onChange={event => updateVariableField(row.staff_id, 'custom_deduction', event.target.value)}
+                            />
+                          </div>
+                        </label>
                       </div>
                       <label className="payroll-employee-notes">
                         <span>Optional note</span>
@@ -482,7 +505,7 @@ export default function Payroll() {
               {canManagePayroll && !periodProcessed && (
                 <div className="payroll-save-earnings">
                   <label className="payroll-reason-field">
-                    <span>Reason for earnings update <em>Required for audit</em></span>
+                    <span>Reason for payroll changes <em>Required for audit</em></span>
                     <input
                       className="form-control"
                       value={earningsReason}
@@ -494,7 +517,7 @@ export default function Payroll() {
                   <div className="payroll-save-actions">
                     <span>{variableDirty ? 'Save changes before approval.' : 'Changes are saved for this payroll period.'}</span>
                     <button className="btn btn-secondary" onClick={handleSaveVariableEarnings} disabled={!variableDirty || savingEarnings || earningsReason.trim().length < 5}>
-                      <Save size={16}/>{savingEarnings ? 'Saving…' : 'Save earnings'}
+                      <Save size={16}/>{savingEarnings ? 'Saving…' : 'Save earnings & deductions'}
                     </button>
                   </div>
                 </div>
@@ -541,7 +564,7 @@ export default function Payroll() {
                 <thead>
                   <tr>
                     <th>Staff</th><th>Basic + fixed</th><th>Variable</th><th>Gross</th>
-                    <th>NAPSA</th><th>NHIMA</th><th>PAYE</th><th>Loans</th><th>Net pay</th><th></th>
+                    <th>NAPSA</th><th>NHIMA</th><th>PAYE</th><th>Loans</th><th>Custom</th><th>Net pay</th><th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -552,7 +575,7 @@ export default function Payroll() {
                       <td>{fmtK(item.variable_earnings_total)}</td>
                       <td><strong>{fmtK(item.gross_salary)}</strong></td>
                       <td>{fmtK(item.napsa_employee)}</td><td>{fmtK(item.nhima_employee)}</td>
-                      <td>{fmtK(item.paye_tax)}</td><td>{fmtK(item.loan_deduction)}</td>
+                      <td>{fmtK(item.paye_tax)}</td><td>{fmtK(item.loan_deduction)}</td><td>{fmtK(item.other_deductions)}</td>
                       <td><strong className="payroll-net-text">{fmtK(item.net_salary)}</strong></td>
                       <td><button className="btn btn-ghost btn-sm" onClick={() => handlePayslip(item)}><Eye size={14}/> Slip</button></td>
                     </tr>
@@ -577,6 +600,7 @@ export default function Payroll() {
                     <span>NHIMA <b>{fmtK(item.nhima_employee)}</b></span>
                     <span>Variable <b>{fmtK(item.variable_earnings_total)}</b></span>
                     <span>Loans <b>{fmtK(item.loan_deduction)}</b></span>
+                    <span>Custom deductions <b>{fmtK(item.other_deductions)}</b></span>
                   </div>
                   <button className="btn btn-secondary payroll-slip-button" onClick={() => handlePayslip(item)}><Eye size={15}/> View payslip</button>
                 </article>

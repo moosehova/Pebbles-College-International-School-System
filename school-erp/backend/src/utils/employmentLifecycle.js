@@ -79,8 +79,10 @@ function effectiveEmploymentStatus(staff, today = new Date()) {
   const currentDate = parseDateOnly(today, new Date());
   const lastDay = parseDateOnly(staff?.last_working_date, null);
   const startDay = parseDateOnly(staff?.employment_date, null);
+  const contractEnd = parseDateOnly(staff?.contract_end_date, null);
   if (staff?.employment_status === 'SEPARATED' || staff?.is_active === false && !lastDay) return 'SEPARATED';
   if (lastDay && lastDay < currentDate) return 'SEPARATED';
+  if (contractEnd && contractEnd < currentDate) return 'SEPARATED';
   if (startDay && startDay > currentDate) return 'PENDING';
   return staff?.employment_status === 'NOTICE' ? 'NOTICE' : 'ACTIVE';
 }

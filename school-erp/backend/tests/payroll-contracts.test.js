@@ -84,6 +84,7 @@ beforeAll(async () => {
     throw new Error(`Mobile money staff creation failed: ${mobilePayee.status} ${JSON.stringify(mobilePayee.body)}`);
   }
   mobileMoneyId = mobilePayee.body.id;
+  mobileMoneyStaffNumber = mobilePayee.body.staff_number;
   expect(mobilePayee.body.payment_method).toBe('MOBILE_MONEY');
   expect(mobilePayee.body.mobile_money_provider).toBe('AIRTEL_MONEY');
   expect(mobilePayee.body.mobile_money_number).toBe(mobileMoneyNumber);

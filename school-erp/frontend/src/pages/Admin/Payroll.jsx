@@ -329,6 +329,21 @@ export default function Payroll() {
     }
   }
 
+  const handleMarkPaymentBatchPaid = async () => {
+    if (!run || !canManagePayroll || run.payment_batch_status !== 'APPROVED') return
+    try {
+      const response = await api.put(`/payroll/${run.id}/payment-batch/paid`)
+      setRun(current => ({
+        ...current,
+        payment_batch_status: response.data.status,
+        payment_batch_paid_at: response.data.paid_at,
+      }))
+      toast.success('Bank payment batch marked as paid.')
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to update payment batch status.')
+    }
+  }
+
   if (!canViewPayroll) {
     return (
       <main className="payroll-page">
@@ -606,6 +621,10 @@ export default function Payroll() {
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/nhima.csv', 'nhima-return.csv')}>NHIMA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/wht.csv', 'zra-wht-schedule.csv')}>WHT</button>
+                    {run.payment_batch_status === 'APPROVED' && canManagePayroll && (
+                      <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark EFT paid</button>
+                    )}
+                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Bank batch {run.payment_batch_status}</span>}
                   </>
                 )}
               </>

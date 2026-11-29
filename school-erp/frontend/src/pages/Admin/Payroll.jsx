@@ -100,15 +100,25 @@ export default function Payroll() {
     return sum + VARIABLE_FIELDS.reduce((rowSum, field) => rowSum + amount(row[field.key]), 0)
   }, 0), [variableRows])
 
-  const totals = useMemo(() => items.reduce((acc, item) => ({
-    gross: acc.gross + amount(item.gross_salary),
-    variable: acc.variable + amount(item.variable_earnings_total),
-    napsa: acc.napsa + amount(item.napsa_employee),
-    nhima: acc.nhima + amount(item.nhima_employee),
-    paye: acc.paye + amount(item.paye_tax),
-    loans: acc.loans + amount(item.loan_deduction),
-    net: acc.net + amount(item.net_salary),
-  }), { gross: 0, variable: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0 }), [items])
+  const totals = useMemo(() => items.reduce((acc, item) => {
+    const employerNapsa = amount(item.napsa_employer)
+    const employerNhima = amount(item.nhima_employer)
+    const employerSdl = amount(item.employer_sdl)
+    const employerStatutory = amount(item.total_employer_statutory || employerNapsa + employerNhima + employerSdl)
+    const gross = amount(item.gross_salary)
+    return {
+      gross: acc.gross + gross,
+      variable: acc.variable + amount(item.variable_earnings_total),
+      napsa: acc.napsa + amount(item.napsa_employee),
+      nhima: acc.nhima + amount(item.nhima_employee),
+      paye: acc.paye + amount(item.paye_tax),
+      loans: acc.loans + amount(item.loan_deduction),
+      net: acc.net + amount(item.net_salary),
+      employerSdl: acc.employerSdl + employerSdl,
+      employerStatutory: acc.employerStatutory + employerStatutory,
+      employerCost: acc.employerCost + amount(item.total_cost_to_company || gross + employerStatutory),
+    }
+  }, { gross: 0, variable: 0, napsa: 0, nhima: 0, paye: 0, loans: 0, net: 0, employerSdl: 0, employerStatutory: 0, employerCost: 0 }), [items])
 
   const insufficientCount = items.filter(item => item.insufficient_pay).length
   const fmtK = value => `K ${amount(value).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -175,11 +185,15 @@ export default function Payroll() {
     setSavingRates(true)
     try {
       const res = await api.put('/payroll/statutory-config', {
-        year,
+        taxYear: year,
         napsa_rate: statConfig.napsa_rate,
-        napsa_ceiling: statConfig.napsa_ceiling,
+        napsa_earnings_ceiling: statConfig.napsa_earnings_ceiling,
         nhima_rate: statConfig.nhima_rate,
+        nhima_basis: statConfig.nhima_basis,
+        sdl_rate: statConfig.sdl_rate,
         paye_bands: statConfig.paye_bands,
+        effective_from: statConfig.effective_from || `${year}-01-01`,
+        is_provisional: Boolean(statConfig.is_provisional),
         notes: statConfig.notes,
       })
       setStatConfig(res.data)
@@ -318,7 +332,13 @@ export default function Payroll() {
             {statConfig.isFallback && (
               <div className="alert alert-info mb-4">
                 <Info size={16} />
-                <span>No saved rates for {year}. Review the built-in defaults and save the official rates for this year.</span>
+                <span>No saved rates for {year}. Review the year-specific defaults and save the approved rates for this tax year.</span>
+              </div>
+            )}
+            {statConfig.is_provisional && (
+              <div className="alert alert-warn mb-4">
+                <AlertTriangle size={16} />
+                <span>Provisional {year} configuration. The NAPSA earnings ceiling and NHIMA basis must be reviewed when the final statutory notices are issued.</span>
               </div>
             )}
             <div className="alert alert-info">
@@ -327,8 +347,10 @@ export default function Payroll() {
             <form onSubmit={handleSaveRates}>
               <div className="payroll-rates-grid">
                 <label className="payroll-rate-field"><span>NAPSA rate</span><input className="form-control" type="number" min="0" max="1" step="0.0001" value={statConfig.napsa_rate} onChange={event => setStatConfig({ ...statConfig, napsa_rate: event.target.value })}/></label>
-                <label className="payroll-rate-field"><span>NAPSA monthly ceiling (K)</span><input className="form-control" type="number" min="0" step="0.01" value={statConfig.napsa_ceiling} onChange={event => setStatConfig({ ...statConfig, napsa_ceiling: event.target.value })}/></label>
+                <label className="payroll-rate-field"><span>NAPSA monthly earnings ceiling (K)</span><input className="form-control" type="number" min="0" step="0.01" value={statConfig.napsa_earnings_ceiling ?? 37236} onChange={event => setStatConfig({ ...statConfig, napsa_earnings_ceiling: event.target.value })}/></label>
                 <label className="payroll-rate-field"><span>NHIMA rate</span><input className="form-control" type="number" min="0" max="1" step="0.0001" value={statConfig.nhima_rate ?? 0.01} onChange={event => setStatConfig({ ...statConfig, nhima_rate: event.target.value })}/></label>
+                <label className="payroll-rate-field"><span>NHIMA calculation basis</span><select className="form-control" value={statConfig.nhima_basis || (year >= 2027 ? 'GROSS' : 'BASIC')} onChange={event => setStatConfig({ ...statConfig, nhima_basis: event.target.value })}><option value="BASIC">Basic salary</option><option value="GROSS">Gross emoluments</option></select></label>
+                <label className="payroll-rate-field"><span>SDL employer rate</span><input className="form-control" type="number" min="0" max="1" step="0.0001" value={statConfig.sdl_rate ?? 0.005} onChange={event => setStatConfig({ ...statConfig, sdl_rate: event.target.value })}/></label>
               </div>
               <h3 className="payroll-section-label">PAYE bands · applied progressively to gross chargeable emoluments</h3>
               <div className="payroll-band-list">
@@ -353,6 +375,9 @@ export default function Payroll() {
         <div className="stat-card"><div className="stat-label">NHIMA employee</div><div className="stat-value">{fmtK(totals.nhima)}</div></div>
         <div className="stat-card"><div className="stat-label">PAYE</div><div className="stat-value">{fmtK(totals.paye)}</div></div>
         <div className="stat-card"><div className="stat-label">Loan repayments</div><div className="stat-value">{fmtK(totals.loans)}</div></div>
+        <div className="stat-card"><div className="stat-label">SDL employer</div><div className="stat-value">{fmtK(totals.employerSdl)}</div></div>
+        <div className="stat-card"><div className="stat-label">Employer statutory</div><div className="stat-value">{fmtK(totals.employerStatutory)}</div></div>
+        <div className="stat-card"><div className="stat-label">Employer cost (CTC)</div><div className="stat-value">{fmtK(totals.employerCost)}</div></div>
         <div className="stat-card payroll-net-summary"><div className="stat-label">Total net pay</div><div className="stat-value">{fmtK(totals.net)}</div></div>
       </section>
 

@@ -139,14 +139,22 @@ export default function StaffProfile() {
           : value === 'STIPEND'
             ? 'STIPEND'
             : 'STANDARD_EMPLOYEE'
-        if (value === 'CONTRACTOR') {
+        if (value === 'CONTRACTOR' || value === 'STIPEND') {
           next.paye_enabled = false
           next.napsa_enabled = false
           next.nhima_enabled = false
+        } else {
+          next.paye_enabled = true
+        }
+        if (value === 'CONTRACTOR') {
           next.wht_category = 'NONE'
           next.wht_rate = '0'
           next.wht_scope_confirmed = false
           next.independent_contractor_verified = false
+        } else if (value === 'STIPEND') {
+          next.wht_category = 'NONE'
+          next.wht_rate = '0'
+          next.wht_scope_confirmed = false
         }
       }
       return next

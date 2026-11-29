@@ -193,28 +193,28 @@ router.put('/variable-earnings', requirePermission('payroll.manage'), async (req
         Number(previous[field] || 0) !== nextValues[field]
       ) || (previous.notes || '') !== (nextValues.notes || '');
 
-      await client.query(`
-        INSERT INTO payroll_variable_earnings
-          (school_id, staff_id, month, year, bonus, overtime, commission,
-           leave_pay, fees, other_taxable_emoluments, notes, created_by, updated_by, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,NOW())
-        ON CONFLICT (school_id, staff_id, month, year) DO UPDATE SET
-          bonus=EXCLUDED.bonus,
-          overtime=EXCLUDED.overtime,
-          commission=EXCLUDED.commission,
-          leave_pay=EXCLUDED.leave_pay,
-          fees=EXCLUDED.fees,
-          other_taxable_emoluments=EXCLUDED.other_taxable_emoluments,
-          notes=EXCLUDED.notes,
-          updated_by=EXCLUDED.updated_by,
-          updated_at=NOW()
-      `, [
-        req.user.school_id, entry.staff_id, Number(month), Number(year),
-        entry.bonus, entry.overtime, entry.commission, entry.leave_pay,
-        entry.fees, entry.other_taxable_emoluments, nextValues.notes, req.user.id,
-      ]);
-
       if (changed) {
+        await client.query(`
+          INSERT INTO payroll_variable_earnings
+            (school_id, staff_id, month, year, bonus, overtime, commission,
+             leave_pay, fees, other_taxable_emoluments, notes, created_by, updated_by, updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,NOW())
+          ON CONFLICT (school_id, staff_id, month, year) DO UPDATE SET
+            bonus=EXCLUDED.bonus,
+            overtime=EXCLUDED.overtime,
+            commission=EXCLUDED.commission,
+            leave_pay=EXCLUDED.leave_pay,
+            fees=EXCLUDED.fees,
+            other_taxable_emoluments=EXCLUDED.other_taxable_emoluments,
+            notes=EXCLUDED.notes,
+            updated_by=EXCLUDED.updated_by,
+            updated_at=NOW()
+        `, [
+          req.user.school_id, entry.staff_id, Number(month), Number(year),
+          entry.bonus, entry.overtime, entry.commission, entry.leave_pay,
+          entry.fees, entry.other_taxable_emoluments, nextValues.notes, req.user.id,
+        ]);
+
         await client.query(`
           INSERT INTO payroll_variable_earnings_audit
             (school_id, staff_id, month, year, previous_values, new_values, reason, changed_by)

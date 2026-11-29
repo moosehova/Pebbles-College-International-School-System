@@ -1353,13 +1353,45 @@ router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res)
       }
     }
 
+    const paymentBatchRes = await client.query(`
+      INSERT INTO payroll_payment_batches
+        (school_id, payroll_run_id, status, currency, item_count, total_net_pay, approved_by, approved_at)
+      SELECT $1, $2, 'APPROVED', 'ZMW', COUNT(*)::int,
+             COALESCE(SUM(CASE WHEN net_salary::NUMERIC > 0 THEN net_salary::NUMERIC ELSE 0 END), 0),
+             $3, NOW()
+      FROM payroll_items
+      WHERE payroll_run_id=$2
+      ON CONFLICT (payroll_run_id) DO UPDATE SET
+        status='APPROVED',
+        item_count=EXCLUDED.item_count,
+        total_net_pay=EXCLUDED.total_net_pay,
+        approved_by=EXCLUDED.approved_by,
+        approved_at=NOW(),
+        paid_at=NULL
+      RETURNING *
+    `, [req.user.school_id, run.id, req.user.id]);
+    const paymentBatch = paymentBatchRes.rows[0];
+
+    // Freeze the recipient and net-pay information as at payroll approval.
+    await client.query('DELETE FROM payroll_payment_batch_items WHERE batch_id=$1', [paymentBatch.id]);
+    await client.query(`
+      INSERT INTO payroll_payment_batch_items
+        (batch_id, payroll_item_id, staff_id, payee_name, bank_name, bank_account, net_pay, status)
+      SELECT $1, pi.id, pi.staff_id,
+             CONCAT_WS(' ', s.first_name, s.last_name),
+             s.bank_name, s.bank_account, pi.net_salary, 'APPROVED'
+      FROM payroll_items pi
+      JOIN staff s ON s.id=pi.staff_id
+      WHERE pi.payroll_run_id=$2
+    `, [paymentBatch.id, run.id]);
+
     await client.query('COMMIT');
     logAudit(req, {
       action: 'approve', entityType: 'payroll_run', entityId: run.id,
       entityLabel: `${run.month}/${run.year}`,
       after: run,
     });
-    res.json(run);
+    res.json({ ...run, payment_batch: paymentBatch });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);

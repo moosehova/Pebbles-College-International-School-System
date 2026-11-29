@@ -108,9 +108,9 @@ const authenticate = async (req, res, next) => {
           WHERE st.user_id = u.id
             AND (
               st.employment_status = 'SEPARATED'
-              OR (st.last_working_date IS NOT NULL AND st.last_working_date < CURRENT_DATE)
-              OR (st.contract_end_date IS NOT NULL AND st.contract_end_date < CURRENT_DATE)
-              OR (st.employment_status = 'PENDING' AND st.employment_date > CURRENT_DATE)
+              OR (st.last_working_date IS NOT NULL AND st.last_working_date < ((CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Lusaka')::date))
+              OR (st.contract_end_date IS NOT NULL AND st.contract_end_date < ((CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Lusaka')::date))
+              OR (st.employment_status = 'PENDING' AND st.employment_date > ((CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Lusaka')::date))
             )
         ) AS staff_employment_access_blocked
       FROM users u

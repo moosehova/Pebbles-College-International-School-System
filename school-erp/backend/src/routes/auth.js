@@ -517,6 +517,32 @@ router.post('/register-parent', [
     );
     if (existing.rows.length) {
       if (existing.rows[0].is_active) {
+        const userId = existing.rows[0].id;
+        // If this active account has no parent profile yet (e.g. a staff member
+        // whose child is enrolled), create one silently so they can access the
+        // parent portal with their existing credentials. Never modifies the user
+        // row or any credential — only adds a parents record.
+        const hasParent = await pool.query(
+          'SELECT 1 FROM parents WHERE user_id = $1 OR LOWER(email) = LOWER($2) LIMIT 1',
+          [userId, email]
+        );
+        if (!hasParent.rows.length) {
+          const schoolId = await getDefaultSchoolId();
+          if (schoolId) {
+            await pool.query(
+              `INSERT INTO parents (school_id, user_id, first_name, last_name, phone, email)
+               VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+              [schoolId, userId, first_name, last_name, phone || null, email]
+            ).catch(e => console.error('[register-parent:staff-link] insert failed:', e.message));
+            const loginUrl = (process.env.ADMISSIONS_URL || 'http://localhost:5175') + '/login';
+            sendMail({
+              to: email,
+              subject: 'Parent portal access – Pebbles College',
+              text: `Your Pebbles College account now has parent portal access.\n\nSign in at: ${loginUrl}\n\nIf you did not request this, contact the school office.`,
+              html: `<p>Your Pebbles College account now has <strong>parent portal access</strong>.</p><p><a href="${loginUrl}">Sign in to the parent portal</a></p><p>If you did not request this, contact the school office.</p>`,
+            }).catch(e => console.error('[register-parent:staff-link] mail failed:', e.message));
+          }
+        }
         return res.status(409).json({
           error: 'An account already exists with this email address.',
           code: 'EMAIL_EXISTS',

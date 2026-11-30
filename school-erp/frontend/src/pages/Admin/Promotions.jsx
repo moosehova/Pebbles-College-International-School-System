@@ -37,17 +37,20 @@ export default function Promotions() {
   useEffect(() => { load(); loadTerms() }, [])
 
   const currentYear = years.find(y => y.is_current)
-  const outgoingYear = years.find(y => !y.is_current)
+  // The destination for promotions is the next planned year (not yet active).
+  // A completed year is never a valid destination.
+  const nextYear = years.find(y => y.status === 'planned')
   const currentTerms = terms.filter(t => t.academic_year_id === currentYear?.id)
     .sort((a, b) => new Date(a.start_date) - new Date(b.start_date))
-  const sourceClasses = outgoingYear ? classes.filter(c => c.academic_year_id === outgoingYear.id) : []
-  const targetClasses = currentYear ? classes.filter(c => c.academic_year_id === currentYear.id) : []
+  // Students promote FROM the current active year INTO the planned next year.
+  const sourceClasses = currentYear ? classes.filter(c => c.academic_year_id === currentYear.id) : []
+  const targetClasses = nextYear ? classes.filter(c => c.academic_year_id === nextYear.id) : []
 
   const handleCreateYear = async (e) => {
     e.preventDefault()
     try {
       await api.post('/classes/academic-years', yearForm)
-      toast.success('New academic year started — class sections copied over')
+      toast.success('Planned academic year created — add class sections when ready')
       setShowNewYear(false)
       setYearForm({ name: '', start_date: '', end_date: '' })
       load(); loadTerms()
@@ -150,7 +153,7 @@ export default function Promotions() {
           <div className="card-header"><span className="card-title">New Academic Year</span></div>
           <div className="card-body">
             <p className="text-muted text-sm" style={{ marginBottom: 14 }}>
-              Copies every current class section into the new year and creates Term 1 automatically. You can add Term 2 and Term 3 after.
+              Creates a planned academic year with the dates and terms you specify. Class sections for the new year must be added separately after the year is created.
             </p>
             <form onSubmit={handleCreateYear}>
               <div className="form-row">
@@ -281,28 +284,33 @@ export default function Promotions() {
 
       {/* ── Promotion workflow ── */}
       <div className="stat-grid">
-        <div className="stat-card"><div className="stat-label">Current Academic Year</div><div className="stat-value">{currentYear?.name || '—'}</div></div>
-        <div className="stat-card"><div className="stat-label">Promoting From</div><div className="stat-value">{outgoingYear?.name || 'No prior year'}</div></div>
+        <div className="stat-card"><div className="stat-label">Promoting From</div><div className="stat-value">{currentYear?.name || '—'}</div></div>
+        <div className="stat-card"><div className="stat-label">Promoting To</div><div className="stat-value">{nextYear?.name || 'No planned year'}</div></div>
       </div>
 
-      {!outgoingYear ? (
+      {!nextYear ? (
         <div className="empty">
           <div className="empty-icon" style={{ display: 'flex', justifyContent: 'center' }}><ArrowUpCircle size={32} strokeWidth={1.5} /></div>
-          <div className="empty-title">No prior academic year to promote from yet</div>
-          <p className="text-muted text-sm">Start a new academic year above once you're ready to promote students.</p>
+          <div className="empty-title">No planned academic year to promote students into</div>
+          <p className="text-muted text-sm">Start a new academic year above, then add class sections to it before running promotions.</p>
         </div>
       ) : (
         <>
           <div className="flex gap-2 mb-4 items-center">
             <select className="form-control" style={{ maxWidth: 260 }} value={sourceClassId} onChange={e => loadRoster(e.target.value)}>
-              <option value="">Select a class to promote ({outgoingYear.name})</option>
+              <option value="">Select a class to promote from ({currentYear?.name})</option>
               {sourceClasses.map(c => <option key={c.id} value={c.id}>{c.name} — {c.grade_name}</option>)}
             </select>
+            {sourceClassId && targetClasses.length === 0 && (
+              <span className="text-muted text-sm" style={{ color: 'var(--red)' }}>
+                ⚠ {nextYear?.name} has no class sections yet — add them before running promotions.
+              </span>
+            )}
             {sourceClassId && targetClasses.length > 0 && (
               <>
                 <span className="text-muted text-sm">Quick action:</span>
                 <select className="form-control" style={{ maxWidth: 220 }} onChange={e => e.target.value && promoteAllTo(e.target.value)} defaultValue="">
-                  <option value="">Promote all to…</option>
+                  <option value="">Promote all to… ({nextYear?.name})</option>
                   {targetClasses.map(c => <option key={c.id} value={c.id}>{c.name} — {c.grade_name}</option>)}
                 </select>
               </>
@@ -349,7 +357,7 @@ export default function Promotions() {
                           <td>
                             {(d.action === 'promote' || d.action === 'repeat') && (
                               <select className="form-control" style={{ minWidth: 160, fontSize: 12 }} value={d.target_class_id || ''} onChange={e => setDecision(s.id, { target_class_id: e.target.value })}>
-                                <option value="">Select target class</option>
+                                <option value="">Select class ({nextYear?.name})</option>
                                 {targetClasses.map(c => <option key={c.id} value={c.id}>{c.name} — {c.grade_name}</option>)}
                               </select>
                             )}

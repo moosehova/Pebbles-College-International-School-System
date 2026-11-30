@@ -427,47 +427,71 @@ router.get('/:id/roster', authorize('admin', 'super_admin'), async (req, res) =>
 });
 
 // POST /api/classes/promote — body: { promotions: [{ student_id, target_class_id }], withdrawals: [student_id, ...] }
-// Promotions close out the student's active enrollment(s) and open a fresh one
-// in the target class (same call handles "promote to next grade" and "repeat
-// the same grade" — the admin just picks a target class in either case).
-// Withdrawals close out enrollments and deactivate the student (graduated / left).
+//
+// Promotion behaviour depends on the destination academic year's status:
+//
+//   planned  — Pre-enrol the student in the future year. Current (active year)
+//               enrolments are NOT closed; students remain enrolled for the
+//               remainder of the current year.
+//   active   — The destination is the live year (same-year repeat or immediate
+//               class change). Close the current active enrolment and open the
+//               new one right away.
+//
+// Withdrawals always close the student's active enrolments and deactivate them.
 router.post('/promote', authorize('admin', 'super_admin'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const { promotions = [], withdrawals = [] } = req.body;
 
-    const termRes = await client.query(`
-      SELECT t.id as term_id, t.academic_year_id FROM terms t
-      JOIN academic_years ay ON ay.id = t.academic_year_id
-      WHERE ay.school_id = $1 AND ay.is_current = true AND t.is_current = true
-      LIMIT 1
-    `, [req.user.school_id]);
-    const currentTerm = termRes.rows[0];
-    if (!currentTerm) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'No current academic year/term set up' });
-    }
-
     for (const p of promotions) {
       if (!p.student_id || !p.target_class_id) continue;
 
+      // Verify both the student and target class belong to this school.
       const ownsBoth = await client.query(`
         SELECT
           (SELECT 1 FROM students WHERE id = $1 AND school_id = $3) as owns_student,
-          (SELECT 1 FROM classes WHERE id = $2 AND school_id = $3) as owns_class
+          (SELECT 1 FROM classes  WHERE id = $2 AND school_id = $3) as owns_class
       `, [p.student_id, p.target_class_id, req.user.school_id]);
       if (!ownsBoth.rows[0]?.owns_student || !ownsBoth.rows[0]?.owns_class) continue;
 
-      await client.query(
-        `UPDATE enrollments e SET status='completed' FROM students s WHERE e.student_id=$1 AND e.status='active' AND e.student_id = s.id AND s.school_id = $2`,
-        [p.student_id, req.user.school_id]
-      );
-      await client.query(`
-        INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id, status)
-        VALUES ($1,$2,$3,$4,'active')
-        ON CONFLICT (student_id, class_id, academic_year_id) DO UPDATE SET status='active'
-      `, [p.student_id, p.target_class_id, currentTerm.academic_year_id, currentTerm.term_id]);
+      // Resolve the destination year and its first term.
+      const destRes = await client.query(`
+        SELECT ay.id AS academic_year_id, ay.status AS year_status,
+               t.id AS term_id
+        FROM   classes c
+        JOIN   academic_years ay ON ay.id = c.academic_year_id
+        LEFT JOIN terms t ON t.academic_year_id = ay.id
+        WHERE  c.id = $1
+        ORDER  BY t.term_number ASC NULLS LAST
+        LIMIT  1
+      `, [p.target_class_id]);
+      const dest = destRes.rows[0];
+      if (!dest) continue;
+
+      if (dest.year_status === 'planned') {
+        // Future year: pre-enrol without touching the student's current enrolment.
+        await client.query(`
+          INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id, status)
+          VALUES ($1, $2, $3, $4, 'active')
+          ON CONFLICT (student_id, class_id, academic_year_id) DO UPDATE SET status = 'active'
+        `, [p.student_id, p.target_class_id, dest.academic_year_id, dest.term_id]);
+      } else {
+        // Active (or any other non-planned) year: close current active enrolments
+        // and open the new one immediately.
+        await client.query(
+          `UPDATE enrollments e SET status = 'completed'
+           FROM   students s
+           WHERE  e.student_id = $1 AND e.status = 'active'
+             AND  e.student_id = s.id AND s.school_id = $2`,
+          [p.student_id, req.user.school_id]
+        );
+        await client.query(`
+          INSERT INTO enrollments (student_id, class_id, academic_year_id, term_id, status)
+          VALUES ($1, $2, $3, $4, 'active')
+          ON CONFLICT (student_id, class_id, academic_year_id) DO UPDATE SET status = 'active'
+        `, [p.student_id, p.target_class_id, dest.academic_year_id, dest.term_id]);
+      }
     }
 
     for (const studentId of withdrawals) {

@@ -69,6 +69,93 @@ async function getDefaultSchool() {
   return result.rows[0] || null;
 }
 
+// GET /api/public/events?count=6 — upcoming public calendar events for the admissions portal
+router.get('/events', async (req, res) => {
+  try {
+    const school = await getDefaultSchool();
+    if (!school) return res.json([]);
+    const count = Math.min(parseInt(req.query.count) || 6, 20);
+    const today = new Date().toISOString().split('T')[0];
+    const r = await pool.query(`
+      SELECT id, title, description, event_date, end_date, type
+      FROM calendar_events
+      WHERE school_id = $1
+        AND audience = 'all'
+        AND COALESCE(end_date, event_date) >= $2
+      ORDER BY event_date, title
+      LIMIT $3
+    `, [school.id, today, count]);
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    res.json(r.rows);
+  } catch (err) {
+    console.error('[public events]', err.message);
+    res.status(500).json({ error: 'Could not load events' });
+  }
+});
+
+// POST /api/public/apply — online admission form submission
+router.post('/apply', async (req, res) => {
+  try {
+    const school = await getDefaultSchool();
+    if (!school) return res.status(500).json({ error: 'School not configured' });
+    const { first_name, last_name, date_of_birth, gender, grade_applied, parent_name, parent_phone, parent_email, previous_school } = req.body;
+    if (!text(first_name) || !text(last_name) || !text(parent_name) || !text(parent_phone)) {
+      return res.status(400).json({ error: 'Student name, parent name, and parent phone are required.' });
+    }
+    const r = await pool.query(`
+      INSERT INTO admissions (school_id, first_name, last_name, date_of_birth, gender, grade_applied, parent_name, parent_phone, parent_email, previous_school)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      RETURNING id, applied_at
+    `, [
+      school.id,
+      text(first_name), text(last_name),
+      date_of_birth || null,
+      gender || null,
+      grade_applied || null,
+      text(parent_name), text(parent_phone),
+      text(parent_email).toLowerCase() || null,
+      text(previous_school) || null,
+    ]);
+    res.status(201).json({ success: true, id: r.rows[0].id });
+  } catch (err) {
+    console.error('[public apply]', err.message);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// GET /api/public/verify/:token — document verification (rate-limited, no auth)
+router.get('/verify/:token', async (req, res) => {
+  res.set('X-Robots-Tag', 'noindex');
+  const ip = requestIp(req);
+  if (!checkRate(verifyRateMap, ip, 10)) return res.status(429).json({ error: 'Too many requests' });
+  const { token } = req.params;
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) return res.status(400).json({ status: 'not_found' });
+  try {
+    const r = await pool.query(
+      `SELECT di.id, di.document_type, di.document_number, di.issued_at, di.status,
+              di.version, sc.name as school_name
+       FROM document_issuances di
+       JOIN schools sc ON sc.id = di.school_id
+       WHERE di.token = $1`,
+      [token]
+    );
+    const row = r.rows[0];
+    if (!row) return res.json({ status: 'not_found' });
+    if (row.status === 'revoked') return res.json({ status: 'revoked', school_name: row.school_name });
+    if (row.status === 'superseded') return res.json({ status: 'superseded', school_name: row.school_name });
+    return res.json({
+      status: 'verified',
+      document_type: row.document_type,
+      document_number: row.document_number,
+      issued_at: row.issued_at,
+      school_name: row.school_name,
+    });
+  } catch (err) {
+    console.error('[public verify]', err.message);
+    res.status(500).json({ status: 'error' });
+  }
+});
+
 // POST /api/public/enquiries — store the enquiry in the CRM, then notify the office.
 router.post('/enquiries', async (req, res) => {
   const ip = requestIp(req);

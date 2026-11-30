@@ -26,6 +26,7 @@ export default function Promotions() {
   const [loadingRoster, setLoadingRoster] = useState(false)
   const [decisions, setDecisions] = useState({})
   const [submitting, setSubmitting] = useState(false)
+  const [copyingClasses, setCopyingClasses] = useState(false)
 
   const load = () => {
     api.get('/classes/academic-years').then(r => setYears(r.data)).catch(() => setYears([]))
@@ -132,6 +133,17 @@ export default function Promotions() {
       loadRoster(sourceClassId)
     } catch (err) { toast.error(err.response?.data?.error || 'Failed to process promotions') }
     finally { setSubmitting(false) }
+  }
+
+  const handleCopyClasses = async () => {
+    if (!nextYear) return
+    setCopyingClasses(true)
+    try {
+      const res = await api.post(`/classes/academic-years/${nextYear.id}/copy-classes`)
+      toast.success(`${res.data.copied} class section${res.data.copied !== 1 ? 's' : ''} copied to ${nextYear.name}`)
+      load()
+    } catch (err) { toast.error(err.response?.data?.error || 'Failed to copy class sections') }
+    finally { setCopyingClasses(false) }
   }
 
   const decidedCount = Object.values(decisions).filter(d => d?.action).length
@@ -302,9 +314,14 @@ export default function Promotions() {
               {sourceClasses.map(c => <option key={c.id} value={c.id}>{c.name} — {c.grade_name}</option>)}
             </select>
             {sourceClassId && targetClasses.length === 0 && (
-              <span className="text-muted text-sm" style={{ color: 'var(--red)' }}>
-                ⚠ {nextYear?.name} has no class sections yet — add them before running promotions.
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-sm" style={{ color: 'var(--red)' }}>
+                  ⚠ {nextYear?.name} has no class sections yet.
+                </span>
+                <button className="btn btn-primary btn-sm" onClick={handleCopyClasses} disabled={copyingClasses}>
+                  {copyingClasses ? 'Copying…' : `Copy classes from ${currentYear?.name}`}
+                </button>
+              </div>
             )}
             {sourceClassId && targetClasses.length > 0 && (
               <>

@@ -292,6 +292,48 @@ router.post('/academic-years', authorize('admin', 'super_admin'), async (req, re
   }
 });
 
+// Copy every class section from the active year into this planned year.
+// Skips any class whose (grade_level_id, name) pair already exists in the target year.
+router.post('/academic-years/:id/copy-classes', authorize('admin', 'super_admin'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const targetRes = await client.query(
+      "SELECT id, status FROM academic_years WHERE id=$1 AND school_id=$2",
+      [req.params.id, req.user.school_id]
+    );
+    const target = targetRes.rows[0];
+    if (!target) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Academic year not found.' }); }
+    if (target.status !== 'planned') { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Class sections can only be copied into a planned academic year.' }); }
+
+    const sourceRes = await client.query(
+      "SELECT id FROM academic_years WHERE school_id=$1 AND status='active' LIMIT 1",
+      [req.user.school_id]
+    );
+    if (!sourceRes.rows[0]) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'No active academic year to copy classes from.' }); }
+    const sourceYearId = sourceRes.rows[0].id;
+
+    const copied = await client.query(`
+      INSERT INTO classes (school_id, grade_level_id, name, academic_year_id, capacity, form_teacher_id)
+      SELECT school_id, grade_level_id, name, $1, capacity, form_teacher_id
+      FROM   classes
+      WHERE  academic_year_id = $2 AND school_id = $3
+      ON CONFLICT DO NOTHING
+      RETURNING id
+    `, [target.id, sourceYearId, req.user.school_id]);
+
+    await client.query('COMMIT');
+    res.json({ copied: copied.rowCount });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[copy-classes]', err.message);
+    res.status(500).json({ error: 'Could not copy class sections' });
+  } finally {
+    client.release();
+  }
+});
+
 // Calendar confirmation and year activation are two separate actions.
 router.put('/academic-years/:id/confirm-calendar', authorize('admin', 'super_admin'), async (req, res) => {
   const client = await pool.connect();

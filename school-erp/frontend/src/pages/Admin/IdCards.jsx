@@ -31,25 +31,32 @@ function IdCardFace({ person }) {
       display: 'flex', flexDirection: 'column',
       position: 'relative',
     }}>
-      {/* Navy header */}
+      {/* Complete school logo stays alone at the top on a clean white field. */}
       <div style={{
-        background: '#192C46', paddingTop: 14, paddingBottom: 0,
-        display: 'flex', flexDirection: 'column', alignItems: 'center',
+        height: 54, background: '#FFFFFF', display: 'flex',
+        alignItems: 'center', justifyContent: 'center',
         position: 'relative', zIndex: 1,
       }}>
-        <img src="/logo.png" alt="Pebbles College" style={{ width: 44, height: 44, objectFit: 'contain', marginBottom: 6 }} />
-        <div style={{ color: '#fff', fontWeight: 700, fontSize: 12, letterSpacing: '0.06em' }}>PEBBLES COLLEGE</div>
-        <div style={{ color: 'rgba(255,255,255,0.72)', fontSize: 8.5, letterSpacing: '0.08em', marginTop: 2, marginBottom: 10 }}>
-          INTERNATIONAL SCHOOL
-        </div>
-        {/* Gold wave */}
-        <svg viewBox="0 0 230 20" style={{ display: 'block', width: '100%', marginBottom: -1 }}>
-          <path d="M0,8 C57,22 173,0 230,10 L230,20 L0,20 Z" fill="#D9B86C" />
+        <img src="/logo.png" alt="Pebbles College International School" style={{
+          width: 74, height: 46, objectFit: 'contain',
+        }} />
+      </div>
+
+      {/* Gold divider, followed by the navy band in the middle of the card. */}
+      <div style={{ height: 7, background: '#D9B86C', position: 'relative', zIndex: 1 }} />
+      <div style={{
+        height: 67, background: '#192C46', position: 'relative',
+        marginTop: 0, zIndex: 1, overflow: 'hidden',
+      }}>
+        <svg viewBox="0 0 230 16" preserveAspectRatio="none" style={{
+          position: 'absolute', bottom: 0, left: 0, width: '100%', height: 12,
+        }}>
+          <path d="M0,5 C57,14 173,0 230,7 L230,16 L0,16 Z" fill="#D9B86C" />
         </svg>
       </div>
 
-      {/* Photo — overlaps header */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -46, position: 'relative', zIndex: 2 }}>
+      {/* Photo overlaps the middle navy band, not the logo area. */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -58, position: 'relative', zIndex: 2 }}>
         <div style={{ padding: 3, background: '#D9B86C', borderRadius: 10 }}>
           {person.photo_url
             ? <img src={resolveMediaUrl(person.photo_url)} alt=""

@@ -513,12 +513,6 @@ router.put('/:id/contract', authorize('admin', 'super_admin'), async (req, res) 
     });
   }
 
-  if (['PERMANENT', 'FIXED_TERM'].includes(contractType) && payeEnabled !== true) {
-    return res.status(400).json({
-      error: 'Permanent and fixed-term employment contracts must remain PAYE-enabled. A fixed-term contract is still employment.',
-      code: 'EMPLOYEE_PAYE_REQUIRED',
-    });
-  }
   if (contractType === 'STIPEND' && (payeEnabled || napsaEnabled || nhimaEnabled)) {
     return res.status(400).json({
       error: 'A stipend payment structure must have PAYE, NAPSA and NHIMA set to OFF. Review the underlying arrangement before using the stipend classification.',

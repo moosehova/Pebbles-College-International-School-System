@@ -80,32 +80,24 @@ async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
   const BOLD = hasCustomFonts ? 'Inter-Bold' : 'Helvetica-Bold';
   const W = 153, H = 243;
 
-  // Keep every element inside this single 54 x 86 mm page.
+  // Exact 54 x 86 mm V3 geometry: complete logo, gold rule, navy centre,
+  // portrait/name/badge, then a clean white data panel.
   doc.save();
-  doc.roundedRect(0, 0, W, H, 8).clip();
+  doc.roundedRect(0, 0, W, H, 7).clip();
   doc.rect(0, 0, W, H).fill(WHITE);
 
-  // Clean white logo area at the top. Use the same complete logo asset
-  // referenced by the payslip and preview; do not add a second text wordmark.
   const logo = getLogoBuf();
   if (logo) {
-    doc.image(logo, (W - 42) / 2, 3, { fit: [42, 38], align: 'center', valign: 'center' });
+    doc.image(logo, 5, 3, { fit: [W - 10, 58], align: 'center', valign: 'center' });
   }
 
-  // Gold divider, then the navy section sits in the middle of the card.
-  doc.rect(0, 44, W, 5).fill(GOLD);
-  doc.rect(0, 49, W, 66).fill(NAVY);
-  doc.moveTo(0, 108)
-    .bezierCurveTo(W * 0.30, 101, W * 0.72, 117, W, 108)
-    .lineTo(W, 115)
-    .bezierCurveTo(W * 0.72, 124, W * 0.30, 108, 0, 115)
-    .closePath().fill(GOLD);
+  doc.rect(0, 64, W, 3).fill(GOLD);
+  doc.rect(0, 67, W, 105).fill(NAVY);
 
-  // Portrait frame, deliberately overlapping the middle navy section.
-  const photoW = 62, photoH = 68;
+  const photoW = 61, photoH = 65;
   const photoX = (W - photoW) / 2;
-  const photoY = 55;
-  doc.roundedRect(photoX - 2.5, photoY - 2.5, photoW + 5, photoH + 5, 8).fill(GOLD);
+  const photoY = 67;
+  doc.roundedRect(photoX - 2.5, photoY - 2.5, photoW + 5, photoH + 5, 7).fill('#F4CE58');
 
   let photoBuf = null;
   if (person.photo_url) {
@@ -115,9 +107,8 @@ async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
         ? raw
         : `${publicApiUrl.replace(/\/$/, '')}/${raw.replace(/^\/+/, '')}`;
       const resp = await fetch(url);
-      if (resp.ok) {
-        const contentType = resp.headers.get('content-type') || '';
-        if (contentType.startsWith('image/')) photoBuf = Buffer.from(await resp.arrayBuffer());
+      if (resp.ok && (resp.headers.get('content-type') || '').startsWith('image/')) {
+        photoBuf = Buffer.from(await resp.arrayBuffer());
       }
     } catch (err) {
       console.warn('[id-cards photo] Could not load photo for record', person.id, err.message);
@@ -133,34 +124,44 @@ async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
     photoPlaceholder(doc, photoX, photoY, photoW, photoH);
   }
 
-  // Name: shrink gently for long names instead of wrapping or pushing content.
-  const fullName = `${person.first_name || ''} ${person.last_name || ''}`.trim();
+  const fullName = `${person.first_name || ''} ${person.last_name || ''}`.trim() || '—';
   let nameSize = 10;
   while (nameSize > 7 && doc.widthOfString(fullName, { font: BOLD, size: nameSize }) > W - 16) nameSize -= 0.5;
-  doc.fillColor(DGRAY).font(BOLD).fontSize(nameSize)
-    .text(fullName || '—', 8, 127, { width: W - 16, align: 'center', lineBreak: false });
+  doc.fillColor(WHITE).font(BOLD).fontSize(nameSize)
+    .text(fullName, 8, 141, { width: W - 16, align: 'center', lineBreak: false });
 
   const badgeLabel = person.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD';
-  const badgeW = 112, badgeH = 13, badgeX = (W - badgeW) / 2, badgeY = 141;
-  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 6.5).fill(GOLD);
-  doc.fillColor(NAVY).font(BOLD).fontSize(6.2)
-    .text(badgeLabel, badgeX, badgeY + 3.2, { width: badgeW, align: 'center', lineBreak: false });
+  const badgeW = 96, badgeH = 13, badgeX = (W - badgeW) / 2, badgeY = 159;
+  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 6.5).fill('#F4CE58');
+  doc.fillColor(NAVY).font(BOLD).fontSize(6.0)
+    .text(badgeLabel, badgeX, badgeY + 3.4, { width: badgeW, align: 'center', lineBreak: false });
 
-  // Compact information panel. Three rows fit above the footer.
-  doc.moveTo(9, 162).lineTo(W - 9, 162).lineWidth(0.45).strokeColor(BORDER).stroke();
-  const infoW = 84;
-  const numLabel = person.entity_type === 'student' ? 'STUDENT NUMBER' : 'STAFF NUMBER';
-  const detailLabel = person.entity_type === 'student' ? 'CLASS' : 'POSITION';
-  infoRow(doc, 10, 167, infoW, numLabel, person.card_number, REG, BOLD);
-  infoRow(doc, 10, 187, infoW, detailLabel, person.detail, REG, BOLD);
+  // White panel begins below the identity badge. No curve or footer line crosses data.
+  doc.rect(0, 172, W, H - 172).fill(WHITE);
+  doc.moveTo(0, 172).bezierCurveTo(38, 167, 112, 167, W, 172)
+    .lineWidth(0.7).strokeColor(BORDER).stroke();
+
+  const drawInfo = (y, label, value) => {
+    doc.fillColor(MGRAY).font(REG).fontSize(5.1)
+      .text(String(label).toUpperCase(), 10, y, { width: 82, lineBreak: false });
+    const text = String(value || '—');
+    let size = 7.2;
+    while (size > 5.3 && doc.widthOfString(text, { font: BOLD, size }) > 82) size -= 0.3;
+    doc.fillColor(DGRAY).font(BOLD).fontSize(size)
+      .text(text, 10, y + 7, { width: 82, lineBreak: false });
+  };
+
+  const numLabel = person.entity_type === 'student' ? 'Student Number' : 'Staff Number';
+  const detailLabel = person.entity_type === 'student' ? 'Class' : 'Position';
+  drawInfo(180, numLabel, person.card_number);
+  drawInfo(196, detailLabel, person.detail);
   if (person.entity_type === 'staff' && person.department) {
-    infoRow(doc, 10, 207, infoW, 'DEPARTMENT', person.department, REG, BOLD);
+    drawInfo(212, 'Department', person.department);
   } else if (person.entity_type === 'student') {
-    infoRow(doc, 10, 207, infoW, 'ACADEMIC YEAR', academicYear(), REG, BOLD);
+    drawInfo(212, 'Academic Year', academicYear());
   }
 
-  // Live QR verification code, aligned in its own right-hand column.
-  const qrSz = 37, qrX = 106, qrY = 171;
+  const qrSz = 34, qrX = 111, qrY = 187;
   if (person.token) {
     try {
       const qrUrl = `${publicApiUrl.replace(/\/$/, '')}/api/public/id-card/${person.token}`;
@@ -176,19 +177,17 @@ async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
   } else {
     doc.rect(qrX, qrY, qrSz, qrSz).fill(LGRAY);
   }
-  doc.fillColor(NAVY).font(BOLD).fontSize(4.8)
-    .text('SCAN TO VERIFY', qrX - 2, 210, { width: qrSz + 4, align: 'center', lineBreak: false });
+  doc.fillColor(NAVY).font(BOLD).fontSize(4.6)
+    .text('SCAN TO VERIFY', qrX - 2, 224, { width: qrSz + 4, align: 'center', lineBreak: false });
 
-  // Validity footer stays on this page; no text can trigger PDFKit auto-pagination.
-  doc.moveTo(9, 226).lineTo(W - 9, 226).lineWidth(0.45).strokeColor(GOLD).stroke();
-  doc.fillColor(DGRAY).font(REG).fontSize(5.7)
-    .text(`Valid Until: ${validityDate(person.issued_at)}`, 5, 232, {
+  doc.fillColor(NAVY).font(BOLD).fontSize(5.0)
+    .text(`VALID UNTIL: ${validityDate(person.issued_at).toUpperCase()}`, 5, 234, {
       width: W - 10, align: 'center', lineBreak: false,
     });
 
+  doc.rect(0, 241, W, 2).fill(GOLD);
   doc.restore();
 }
-
 // ── Database helpers ───────────────────────────────────────────────────────
 async function queryPeople(schoolId, type, search = '') {
   const pattern = `%${search}%`;
@@ -197,12 +196,12 @@ async function queryPeople(schoolId, type, search = '') {
       SELECT s.id, s.student_number AS card_number,
              s.first_name, s.last_name, s.photo_url, s.is_active,
              c.name AS detail, 'student' AS entity_type,
-             i.status AS card_status, i.issued_at
+             i.status AS card_status, i.issued_at, i.token
       FROM students s
       LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN LATERAL (
-        SELECT status, issued_at
+        SELECT status, issued_at, token
         FROM id_card_issuances
         WHERE school_id = s.school_id AND entity_type = 'student' AND entity_id = s.id
         ORDER BY issued_at DESC LIMIT 1
@@ -217,10 +216,10 @@ async function queryPeople(schoolId, type, search = '') {
     SELECT s.id, s.staff_number AS card_number,
            s.first_name, s.last_name, s.photo_url, s.is_active,
            s.position AS detail, s.department, 'staff' AS entity_type,
-           i.status AS card_status, i.issued_at
+           i.status AS card_status, i.issued_at, i.token
     FROM staff s
     LEFT JOIN LATERAL (
-      SELECT status, issued_at
+      SELECT status, issued_at, token
       FROM id_card_issuances
       WHERE school_id = s.school_id AND entity_type = 'staff' AND entity_id = s.id
       ORDER BY issued_at DESC LIMIT 1
@@ -264,7 +263,24 @@ router.get('/', async (req, res) => {
   try {
     const type = ['student','staff'].includes(req.query.type) ? req.query.type : 'student';
     const search = String(req.query.search || '').slice(0, 100);
-    res.json({ people: await queryPeople(req.user.school_id, type, search) });
+    const people = await queryPeople(req.user.school_id, type, search);
+    const publicApiUrl = (process.env.PUBLIC_API_URL || 'https://api.pebbleseducation.com.au').replace(/\/$/, '');
+    await Promise.all(people.map(async person => {
+      if (person.card_status === 'active' && person.token) {
+        try {
+          person.qr_data_url = await QRCode.toDataURL(
+            `${publicApiUrl}/api/public/id-card/${person.token}`,
+            { margin: 1, width: 180, errorCorrectionLevel: 'M', color: { dark: NAVY, light: WHITE } }
+          );
+        } catch (qrError) {
+          console.error('[id-cards preview qr]', qrError);
+          person.qr_data_url = null;
+        }
+      }
+      // Do not return the raw verification token to the browser.
+      delete person.token;
+    }));
+    res.json({ people });
   } catch (e) {
     console.error('[id-cards list]', e);
     res.status(500).json({ error: 'Could not load ID card records.' });

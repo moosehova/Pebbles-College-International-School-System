@@ -33,19 +33,19 @@ function IdCardFace({ person }) {
     }}>
       {/* Complete school logo stays alone at the top on a clean white field. */}
       <div style={{
-        height: 54, background: '#FFFFFF', display: 'flex',
+        height: 66, background: '#FFFFFF', display: 'flex',
         alignItems: 'center', justifyContent: 'center',
         position: 'relative', zIndex: 1,
       }}>
         <img src="/logo.png" alt="Pebbles College International School" style={{
-          width: 74, height: 46, objectFit: 'contain',
+          width: 90, height: 57, objectFit: 'contain',
         }} />
       </div>
 
       {/* Gold divider, followed by the navy band in the middle of the card. */}
-      <div style={{ height: 7, background: '#D9B86C', position: 'relative', zIndex: 1 }} />
+      <div style={{ height: 8, background: '#D9B86C', position: 'relative', zIndex: 1 }} />
       <div style={{
-        height: 67, background: '#192C46', position: 'relative',
+        height: 99, background: '#192C46', position: 'relative',
         marginTop: 0, zIndex: 1, overflow: 'hidden',
       }}>
         <svg viewBox="0 0 230 16" preserveAspectRatio="none" style={{
@@ -56,7 +56,7 @@ function IdCardFace({ person }) {
       </div>
 
       {/* Photo overlaps the middle navy band, not the logo area. */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -58, position: 'relative', zIndex: 2 }}>
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -90, position: 'relative', zIndex: 2 }}>
         <div style={{ padding: 3, background: '#D9B86C', borderRadius: 10 }}>
           {person.photo_url
             ? <img src={resolveMediaUrl(person.photo_url)} alt=""

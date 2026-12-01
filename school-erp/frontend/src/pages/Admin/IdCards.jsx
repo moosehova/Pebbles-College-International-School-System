@@ -38,7 +38,7 @@ function IdCardFace({ person }) {
         position: 'relative', zIndex: 1,
       }}>
         <img src="/logo.png" alt="Pebbles College International School" style={{
-          width: 90, height: 57, objectFit: 'contain',
+          width: 63, height: 57, objectFit: 'contain',
         }} />
       </div>
 

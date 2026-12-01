@@ -77,21 +77,11 @@ export default function IdCards() {
     } finally { setBusy(false) }
   }
 
-  const statusBadge = p =>
-    p.card_status === 'active'   ? <span className="badge badge-green">Active</span> :
-    p.card_status === 'revoked'  ? <span className="badge badge-red">Revoked</span> :
-                                   <span className="badge badge-gray">Not issued</span>
-
-  const actionBtn = p =>
-    p.card_status === 'active'
-      ? <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => revoke(p)} style={{ whiteSpace: 'nowrap' }}>
-          <ShieldOff size={14} /> Revoke
-        </button>
-      : <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => issueOne(p)} style={{ whiteSpace: 'nowrap' }}>
-          <CreditCard size={14} /> Issue
-        </button>
-
   const active = people.filter(p => p.card_status === 'active').length
+
+  const statusColor = s => s === 'active' ? '#16a34a' : s === 'revoked' ? '#dc2626' : '#64748b'
+  const statusLabel = s => s === 'active' ? 'Active' : s === 'revoked' ? 'Revoked' : 'Not issued'
+  const statusBg    = s => s === 'active' ? '#dcfce7' : s === 'revoked' ? '#fee2e2' : '#f1f5f9'
 
   return (
     <div>
@@ -105,31 +95,48 @@ export default function IdCards() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-        <div className="card p-4"><div className="text-muted text-sm">Records</div><strong className="text-2xl">{people.length}</strong></div>
-        <div className="card p-4"><div className="text-muted text-sm">Active cards</div><strong className="text-2xl">{active}</strong></div>
-        <div className="card p-4"><div className="text-muted text-sm">Not issued</div><strong className="text-2xl">{people.length - active}</strong></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 16 }}>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Records</div>
+          <strong style={{ fontSize: 22 }}>{people.length}</strong>
+        </div>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Active</div>
+          <strong style={{ fontSize: 22 }}>{active}</strong>
+        </div>
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Not issued</div>
+          <strong style={{ fontSize: 22 }}>{people.length - active}</strong>
+        </div>
       </div>
 
       {/* Filters */}
-      <div className="card mb-4">
-        <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className={type === 'student' ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => setType('student')}><Users size={15} /> Students</button>
             <button className={type === 'staff'   ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => setType('staff')}><UserRound size={15} /> Staff</button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Search size={16} />
-            <input className="form-control" placeholder="Search name or ID number" value={search} onChange={e => setSearch(e.target.value)} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 160 }}>
+            <Search size={16} style={{ flexShrink: 0 }} />
+            <input className="form-control" placeholder="Search name or ID" value={search} onChange={e => setSearch(e.target.value)} style={{ flex: 1 }} />
           </div>
         </div>
       </div>
 
-      {/* Bulk actions */}
+      {/* List */}
       <div className="card">
+        {/* Toolbar */}
         <div className="card-header" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <span className="card-title">{type === 'student' ? 'Student' : 'Staff'} cards</span>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={people.length > 0 && selected.length === people.length}
+              onChange={e => setSelected(e.target.checked ? people.map(key) : [])}
+            />
+            <span className="card-title" style={{ margin: 0 }}>{type === 'student' ? 'Student' : 'Staff'} cards</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-secondary btn-sm" disabled={!selected.length || busy} onClick={issueSelected} style={{ whiteSpace: 'nowrap' }}>
               <CreditCard size={14} /> Issue selected
             </button>
@@ -139,77 +146,70 @@ export default function IdCards() {
           </div>
         </div>
 
-        {/* ── Desktop table (hidden on small screens) ── */}
-        <div className="hidden md:block">
-          <div className="table-responsive">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th><input type="checkbox" checked={people.length > 0 && selected.length === people.length} onChange={e => setSelected(e.target.checked ? people.map(key) : [])} /></th>
-                  <th>Person</th>
-                  <th style={{ whiteSpace: 'nowrap' }}>ID number</th>
-                  <th style={{ whiteSpace: 'nowrap' }}>{type === 'student' ? 'Class' : 'Position'}</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? <tr><td colSpan="6">Loading…</td></tr>
-                  : people.length === 0 ? <tr><td colSpan="6">No records found.</td></tr>
-                  : people.map(p => (
-                    <tr key={key(p)}>
-                      <td><input type="checkbox" checked={selected.includes(key(p))} onChange={() => toggle(key(p))} /></td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          {p.photo_url
-                            ? <img src={resolveMediaUrl(p.photo_url)} alt="" style={{ width: 34, height: 42, objectFit: 'cover', borderRadius: 5 }} />
-                            : <UserRound size={20} />}
-                          <strong style={{ whiteSpace: 'nowrap' }}>{p.first_name} {p.last_name}</strong>
-                        </div>
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{p.card_number || '—'}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{p.detail || '—'}</td>
-                      <td>{statusBadge(p)}</td>
-                      <td>{actionBtn(p)}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        {/* Records */}
+        {loading ? (
+          <div style={{ padding: 24, textAlign: 'center', color: '#64748b' }}>Loading…</div>
+        ) : people.length === 0 ? (
+          <div style={{ padding: 24, textAlign: 'center', color: '#64748b' }}>No records found.</div>
+        ) : people.map(p => (
+          <div key={key(p)} style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            padding: '10px 16px',
+            borderTop: '1px solid #f1f5f9',
+          }}>
+            {/* Checkbox */}
+            <input type="checkbox" checked={selected.includes(key(p))} onChange={() => toggle(key(p))} style={{ flexShrink: 0 }} />
 
-        {/* ── Mobile cards (shown only on small screens) ── */}
-        <div className="md:hidden" style={{ padding: '8px 0' }}>
-          {loading ? (
-            <p style={{ padding: '16px', textAlign: 'center' }}>Loading…</p>
-          ) : people.length === 0 ? (
-            <p style={{ padding: '16px', textAlign: 'center' }}>No records found.</p>
-          ) : people.map(p => (
-            <div key={key(p)} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '12px 16px', borderBottom: '1px solid var(--border-color, #e5e7eb)' }}>
-              {/* Checkbox */}
-              <input type="checkbox" checked={selected.includes(key(p))} onChange={() => toggle(key(p))} style={{ marginTop: 4, flexShrink: 0 }} />
+            {/* Photo */}
+            <div style={{ flexShrink: 0 }}>
+              {p.photo_url
+                ? <img src={resolveMediaUrl(p.photo_url)} alt="" style={{ width: 38, height: 46, objectFit: 'cover', borderRadius: 6 }} />
+                : <div style={{ width: 38, height: 46, borderRadius: 6, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <UserRound size={20} color="#94a3b8" />
+                  </div>}
+            </div>
 
-              {/* Photo */}
-              <div style={{ flexShrink: 0 }}>
-                {p.photo_url
-                  ? <img src={resolveMediaUrl(p.photo_url)} alt="" style={{ width: 42, height: 52, objectFit: 'cover', borderRadius: 6 }} />
-                  : <div style={{ width: 42, height: 52, borderRadius: 6, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><UserRound size={22} /></div>}
+            {/* Name + detail */}
+            <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+              <div style={{ fontWeight: 600, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {p.first_name} {p.last_name}
               </div>
-
-              {/* Info */}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 2 }}>{p.first_name} {p.last_name}</div>
-                <div style={{ fontSize: 13, color: '#64748b', marginBottom: 2 }}>{p.card_number || '—'}</div>
-                <div style={{ fontSize: 13, color: '#64748b', marginBottom: 6 }}>{p.detail || '—'}</div>
-                <div style={{ marginBottom: 8 }}>{statusBadge(p)}</div>
-                {actionBtn(p)}
+              <div style={{ fontSize: 12, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {p.card_number || '—'}{p.detail ? ' · ' + p.detail : ''}
               </div>
             </div>
-          ))}
-        </div>
 
-        <div className="card-body text-xs text-muted">
-          Use existing student and staff numbers. Bulk PDF creates one portrait card per page. QR codes verify card status without exposing private records.
+            {/* Status pill */}
+            <div style={{
+              flexShrink: 0,
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '3px 8px',
+              borderRadius: 20,
+              background: statusBg(p.card_status),
+              color: statusColor(p.card_status),
+              whiteSpace: 'nowrap',
+            }}>
+              {statusLabel(p.card_status)}
+            </div>
+
+            {/* Action */}
+            <div style={{ flexShrink: 0 }}>
+              {p.card_status === 'active'
+                ? <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => revoke(p)} style={{ whiteSpace: 'nowrap' }}>
+                    <ShieldOff size={14} /> Revoke
+                  </button>
+                : <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => issueOne(p)} style={{ whiteSpace: 'nowrap' }}>
+                    <CreditCard size={14} /> Issue
+                  </button>}
+            </div>
+          </div>
+        ))}
+
+        <div style={{ padding: '10px 16px', fontSize: 12, color: '#94a3b8', borderTop: '1px solid #f1f5f9' }}>
+          Bulk PDF creates one portrait card per page. QR codes verify card status.
         </div>
       </div>
     </div>

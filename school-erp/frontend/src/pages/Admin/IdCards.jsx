@@ -314,7 +314,7 @@ export default function IdCards() {
         .idcards-filter-controls { display: flex; gap: 8px; flex-wrap: wrap; }
         .idcards-search { display: flex; align-items: center; gap: 8px; min-width: 220px; }
         .idcards-action-buttons { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
-        @media (max-width: 640px) {
+        @media (max-width: 820px) {
           .idcards-page { width: 100%; min-width: 0; }
           .idcards-page .page-header { align-items: flex-start !important; }
           .idcards-page .page-title { font-size: 21px; line-height: 1.2; }
@@ -324,12 +324,12 @@ export default function IdCards() {
           .idcards-filter-controls button { justify-content: center; min-height: 42px; }
           .idcards-search { min-width: 0; width: 100%; }
           .idcards-search input { min-width: 0; width: 100%; }
-          .idcards-table-responsive { overflow: visible; }
-          .idcards-table { display: block; min-width: 0; width: 100%; }
-          .idcards-table thead { display: none; }
-          .idcards-table tbody { display: grid; gap: 10px; padding: 10px; }
+          .idcards-table-responsive { overflow: visible !important; width: 100% !important; min-width: 0 !important; }
+          .idcards-table { display: block !important; min-width: 0 !important; width: 100% !important; table-layout: auto !important; }
+          .idcards-table thead { display: none !important; }
+          .idcards-table tbody { display: grid !important; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 10px; width: 100%; box-sizing: border-box; }
           .idcards-table tbody tr {
-            display: grid;
+            display: grid !important;
             grid-template-columns: minmax(0,1fr) minmax(0,1fr);
             grid-template-areas:
               "person select"
@@ -343,7 +343,7 @@ export default function IdCards() {
             background: #fff;
             box-shadow: 0 2px 8px rgba(15,23,42,.04);
           }
-          .idcards-table tbody td { display: block; min-width: 0; padding: 0 !important; border: 0 !important; white-space: normal !important; text-align: left !important; }
+          .idcards-table tbody td { display: block !important; min-width: 0 !important; width: auto !important; max-width: 100%; padding: 0 !important; border: 0 !important; white-space: normal !important; text-align: left !important; overflow-wrap: anywhere; }
           .idcards-table tbody td:nth-child(1) { grid-area: select; justify-self: end; }
           .idcards-table tbody td:nth-child(2) { grid-area: person; }
           .idcards-table tbody td:nth-child(3) { grid-area: detail; }

@@ -1561,7 +1561,7 @@ router.put('/:id/approve', requirePermission('payroll.manage'), async (req, res)
 
     const itemsRes = await client.query(`
       SELECT id, staff_id, loan_deduction
-      FROM payroll_items WHERE payroll_run_id=$1 AND COALESCE(loan_deduction,0) > 0
+      FROM payroll_items WHERE payroll_run_id=$1 AND COALESCE(loan_deduction::NUMERIC,0) > 0
     `, [run.id]);
 
     for (const item of itemsRes.rows) {

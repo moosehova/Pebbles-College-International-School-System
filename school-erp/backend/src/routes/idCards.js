@@ -76,148 +76,118 @@ function infoRow(doc, x, y, maxW, label, value, reg, bold) {
 
 // ── Draw one premium ID card on the current page ───────────────────────────
 async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
-  const REG  = hasCustomFonts ? 'Inter'      : 'Helvetica';
+  const REG = hasCustomFonts ? 'Inter' : 'Helvetica';
   const BOLD = hasCustomFonts ? 'Inter-Bold' : 'Helvetica-Bold';
   const W = 153, H = 243;
 
-  // White card background + fine border
-  doc.roundedRect(0, 0, W, H, 8).fill(WHITE);
-  doc.roundedRect(0.5, 0.5, W - 1, H - 1, 7.5).lineWidth(0.4).stroke(BORDER);
+  // Exact 54 x 86 mm V3 geometry: complete logo, gold rule, navy centre,
+  // portrait/name/badge, then a clean white data panel.
+  doc.save();
+  doc.roundedRect(0, 0, W, H, 7).clip();
+  doc.rect(0, 0, W, H).fill(WHITE);
 
-  // ── Navy header (rounded top corners, straight bottom) ─────────────────
-  const hdrH = 88;
-  doc.moveTo(8, 0)
-     .lineTo(W - 8, 0).quadraticCurveTo(W, 0, W, 8)
-     .lineTo(W, hdrH)
-     .lineTo(0, hdrH)
-     .lineTo(0, 8).quadraticCurveTo(0, 0, 8, 0)
-     .closePath().fill(NAVY);
-
-  // ── Gold wave accent at header bottom ──────────────────────────────────
-  doc.moveTo(0, hdrH - 3)
-     .bezierCurveTo(W * 0.3, hdrH + 9, W * 0.7, hdrH - 9, W, hdrH - 3)
-     .lineTo(W, hdrH + 3)
-     .bezierCurveTo(W * 0.7, hdrH - 3, W * 0.3, hdrH + 15, 0, hdrH + 3)
-     .closePath().fill(GOLD);
-
-  // ── School logo + name ────────────────────────────────────────────────
   const logo = getLogoBuf();
   if (logo) {
-    const lw = 30, lh = 30;
-    const lx = (W - lw) / 2;
-    doc.image(logo, lx, 7, { width: lw, height: lh });
-    doc.fillColor(WHITE).font(BOLD).fontSize(8.5)
-       .text('PEBBLES COLLEGE', 0, 41, { width: W, align: 'center', lineBreak: false });
-    doc.fillColor('rgba(255,255,255,0.75)').font(REG).fontSize(6)
-       .text('INTERNATIONAL SCHOOL', 0, 53, { width: W, align: 'center', lineBreak: false });
-  } else {
-    doc.fillColor(WHITE).font(BOLD).fontSize(10)
-       .text('PEBBLES COLLEGE', 0, 24, { width: W, align: 'center', lineBreak: false });
-    doc.fillColor('rgba(255,255,255,0.75)').font(REG).fontSize(7)
-       .text('INTERNATIONAL SCHOOL', 0, 38, { width: W, align: 'center', lineBreak: false });
+    doc.image(logo, 5, 3, { fit: [W - 10, 58], align: 'center', valign: 'center' });
   }
 
-  // ── Photo (overlaps header) ───────────────────────────────────────────
-  const photoW = 72, photoH = 80;
+  doc.rect(0, 64, W, 3).fill(GOLD);
+  doc.rect(0, 67, W, 105).fill(NAVY);
+
+  const photoW = 61, photoH = 65;
   const photoX = (W - photoW) / 2;
-  const photoY = hdrH - 18;
+  const photoY = 67;
+  doc.roundedRect(photoX - 2.5, photoY - 2.5, photoW + 5, photoH + 5, 7).fill('#F4CE58');
 
-  // Gold border frame
-  doc.roundedRect(photoX - 3, photoY - 3, photoW + 6, photoH + 6, 9).fill(GOLD);
-
-  // Photo or placeholder
   let photoBuf = null;
   if (person.photo_url) {
     try {
-      const url = /^https?:\/\//i.test(person.photo_url)
-        ? person.photo_url
-        : `${publicApiUrl}/${String(person.photo_url).replace(/^\/+/, '')}`;
+      const raw = String(person.photo_url).trim();
+      const url = /^https?:\/\//i.test(raw)
+        ? raw
+        : `${publicApiUrl.replace(/\/$/, '')}/${raw.replace(/^\/+/, '')}`;
       const resp = await fetch(url);
-      if (resp.ok) photoBuf = Buffer.from(await resp.arrayBuffer());
-    } catch (_) {}
+      if (resp.ok && (resp.headers.get('content-type') || '').startsWith('image/')) {
+        photoBuf = Buffer.from(await resp.arrayBuffer());
+      }
+    } catch (err) {
+      console.warn('[id-cards photo] Could not load photo for record', person.id, err.message);
+    }
   }
 
   if (photoBuf) {
     doc.save();
-    doc.roundedRect(photoX, photoY, photoW, photoH, 6).clip();
-    doc.image(photoBuf, photoX, photoY, { width: photoW, height: photoH });
+    doc.roundedRect(photoX, photoY, photoW, photoH, 5).clip();
+    doc.image(photoBuf, photoX, photoY, { fit: [photoW, photoH], align: 'center', valign: 'center' });
     doc.restore();
   } else {
     photoPlaceholder(doc, photoX, photoY, photoW, photoH);
   }
 
-  // ── Person name ───────────────────────────────────────────────────────
-  const nameY = photoY + photoH + 10;
-  const fullName = `${person.first_name || ''} ${person.last_name || ''}`.trim();
-  doc.fillColor(DGRAY).font(BOLD).fontSize(10)
-     .text(fullName, 8, nameY, { width: W - 16, align: 'center', lineBreak: false });
+  const fullName = `${person.first_name || ''} ${person.last_name || ''}`.trim() || '—';
+  let nameSize = 10;
+  while (nameSize > 7 && doc.widthOfString(fullName, { font: BOLD, size: nameSize }) > W - 16) nameSize -= 0.5;
+  doc.fillColor(WHITE).font(BOLD).fontSize(nameSize)
+    .text(fullName, 8, 141, { width: W - 16, align: 'center', lineBreak: false });
 
-  // ── Type badge ────────────────────────────────────────────────────────
-  const badgeLabel = person.entity_type === 'student'
-    ? 'STUDENT IDENTITY CARD'
-    : 'STAFF IDENTITY CARD';
-  const bW = 112, bH = 14;
-  const bX = (W - bW) / 2;
-  const bY = nameY + 14;
-  doc.roundedRect(bX, bY, bW, bH, 7).fill(GOLD);
-  doc.fillColor(NAVY).font(BOLD).fontSize(6.5)
-     .text(badgeLabel, bX, bY + 3.5, { width: bW, align: 'center', lineBreak: false });
+  const badgeLabel = person.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD';
+  const badgeW = 96, badgeH = 13, badgeX = (W - badgeW) / 2, badgeY = 159;
+  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 6.5).fill('#F4CE58');
+  doc.fillColor(NAVY).font(BOLD).fontSize(6.0)
+    .text(badgeLabel, badgeX, badgeY + 3.4, { width: badgeW, align: 'center', lineBreak: false });
 
-  // ── Divider ───────────────────────────────────────────────────────────
-  const div1Y = bY + bH + 9;
-  doc.moveTo(10, div1Y).lineTo(W - 10, div1Y).lineWidth(0.4).strokeColor(BORDER).stroke();
+  // White panel begins below the identity badge. No curve or footer line crosses data.
+  doc.rect(0, 172, W, H - 172).fill(WHITE);
+  doc.moveTo(0, 172).bezierCurveTo(38, 167, 112, 167, W, 172)
+    .lineWidth(0.7).strokeColor(BORDER).stroke();
 
-  // ── Info section + QR ─────────────────────────────────────────────────
-  const qrSz   = 42;
-  const qrX    = W - 10 - qrSz;
-  const qrY    = div1Y + 5;
-  const infoW  = qrX - 14;
-  const info1Y = div1Y + 7;
-  const info2Y = info1Y + 20;
+  const drawInfo = (y, label, value) => {
+    doc.fillColor(MGRAY).font(REG).fontSize(5.1)
+      .text(String(label).toUpperCase(), 10, y, { width: 82, lineBreak: false });
+    const text = String(value || '—');
+    let size = 7.2;
+    while (size > 5.3 && doc.widthOfString(text, { font: BOLD, size }) > 82) size -= 0.3;
+    doc.fillColor(DGRAY).font(BOLD).fontSize(size)
+      .text(text, 10, y + 7, { width: 82, lineBreak: false });
+  };
 
-  // Row 1: ID number
   const numLabel = person.entity_type === 'student' ? 'Student Number' : 'Staff Number';
-  infoRow(doc, 10, info1Y, infoW, numLabel, person.card_number, REG, BOLD);
-
-  // Row 2: Position / Class
   const detailLabel = person.entity_type === 'student' ? 'Class' : 'Position';
-  infoRow(doc, 10, info2Y, infoW, detailLabel, person.detail, REG, BOLD);
-
-  // Row 3 (staff dept / student academic year) — optional
-  const info3Y = info2Y + 20;
+  drawInfo(180, numLabel, person.card_number);
+  drawInfo(196, detailLabel, person.detail);
   if (person.entity_type === 'staff' && person.department) {
-    infoRow(doc, 10, info3Y, infoW, 'Department', person.department, REG, BOLD);
+    drawInfo(212, 'Department', person.department);
   } else if (person.entity_type === 'student') {
-    infoRow(doc, 10, info3Y, infoW, 'Academic Year', academicYear(), REG, BOLD);
+    drawInfo(212, 'Academic Year', academicYear());
   }
 
-  // QR code
+  const qrSz = 34, qrX = 111, qrY = 187;
   if (person.token) {
     try {
-      const qrUrl     = `${publicApiUrl}/api/public/id-card/${person.token}`;
+      const qrUrl = `${publicApiUrl.replace(/\/$/, '')}/api/public/id-card/${person.token}`;
       const qrDataUrl = await QRCode.toDataURL(qrUrl, {
-        margin: 1, width: 200,
+        margin: 1, width: 240, errorCorrectionLevel: 'M',
         color: { dark: NAVY, light: WHITE },
       });
-      const qrBuf = Buffer.from(qrDataUrl.split(',')[1], 'base64');
-      doc.image(qrBuf, qrX, qrY, { width: qrSz, height: qrSz });
-    } catch (_) {
+      doc.image(Buffer.from(qrDataUrl.split(',')[1], 'base64'), qrX, qrY, { width: qrSz, height: qrSz });
+    } catch (err) {
+      console.error('[id-cards qr] QR generation failed', err);
       doc.rect(qrX, qrY, qrSz, qrSz).fill(LGRAY);
     }
   } else {
     doc.rect(qrX, qrY, qrSz, qrSz).fill(LGRAY);
   }
-  doc.fillColor(MGRAY).font(REG).fontSize(5)
-     .text('SCAN TO VERIFY', qrX, qrY + qrSz + 2, { width: qrSz, align: 'center', lineBreak: false });
+  doc.fillColor(NAVY).font(BOLD).fontSize(4.6)
+    .text('SCAN TO VERIFY', qrX - 2, 224, { width: qrSz + 4, align: 'center', lineBreak: false });
 
-  // ── Footer divider + validity ─────────────────────────────────────────
-  const div2Y = H - 17;
-  doc.moveTo(10, div2Y).lineTo(W - 10, div2Y).lineWidth(0.4).strokeColor(BORDER).stroke();
-  doc.fillColor(MGRAY).font(REG).fontSize(6)
-     .text(`Valid Until: ${validityDate(person.issued_at)}`, 0, div2Y + 4,
-           { width: W, align: 'center', lineBreak: false });
+  doc.fillColor(NAVY).font(BOLD).fontSize(5.0)
+    .text(`VALID UNTIL: ${validityDate(person.issued_at).toUpperCase()}`, 5, 234, {
+      width: W - 10, align: 'center', lineBreak: false,
+    });
+
+  doc.rect(0, 241, W, 2).fill(GOLD);
+  doc.restore();
 }
-
 // ── Database helpers ───────────────────────────────────────────────────────
 async function queryPeople(schoolId, type, search = '') {
   const pattern = `%${search}%`;
@@ -226,12 +196,12 @@ async function queryPeople(schoolId, type, search = '') {
       SELECT s.id, s.student_number AS card_number,
              s.first_name, s.last_name, s.photo_url, s.is_active,
              c.name AS detail, 'student' AS entity_type,
-             i.status AS card_status, i.issued_at
+             i.status AS card_status, i.issued_at, i.token
       FROM students s
       LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
       LEFT JOIN classes c ON c.id = e.class_id
       LEFT JOIN LATERAL (
-        SELECT status, issued_at
+        SELECT status, issued_at, token
         FROM id_card_issuances
         WHERE school_id = s.school_id AND entity_type = 'student' AND entity_id = s.id
         ORDER BY issued_at DESC LIMIT 1
@@ -246,10 +216,10 @@ async function queryPeople(schoolId, type, search = '') {
     SELECT s.id, s.staff_number AS card_number,
            s.first_name, s.last_name, s.photo_url, s.is_active,
            s.position AS detail, s.department, 'staff' AS entity_type,
-           i.status AS card_status, i.issued_at
+           i.status AS card_status, i.issued_at, i.token
     FROM staff s
     LEFT JOIN LATERAL (
-      SELECT status, issued_at
+      SELECT status, issued_at, token
       FROM id_card_issuances
       WHERE school_id = s.school_id AND entity_type = 'staff' AND entity_id = s.id
       ORDER BY issued_at DESC LIMIT 1
@@ -293,7 +263,24 @@ router.get('/', async (req, res) => {
   try {
     const type = ['student','staff'].includes(req.query.type) ? req.query.type : 'student';
     const search = String(req.query.search || '').slice(0, 100);
-    res.json({ people: await queryPeople(req.user.school_id, type, search) });
+    const people = await queryPeople(req.user.school_id, type, search);
+    const publicApiUrl = (process.env.PUBLIC_API_URL || 'https://api.pebbleseducation.com.au').replace(/\/$/, '');
+    await Promise.all(people.map(async person => {
+      if (person.card_status === 'active' && person.token) {
+        try {
+          person.qr_data_url = await QRCode.toDataURL(
+            `${publicApiUrl}/api/public/id-card/${person.token}`,
+            { margin: 1, width: 180, errorCorrectionLevel: 'M', color: { dark: NAVY, light: WHITE } }
+          );
+        } catch (qrError) {
+          console.error('[id-cards preview qr]', qrError);
+          person.qr_data_url = null;
+        }
+      }
+      // Do not return the raw verification token to the browser.
+      delete person.token;
+    }));
+    res.json({ people });
   } catch (e) {
     console.error('[id-cards list]', e);
     res.status(500).json({ error: 'Could not load ID card records.' });

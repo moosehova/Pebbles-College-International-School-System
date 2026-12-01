@@ -8,141 +8,119 @@ import api, { resolveMediaUrl } from '../../utils/api'
 
 /* ─── Inline card design (matches PDF layout) ─────────────────────────────── */
 function IdCardFace({ person }) {
-  const isActive   = person.card_status === 'active'
+  const isActive = person.card_status === 'active'
   const badgeLabel = person.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD'
-  const numLabel   = person.entity_type === 'student' ? 'Student Number' : 'Staff Number'
-  const detLabel   = person.entity_type === 'student' ? 'Class' : 'Position'
-  const now        = new Date()
-  const academicYr = `${now.getFullYear()}/${now.getFullYear() + 1}`
-
+  const numLabel = person.entity_type === 'student' ? 'Student Number' : 'Staff Number'
+  const detLabel = person.entity_type === 'student' ? 'Class' : 'Position'
+  const academicYr = `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`
   const validUntil = (() => {
     const d = person.issued_at ? new Date(person.issued_at) : new Date()
     d.setFullYear(d.getFullYear() + 3)
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
   })()
+  const details = [
+    { label: numLabel, value: person.card_number || '—' },
+    { label: detLabel, value: person.detail || '—' },
+    { label: person.entity_type === 'student' ? 'Academic Year' : 'Department',
+      value: person.entity_type === 'student' ? academicYr : (person.department || '—') },
+  ]
 
   return (
     <div style={{
-      width: 230, height: 365,
-      borderRadius: 12, background: '#fff',
-      border: '1px solid #E2E8F0',
-      boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
-      overflow: 'hidden', flexShrink: 0,
-      display: 'flex', flexDirection: 'column',
-      position: 'relative',
+      width: 230, height: 365, position: 'relative', overflow: 'hidden',
+      flexShrink: 0, background: '#fff', border: '1px solid #E2E8F0',
+      borderRadius: 12, boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
+      fontFamily: 'Arial, Helvetica, sans-serif',
     }}>
-      {/* Navy header */}
+      {/* Complete school logo, alone on a white header. */}
       <div style={{
-        background: '#192C46', paddingTop: 14, paddingBottom: 0,
-        display: 'flex', flexDirection: 'column', alignItems: 'center',
-        position: 'relative', zIndex: 1,
+        position: 'absolute', top: 0, left: 0, right: 0, height: 96,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: '#fff', padding: '6px 8px',
       }}>
-        <img src="/logo.png" alt="Pebbles College" style={{ width: 44, height: 44, objectFit: 'contain', marginBottom: 6 }} />
-        <div style={{ color: '#fff', fontWeight: 700, fontSize: 12, letterSpacing: '0.06em' }}>PEBBLES COLLEGE</div>
-        <div style={{ color: 'rgba(255,255,255,0.72)', fontSize: 8.5, letterSpacing: '0.08em', marginTop: 2, marginBottom: 10 }}>
-          INTERNATIONAL SCHOOL
-        </div>
-        {/* Gold wave */}
-        <svg viewBox="0 0 230 20" style={{ display: 'block', width: '100%', marginBottom: -1 }}>
-          <path d="M0,8 C57,22 173,0 230,10 L230,20 L0,20 Z" fill="#D9B86C" />
-        </svg>
+        <img src="/logo.png" alt="Pebbles College International School" style={{
+          width: '100%', height: '100%', objectFit: 'contain',
+        }} />
       </div>
 
-      {/* Photo — overlaps header */}
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -46, position: 'relative', zIndex: 2 }}>
-        <div style={{ padding: 3, background: '#D9B86C', borderRadius: 10 }}>
-          {person.photo_url
-            ? <img src={resolveMediaUrl(person.photo_url)} alt=""
-                style={{ width: 90, height: 100, objectFit: 'cover', borderRadius: 8, display: 'block' }} />
-            : <div style={{
-                width: 90, height: 100, borderRadius: 8, background: '#E8EEF4',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <UserRound size={36} color="#94A3B8" />
+      {/* Gold separator and centred navy field. */}
+      <div style={{ position: 'absolute', top: 96, left: 0, right: 0, height: 4, background: '#D9B86C' }} />
+      <div style={{ position: 'absolute', top: 100, left: 0, right: 0, height: 157, background: '#192C46' }} />
+
+      {/* Portrait overlaps the navy section only. */}
+      <div style={{
+        position: 'absolute', top: 100, left: '50%', transform: 'translateX(-50%)',
+        width: 92, height: 98, padding: 3, borderRadius: 14, background: '#F4CE58',
+      }}>
+        {person.photo_url
+          ? <img src={resolveMediaUrl(person.photo_url)} alt={`${person.first_name || ''} ${person.last_name || ''}`.trim()}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 11, display: 'block' }} />
+          : <div style={{
+              width: '100%', height: '100%', borderRadius: 11, background: '#E8EDF3',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}>
+              <UserRound size={38} color="#96A2B2" />
+            </div>
+        }
+      </div>
+
+      {/* Name and identity badge remain fully inside the navy section. */}
+      <div style={{
+        position: 'absolute', top: 211, left: 5, right: 5, textAlign: 'center',
+        color: '#fff', fontSize: 14, lineHeight: '17px', fontWeight: 800,
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      }}>{person.first_name} {person.last_name}</div>
+      <div style={{
+        position: 'absolute', top: 238, left: '50%', transform: 'translateX(-50%)',
+        whiteSpace: 'nowrap', padding: '5px 18px', borderRadius: 20,
+        background: 'linear-gradient(90deg,#F5D66F,#E7B62E)', color: '#192C46',
+        fontSize: 8, lineHeight: '11px', fontWeight: 900, letterSpacing: '0.7px',
+      }}>{badgeLabel}</div>
+
+      {/* White information panel, with no decorative wave crossing its content. */}
+      <div style={{
+        position: 'absolute', top: 257, left: 0, right: 0, bottom: 4,
+        background: '#fff', padding: '12px 14px 0',
+      }}>
+        <div style={{ position: 'absolute', left: 0, right: 0, top: 0, borderTop: '1px solid #E5EAF0' }} />
+        <div style={{ position: 'absolute', left: 14, top: 13, bottom: 10, width: 1, background: '#D9B86C' }} />
+        <div style={{ position: 'absolute', left: 14, top: 13, right: 76, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {details.map((item, index) => (
+            <div key={item.label} style={{ minWidth: 0, height: 23, overflow: 'hidden' }}>
+              <div style={{ fontSize: 7, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.65px', marginBottom: 2 }}>
+                {item.label}
               </div>
-          }
+              <div style={{
+                fontSize: index === 1 ? 9.2 : 10, lineHeight: '12px', fontWeight: 800,
+                color: '#172033', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+              }}>{item.value}</div>
+            </div>
+          ))}
         </div>
-      </div>
 
-      {/* Name + badge */}
-      <div style={{ textAlign: 'center', padding: '10px 10px 0' }}>
-        <div style={{ fontWeight: 700, fontSize: 14, color: '#1E293B', lineHeight: 1.2 }}>
-          {person.first_name} {person.last_name}
+        <div style={{
+          position: 'absolute', right: 10, top: 14, width: 60,
+          display: 'flex', flexDirection: 'column', alignItems: 'center',
+        }}>
+          {isActive && person.qr_data_url
+            ? <img src={person.qr_data_url} alt="ID card verification QR code" style={{ width: 54, height: 54, imageRendering: 'pixelated' }} />
+            : <div style={{
+                width: 54, height: 54, border: '1px solid #E2E8F0', borderRadius: 5,
+                background: '#F1F5F9', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                color: '#64748B', fontSize: 8, textAlign: 'center',
+              }}>{isActive ? 'QR UNAVAILABLE' : 'NOT ISSUED'}</div>
+          }
+          <div style={{ fontSize: 6.5, fontWeight: 700, color: '#192C46', marginTop: 4, whiteSpace: 'nowrap' }}>SCAN TO VERIFY</div>
         </div>
         <div style={{
-          display: 'inline-block', marginTop: 7,
-          background: '#D9B86C', borderRadius: 20,
-          padding: '3px 16px', fontSize: 8.5, fontWeight: 700,
-          color: '#192C46', letterSpacing: '0.07em',
-        }}>
-          {badgeLabel}
-        </div>
+          position: 'absolute', left: 10, right: 10, bottom: 4, textAlign: 'center',
+          color: '#192C46', fontSize: 7, fontWeight: 700, letterSpacing: '0.15px',
+        }}>VALID UNTIL: {validUntil.toUpperCase()}</div>
       </div>
-
-      {/* Divider */}
-      <div style={{ margin: '10px 14px 0', borderTop: '1px solid #E2E8F0' }} />
-
-      {/* Info + QR */}
-      <div style={{ display: 'flex', padding: '8px 14px', flex: 1, alignItems: 'flex-start', gap: 10 }}>
-        {/* Left: info rows */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div>
-            <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{numLabel}</div>
-            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{person.card_number || '—'}</div>
-          </div>
-          <div>
-            <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{detLabel}</div>
-            <div style={{ fontSize: 10, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{person.detail || '—'}</div>
-          </div>
-          {person.entity_type === 'student' && (
-            <div>
-              <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Academic Year</div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{academicYr}</div>
-            </div>
-          )}
-          {person.entity_type === 'staff' && person.department && (
-            <div>
-              <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Department</div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{person.department}</div>
-            </div>
-          )}
-        </div>
-        {/* Right: QR */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
-          <div style={{
-            width: 56, height: 56, background: isActive ? '#F1F5F9' : '#FFF7ED',
-            borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            border: `1px solid ${isActive ? '#E2E8F0' : '#FED7AA'}`,
-          }}>
-            {isActive
-              ? <svg viewBox="0 0 48 48" width={40} height={40} style={{ opacity: 0.4 }}>
-                  <rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="#192C46" strokeWidth="2"/>
-                  <rect x="8" y="8" width="8" height="8" fill="#192C46"/>
-                  <rect x="28" y="4" width="16" height="16" rx="2" fill="none" stroke="#192C46" strokeWidth="2"/>
-                  <rect x="32" y="8" width="8" height="8" fill="#192C46"/>
-                  <rect x="4" y="28" width="16" height="16" rx="2" fill="none" stroke="#192C46" strokeWidth="2"/>
-                  <rect x="8" y="32" width="8" height="8" fill="#192C46"/>
-                  <rect x="28" y="28" width="4" height="4" fill="#192C46"/>
-                  <rect x="36" y="28" width="4" height="4" fill="#192C46"/>
-                  <rect x="28" y="36" width="4" height="4" fill="#192C46"/>
-                  <rect x="36" y="36" width="4" height="4" fill="#192C46"/>
-                  <rect x="32" y="32" width="4" height="4" fill="#192C46"/>
-                </svg>
-              : <span style={{ fontSize: 9, color: '#92400E', textAlign: 'center', lineHeight: 1.3 }}>NOT<br/>ISSUED</span>
-            }
-          </div>
-          <div style={{ fontSize: 7, color: '#64748B', marginTop: 4, letterSpacing: '0.06em' }}>SCAN TO VERIFY</div>
-        </div>
-      </div>
-
-      {/* Footer */}
-      <div style={{ borderTop: '1px solid #E2E8F0', margin: '0 14px', padding: '6px 0', textAlign: 'center' }}>
-        <div style={{ fontSize: 8.5, color: '#64748B' }}>Valid Until: {validUntil}</div>
-      </div>
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 4, background: '#D9B86C' }} />
     </div>
   )
 }
-
 /* ─── Card preview modal ──────────────────────────────────────────────────── */
 function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
   const isActive = person.card_status === 'active'
@@ -156,7 +134,7 @@ function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
       onClick={onClose}
     >
       <div
-        style={{ background: '#fff', borderRadius: 16, padding: 28, maxWidth: 540, width: '100%', margin: '0 16px' }}
+        style={{ background: '#fff', borderRadius: 16, padding: 'clamp(14px, 4vw, 28px)', maxWidth: 540, width: 'calc(100% - 24px)', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto', margin: 12, boxSizing: 'border-box' }}
         onClick={e => e.stopPropagation()}
       >
         {/* Modal header */}
@@ -218,10 +196,13 @@ export default function IdCards() {
     setLoading(true)
     try {
       const r = await api.get('/id-cards', { params: { type, search } })
-      setPeople(r.data.people || [])
+      const loadedPeople = r.data.people || []
+      setPeople(loadedPeople)
       setSelected([])
+      return loadedPeople
     } catch (e) {
       toast.error(e.response?.data?.error || 'Could not load records.')
+      return []
     } finally {
       setLoading(false)
     }
@@ -234,11 +215,9 @@ export default function IdCards() {
     try {
       await api.post('/id-cards/issue', { entity_type: p.entity_type, entity_id: p.id })
       toast.success('Card issued.')
-      await load()
-      // Refresh preview with updated status
-      if (preview && preview.id === p.id) {
-        setPreview(prev => ({ ...prev, card_status: 'active' }))
-      }
+      const refreshed = await load()
+      const updated = refreshed.find(item => item.entity_type === p.entity_type && String(item.id) === String(p.id))
+      if (updated) setPreview(updated)
     } catch (e) {
       toast.error(e.response?.data?.error || 'Issue failed.')
     } finally {
@@ -318,17 +297,83 @@ export default function IdCards() {
   })
 
   return (
-    <div>
+    <div className="idcards-page">
       {preview && (
         <CardPreview
           person={preview}
           busy={busy}
           onClose={() => setPreview(null)}
-          onIssue={async (p) => { await issueOne(p); setPreview(prev => ({ ...prev, card_status: 'active' })) }}
+          onIssue={issueOne}
           onPrint={downloadPdf}
         />
       )}
 
+      <style>{`
+        .idcards-table-responsive { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .idcards-table { width: 100%; min-width: 760px; }
+        .idcards-filter-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+        .idcards-search { display: flex; align-items: center; gap: 8px; min-width: 220px; }
+        .idcards-action-buttons { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+        @media (max-width: 820px) {
+          .idcards-page { width: 100%; min-width: 0; }
+          .idcards-page .page-header { align-items: flex-start !important; }
+          .idcards-page .page-title { font-size: 21px; line-height: 1.2; }
+          .idcards-page .page-subtitle { font-size: 12px; line-height: 1.45; max-width: 260px; }
+          .idcards-filter-body { display: flex !important; flex-direction: column; align-items: stretch !important; gap: 12px !important; }
+          .idcards-filter-controls { display: grid; grid-template-columns: 1fr 1fr; }
+          .idcards-filter-controls button { justify-content: center; min-height: 42px; }
+          .idcards-search { min-width: 0; width: 100%; }
+          .idcards-search input { min-width: 0; width: 100%; }
+          .idcards-table-responsive { overflow: visible !important; width: 100% !important; min-width: 0 !important; }
+          .idcards-table { display: block !important; min-width: 0 !important; width: 100% !important; table-layout: auto !important; }
+          .idcards-table thead { display: none !important; }
+          .idcards-table tbody { display: grid !important; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 10px; width: 100%; box-sizing: border-box; }
+          .idcards-table tbody tr {
+            display: grid !important;
+            grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+            grid-template-areas:
+              "person select"
+              "detail number"
+              "status status"
+              "actions actions";
+            gap: 12px 10px;
+            padding: 13px;
+            border: 1px solid #E5EAF0;
+            border-radius: 12px;
+            background: #fff;
+            box-shadow: 0 2px 8px rgba(15,23,42,.04);
+          }
+          .idcards-table tbody td { display: block !important; min-width: 0 !important; width: auto !important; max-width: 100%; padding: 0 !important; border: 0 !important; white-space: normal !important; text-align: left !important; overflow-wrap: anywhere; }
+          .idcards-table tbody td:nth-child(1) { grid-area: select; justify-self: end; }
+          .idcards-table tbody td:nth-child(2) { grid-area: person; }
+          .idcards-table tbody td:nth-child(3) { grid-area: detail; }
+          .idcards-table tbody td:nth-child(4) { grid-area: number; }
+          .idcards-table tbody td:nth-child(5) { grid-area: status; }
+          .idcards-table tbody td:nth-child(6) { grid-area: actions; }
+          .idcards-table tbody td:nth-child(2) > div { align-items: center; gap: 9px; }
+          .idcards-table tbody td:nth-child(2) img,
+          .idcards-table tbody td:nth-child(2) > div > div:first-child { width: 42px !important; height: 48px !important; border-radius: 7px !important; }
+          .idcards-table tbody td:nth-child(2) > div > div:last-child { min-width: 0; }
+          .idcards-table tbody td:nth-child(2) > div > div:last-child > div:first-child { font-size: 13px !important; line-height: 1.3; overflow-wrap: anywhere; }
+          .idcards-table tbody td:nth-child(2) > div > div:last-child > div:last-child { font-size: 11px !important; }
+          .idcards-table tbody td:nth-child(3)::before,
+          .idcards-table tbody td:nth-child(4)::before,
+          .idcards-table tbody td:nth-child(5)::before {
+            display: block; margin-bottom: 4px; color: #64748B; font-size: 10px;
+            line-height: 1.2; font-weight: 700; letter-spacing: .45px; text-transform: uppercase;
+          }
+          .idcards-table tbody td:nth-child(3)::before { content: attr(data-label); }
+          .idcards-table tbody td:nth-child(4)::before { content: attr(data-label); }
+          .idcards-table tbody td:nth-child(5)::before { content: attr(data-label); }
+          .idcards-action-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+          .idcards-action-buttons .btn { justify-content: center; min-height: 40px; padding: 8px 7px; white-space: normal; font-size: 12px; }
+          .idcards-page .card-header { padding: 13px 14px; }
+          .idcards-page .card-body { padding: 13px 14px; }
+          .idcards-bulk-actions .card-body { align-items: flex-start !important; }
+          .idcards-bulk-actions .card-body > div:last-child { width: 100%; }
+          .idcards-bulk-actions .card-body > div:last-child button { flex: 1 1 125px; justify-content: center; }
+        }
+      `}</style>
       {/* ── Header ── */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
         <div>
@@ -373,8 +418,8 @@ export default function IdCards() {
 
       {/* ── Filter bar ── */}
       <div className="card" style={{ marginBottom: 12 }}>
-        <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="card-body idcards-filter-body" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="idcards-filter-controls">
             <button
               className={type === 'student' ? 'btn btn-primary' : 'btn btn-secondary'}
               onClick={() => setType('student')}
@@ -388,7 +433,7 @@ export default function IdCards() {
               <UserRound size={15} /> Staff
             </button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 220 }}>
+          <div className="idcards-search">
             <Search size={15} style={{ color: '#9CA3AF', flexShrink: 0 }} />
             <input
               className="form-control"
@@ -403,7 +448,7 @@ export default function IdCards() {
       {/* ── Bulk action bar ── */}
       {selected.length > 0 && (
         <div
-          className="card"
+          className="card idcards-bulk-actions"
           style={{ marginBottom: 10, background: '#1E3A5F', border: 'none', borderRadius: 10 }}
         >
           <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -451,8 +496,8 @@ export default function IdCards() {
         <div className="card-header">
           <span className="card-title">{type === 'student' ? 'Student' : 'Staff'} cards</span>
         </div>
-        <div className="table-responsive">
-          <table className="table">
+        <div className="table-responsive idcards-table-responsive">
+          <table className="table idcards-table">
             <thead>
               <tr>
                 <th style={{ width: 40 }}>
@@ -472,14 +517,14 @@ export default function IdCards() {
                 <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: '#9CA3AF' }}>No records found.</td></tr>
               ) : people.map(p => (
                 <tr key={key(p)} style={{ opacity: busy ? 0.6 : 1 }}>
-                  <td>
+                  <td data-label="Select">
                     <input
                       type="checkbox"
                       checked={selected.includes(key(p))}
                       onChange={() => toggleOne(p)}
                     />
                   </td>
-                  <td>
+                  <td data-label="Person">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       {p.photo_url
                         ? <img
@@ -500,9 +545,9 @@ export default function IdCards() {
                       </div>
                     </div>
                   </td>
-                  <td style={{ color: '#374151', fontSize: 14 }}>{p.detail || '—'}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 13 }}>{p.card_number || '—'}</td>
-                  <td>
+                  <td data-label={type === 'student' ? 'Class' : 'Position'} style={{ color: '#374151', fontSize: 14 }}>{p.detail || '—'}</td>
+                  <td data-label="ID number" style={{ fontFamily: 'monospace', fontSize: 13 }}>{p.card_number || '—'}</td>
+                  <td data-label="Card status">
                     {p.card_status === 'active'
                       ? <span className="badge badge-green">Active</span>
                       : p.card_status === 'revoked'
@@ -510,8 +555,8 @@ export default function IdCards() {
                         : <span className="badge badge-gray">Not issued</span>
                     }
                   </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                  <td data-label="Actions" style={{ textAlign: 'right' }}>
+                    <div className="idcards-action-buttons">
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={() => setPreview(p)}

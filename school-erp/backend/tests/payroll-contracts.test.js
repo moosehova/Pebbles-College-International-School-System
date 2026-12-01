@@ -558,6 +558,16 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(voucher.headers['content-type']).toContain('application/pdf');
     expect(voucher.headers['content-disposition']).toContain('payment-voucher');
 
+    // Approved contractor vouchers must create a payment_voucher issuance.
+    // This catches production schemas that still restrict document_type to
+    // invoice / receipt / payslip and would otherwise return a 500 here.
+    const voucherIssuance = await pool.query(
+      `SELECT document_type FROM document_issuances
+       WHERE school_id=$1 AND source_id=$2 AND document_type='payment_voucher'`,
+      [schoolId, contractorItem.id]
+    );
+    expect(voucherIssuance.rows).toHaveLength(1);
+
     const register = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
     expect(register.status).toBe(200);
     const registerLines = register.text.replace(/^\uFEFF/, '').split(/\r?\n/);

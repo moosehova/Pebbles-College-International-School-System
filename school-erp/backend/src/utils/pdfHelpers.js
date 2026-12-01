@@ -262,7 +262,14 @@ function drawVerificationBlock(doc, qrPng) {
   const contentW = pageW - marginX * 2;
   const qrSize   = 63;
 
-  if (doc.y + qrSize + 16 > doc.page.height - 50) {
+  // Reserve the fixed footer (drawFooter starts at page height - 36pt), but
+  // keep the verification block on this page when it fits above that footer.
+  // The previous 50pt + 16pt safety allowance forced a mostly blank second
+  // page for otherwise one-page payslips.
+  const footerTop = doc.page.height - 36;
+  const footerGap = 8;
+  const blockGap = 8;
+  if (doc.y + qrSize + blockGap > footerTop - footerGap) {
     doc.addPage();
     doc.y = 40;
   }

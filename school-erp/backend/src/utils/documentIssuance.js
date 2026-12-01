@@ -50,7 +50,7 @@ function getVerificationUrl(token) {
  * @param {import('pg').Pool} pool
  * @param {{
  *   schoolId: string,
- *   documentType: 'invoice'|'receipt'|'payslip',
+ *   documentType: 'invoice'|'receipt'|'payslip'|'payment_voucher',
  *   sourceId: string,   — UUID of the invoice/payment/payroll_item row
  *   documentNumber: string,  — human-readable number e.g. "INV-2026-A1B2C3"
  *   issuedBy: string|null,   — user UUID

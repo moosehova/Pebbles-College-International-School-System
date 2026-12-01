@@ -123,6 +123,30 @@ router.post('/apply', async (req, res) => {
   }
 });
 
+// GET /api/public/id-card/:token — QR verification for student/staff identity cards.
+
+router.get('/id-card/:token', async (req,res)=>{
+  res.set('X-Robots-Tag','noindex');
+  const token=String(req.params.token||'');
+  if(!/^[0-9a-f]{64}$/.test(token)) return res.status(400).json({status:'not_found'});
+  try {
+    const r=await pool.query(`
+      SELECT i.status,i.card_number,i.issued_at,i.entity_type,s.name AS school_name,
+             CASE WHEN i.entity_type='student' THEN st.first_name ELSE sf.first_name END AS first_name,
+             CASE WHEN i.entity_type='student' THEN st.last_name ELSE sf.last_name END AS last_name
+      FROM id_card_issuances i JOIN schools s ON s.id=i.school_id
+      LEFT JOIN students st ON i.entity_type='student' AND st.id=i.entity_id
+      LEFT JOIN staff sf ON i.entity_type='staff' AND sf.id=i.entity_id
+      WHERE i.token=$1 ORDER BY i.issued_at DESC LIMIT 1
+    `,[token]);
+    if(!r.rows[0]) return res.json({status:'not_found'});
+    const x=r.rows[0];
+    if(x.status!=='active') return res.json({status:x.status});
+    return res.json({status:'verified',card_type:x.entity_type,card_number:x.card_number,
+      holder:`${x.first_name||''} ${x.last_name||''}`.trim(),school_name:x.school_name,issued_at:x.issued_at});
+  } catch(err){console.error('[public id-card verify]',err);res.status(500).json({status:'error'});}
+});
+
 // GET /api/public/verify/:token — document verification (rate-limited, no auth)
 router.get('/verify/:token', async (req, res) => {
   res.set('X-Robots-Tag', 'noindex');

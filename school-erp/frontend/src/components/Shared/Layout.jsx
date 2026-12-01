@@ -17,6 +17,7 @@ const adminNav = [
     { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   ]},
   { label: 'Academics', items: [
+    { to: '/admin/id-cards', label: 'ID Cards', icon: QrCode },
     { to: '/admin/students',    label: 'Students',          icon: Users,          module: 'students' },
     { to: '/admin/classes',     label: 'Classes & Subjects', icon: School,         module: 'classes' },
     { to: '/admin/promotions',  label: 'Promotions',        icon: ArrowUpCircle,  module: 'promotions' },

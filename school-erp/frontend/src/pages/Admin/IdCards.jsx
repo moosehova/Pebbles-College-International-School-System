@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   CreditCard, Users, UserRound, Search, RefreshCw,
-  Printer, ShieldOff, CheckSquare, IdCard, X, Eye,
+  Printer, ShieldOff, CheckSquare, BadgeCheck, X, Eye,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api, { resolveMediaUrl } from '../../utils/api'
@@ -273,7 +273,7 @@ export default function IdCards() {
         </div>
         <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16 }}>
           <div style={{ background: '#F0FDF4', borderRadius: 10, padding: 10, flexShrink: 0 }}>
-            <IdCard size={20} color="#16A34A" />
+            <BadgeCheck size={20} color="#16A34A" />
           </div>
           <div>
             <div style={{ fontSize: 12, color: '#6B7280' }}>Active cards</div>

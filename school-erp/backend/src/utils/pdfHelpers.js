@@ -259,15 +259,14 @@ function drawTotals(doc, rows) {
 function drawVerificationBlock(doc, qrPng) {
   const pageW    = doc.page.width;
   const marginX  = MARGIN;
-  const contentW = pageW - marginX * 2;
   const qrSize   = 63;
+  const footerTop = doc.page.height - 36; // footer line sits at pageH - 36
 
-  if (doc.y + qrSize + 16 > doc.page.height - 50) {
-    doc.addPage();
-    doc.y = 40;
-  }
+  // Pin the block just above the footer rather than spilling onto a second page.
+  const blockY = (doc.y + qrSize + 8 > footerTop)
+    ? footerTop - qrSize - 8
+    : doc.y;
 
-  const blockY = doc.y;
   const qrX    = pageW - marginX - qrSize;
 
   doc.image(qrPng, qrX, blockY, { width: qrSize, height: qrSize });

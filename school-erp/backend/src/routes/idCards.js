@@ -1,5 +1,7 @@
 const router      = require('express').Router();
 const crypto      = require('crypto');
+const fs          = require('fs');
+const path        = require('path');
 const PDFDocument = require('pdfkit');
 const QRCode      = require('qrcode');
 const pool        = require('../config/database');
@@ -150,6 +152,26 @@ router.post('/revoke', async (req, res) => {
 
 // ── PDF generation ───────────────────────────────────────────────────────────
 
+const ASSETS_DIR = path.join(__dirname, '../assets');
+const MONTHS_EN  = ['January','February','March','April','May','June',
+                    'July','August','September','October','November','December'];
+
+function formatValidUntil() {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() + 3);
+  return `${d.getDate()} ${MONTHS_EN[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function drawPhotoPlaceholder(doc, x, y, w, h, r) {
+  doc.save();
+  doc.roundedRect(x, y, w, h, r).clip();
+  doc.rect(x, y, w, h).fill('#e2e8f0');
+  const cx = x + w / 2;
+  doc.circle(cx, y + h * 0.32, h * 0.15).fill('#94a3b8');
+  doc.roundedRect(cx - w * 0.22, y + h * 0.53, w * 0.44, h * 0.47, h * 0.06).fill('#94a3b8');
+  doc.restore();
+}
+
 router.get('/print.pdf', async (req, res) => {
   try {
     const keys = String(req.query.ids || '').split(',').slice(0, 300);
@@ -188,32 +210,72 @@ router.get('/print.pdf', async (req, res) => {
 
     if (!people.length) return res.status(400).json({ error: 'No active cards selected. Issue cards first.' });
 
-    const doc = new PDFDocument({ size: [153, 243], margin: 0, autoFirstPage: false });
+    // ── Design constants (54×86mm = 153×243pt) ───────────────────────────────
+    const W = 153, H = 243;
+    const NAVY  = '#10294b';
+    const G1    = '#b88b2f';   // dark gold
+    const G2    = '#f0ce72';   // mid gold
+    const G3    = '#c99e42';   // warm gold
+    const LGRAY = '#788394';   // field label grey
+    const DNAVY = '#1c293b';   // field value dark navy
+
+    // Section Y positions
+    const Y_RULE   = 49;   // gold rule starts here
+    const Y_NAVY   = 52;   // navy section starts
+    const Y_DETAIL = 172;  // white details section starts
+    const Y_FOOTER = 230;  // footer gold line
+
+    // Load school logo once per batch
+    let logoBuf = null;
+    try { logoBuf = fs.readFileSync(path.join(ASSETS_DIR, 'logo.png')); } catch (_) {}
+
+    const doc = new PDFDocument({ size: [W, H], margin: 0, autoFirstPage: false });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="pebbles-id-cards.pdf"');
     res.setHeader('Cache-Control', 'private, no-store');
     doc.pipe(res);
 
     for (const p of people) {
-      doc.addPage({ size: [153, 243], margin: 0 });
+      doc.addPage({ size: [W, H], margin: 0 });
 
-      // Card border
-      doc.roundedRect(4, 4, 145, 235, 8).lineWidth(1).strokeColor('#D8E0EA').stroke();
+      // ── 1. White base ───────────────────────────────────────────────────────
+      doc.rect(0, 0, W, H).fill('#FFFFFF');
 
-      // Navy header
-      doc.rect(4, 4, 145, 54).fill('#192C46');
+      // ── 2. Logo zone (white background) ────────────────────────────────────
+      if (logoBuf) {
+        const lSz = 22;
+        doc.image(logoBuf, (W - lSz) / 2, 5, { width: lSz, height: lSz });
+        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(8)
+          .text('PEBBLES COLLEGE', 0, 31, { width: W, align: 'center', lineBreak: false });
+        doc.fillColor(LGRAY).font('Helvetica').fontSize(6)
+          .text('INTERNATIONAL SCHOOL', 0, 41, { width: W, align: 'center', lineBreak: false });
+      } else {
+        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10)
+          .text('PEBBLES COLLEGE', 0, 14, { width: W, align: 'center', lineBreak: false });
+        doc.fillColor(LGRAY).font('Helvetica').fontSize(7)
+          .text('INTERNATIONAL SCHOOL', 0, 29, { width: W, align: 'center', lineBreak: false });
+      }
 
-      // School name in header
-      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(10)
-        .text('PEBBLES COLLEGE', 10, 14, { width: 133, align: 'center' });
-      doc.font('Helvetica').fontSize(7)
-        .text('INTERNATIONAL SCHOOL', 10, 29, { width: 133, align: 'center' });
+      // ── 3. Gold gradient rule ───────────────────────────────────────────────
+      const rGrad = doc.linearGradient(0, Y_RULE, W, Y_RULE);
+      rGrad.stop(0, G1).stop(0.5, G2).stop(1, G3);
+      doc.rect(0, Y_RULE, W, Y_NAVY - Y_RULE).fill(rGrad);
 
-      // Card type badge
-      doc.font('Helvetica-Bold').fontSize(8).fillColor('#D9B86C')
-        .text(p.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD', 10, 43, { width: 133, align: 'center' });
+      // ── 4. Navy middle section ──────────────────────────────────────────────
+      doc.rect(0, Y_NAVY, W, Y_DETAIL - Y_NAVY).fill(NAVY);
 
-      // Photo (if available)
+      // ── 5. White curved transition (half-ellipse at navy/detail boundary) ──
+      // Ellipse centred at Y_DETAIL with ry=8.5 creates the half-moon curve
+      doc.ellipse(W / 2, Y_DETAIL, W / 2 + 10, 8.5).fill('#FFFFFF');
+
+      // ── 6. Portrait ─────────────────────────────────────────────────────────
+      const pW = 62, pH = 71, brd = 2.8, rad = 11;
+      const pX = (W - pW) / 2;   // 45.5
+      const pY = Y_NAVY + 8;     // 60
+
+      // Gold border ring
+      doc.roundedRect(pX - brd, pY - brd, pW + brd * 2, pH + brd * 2, rad + brd).fill(G2);
+
       if (p.photo_url) {
         try {
           const photoUrl = /^https?:\/\//i.test(p.photo_url)
@@ -222,35 +284,71 @@ router.get('/print.pdf', async (req, res) => {
           const img = await fetch(photoUrl);
           if (img.ok) {
             const buf = Buffer.from(await img.arrayBuffer());
-            doc.image(buf, 54, 66, { fit: [45, 52] });
+            doc.save();
+            doc.roundedRect(pX, pY, pW, pH, rad).clip();
+            doc.image(buf, pX, pY, { width: pW, height: pH });
+            doc.restore();
+          } else {
+            drawPhotoPlaceholder(doc, pX, pY, pW, pH, rad);
           }
-        } catch (_) {}
+        } catch (_) { drawPhotoPlaceholder(doc, pX, pY, pW, pH, rad); }
+      } else {
+        drawPhotoPlaceholder(doc, pX, pY, pW, pH, rad);
       }
 
-      // Name
-      doc.font('Helvetica-Bold').fontSize(9).fillColor('#192C46')
-        .text((p.first_name + ' ' + p.last_name).toUpperCase(), 9, 125, { width: 135, align: 'center', lineBreak: false });
+      // ── 7. Person name ──────────────────────────────────────────────────────
+      const nameY = pY + pH + 7;   // 138
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(11)
+        .text(`${p.first_name} ${p.last_name}`, 8, nameY, { width: W - 16, align: 'center', lineBreak: false });
 
-      // ID number label + value
-      doc.font('Helvetica').fontSize(7).fillColor('#64748B')
-        .text(p.entity_type === 'student' ? 'STUDENT NUMBER' : 'STAFF NUMBER', 9, 142, { width: 135, align: 'center' });
-      doc.font('Helvetica-Bold').fontSize(9).fillColor('#192C46')
-        .text(p.card_number || '—', 9, 153, { width: 135, align: 'center' });
+      // ── 8. Identity card badge ──────────────────────────────────────────────
+      const bLabel = p.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD';
+      const bW = 110, bH = 15, bX = (W - 110) / 2, bY = nameY + 14;   // bY ≈ 152
+      const bGrad = doc.linearGradient(bX, bY, bX + bW, bY);
+      bGrad.stop(0, G2).stop(1, '#d6ad4f');
+      doc.roundedRect(bX, bY, bW, bH, 7.5).fill(bGrad);
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(6.5)
+        .text(bLabel, bX, bY + 4.5, { width: bW, align: 'center', lineBreak: false });
 
-      // Position / class
-      doc.font('Helvetica').fontSize(7).fillColor('#334155')
-        .text(p.detail || '—', 9, 168, { width: 135, align: 'center' });
+      // ── 9. Detail fields (left) + QR code (right) ──────────────────────────
+      const dPX = 10, dPY = Y_DETAIL + 9;   // 181
+      const qSz = 34, qX = W - dPX - qSz;    // 109
+      const fW  = qX - dPX - 7;              // 82
+
+      // Gold vertical rule between fields and QR
+      doc.moveTo(qX - 4, Y_DETAIL + 7).lineTo(qX - 4, Y_DETAIL + 55)
+        .lineWidth(0.7).strokeColor(G2).stroke();
+
+      // Helper: label (grey, 5pt) + value (dark navy bold, 8pt)
+      const field = (label, value, fy) => {
+        doc.fillColor(LGRAY).font('Helvetica').fontSize(5)
+          .text(label.toUpperCase(), dPX, fy, { width: fW, lineBreak: false });
+        doc.fillColor(DNAVY).font('Helvetica-Bold').fontSize(8)
+          .text(value || '—', dPX, fy + 7, { width: fW, lineBreak: false });
+      };
+
+      field(p.entity_type === 'student' ? 'Student Number' : 'Staff Number', p.card_number, dPY);
+      field(p.entity_type === 'student' ? 'Class' : 'Position', p.detail, dPY + 17);
+      if (p.entity_type === 'student') {
+        const yr = new Date().getFullYear();
+        field('Academic Year', `${yr}/${yr + 1}`, dPY + 34);
+      }
 
       // QR code
       const qrDataUrl = await QRCode.toDataURL(
         `${PUBLIC_API}/api/public/id-card/${p.token}`,
-        { margin: 1, width: 150 }
+        { margin: 1, width: 150, color: { dark: NAVY, light: '#FFFFFF' } }
       );
-      doc.image(Buffer.from(qrDataUrl.split(',')[1], 'base64'), 55, 181, { width: 42, height: 42 });
+      doc.image(Buffer.from(qrDataUrl.split(',')[1], 'base64'), qX, Y_DETAIL + 8, { width: qSz, height: qSz });
+      doc.fillColor(LGRAY).font('Helvetica').fontSize(4.5)
+        .text('SCAN TO VERIFY', qX, Y_DETAIL + 8 + qSz + 2, { width: qSz, align: 'center', lineBreak: false });
 
-      // Scan label
-      doc.font('Helvetica').fontSize(5.5).fillColor('#64748B')
-        .text('SCAN TO VERIFY', 9, 227, { width: 135, align: 'center' });
+      // ── 10. Footer ───────────────────────────────────────────────────────────
+      const fGrad = doc.linearGradient(0, Y_FOOTER, W, Y_FOOTER);
+      fGrad.stop(0, G1).stop(0.5, G2).stop(1, G1);
+      doc.rect(0, Y_FOOTER, W, 2).fill(fGrad);
+      doc.fillColor(DNAVY).font('Helvetica-Bold').fontSize(5.3)
+        .text(`VALID UNTIL: ${formatValidUntil()}`, 0, Y_FOOTER + 4, { width: W, align: 'center', lineBreak: false });
     }
 
     doc.end();

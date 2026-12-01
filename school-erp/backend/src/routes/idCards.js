@@ -25,8 +25,8 @@ async function queryPeople(school,type,search=''){
 }
 async function issue(client,school,type,id,user){
  const table=type==='student'?'students':'staff', col=type==='student'?'student_number':'staff_number';
- const p=await client.query(`SELECT id,${col} AS card_number FROM ${table} WHERE id=$1 AND school_id=$2`,[id,school]);
- if(!p.rows[0]) return null;
+ const p=await client.query(`SELECT id,${col} AS card_number,is_active,employment_status FROM ${table} WHERE id=$1 AND school_id=$2`,[id,school]);
+ if(!p.rows[0] || p.rows[0].is_active === false || String(p.rows[0].employment_status||'').toUpperCase()==='SEPARATED') return null;
  await client.query("UPDATE id_card_issuances SET status='revoked',revoked_at=NOW() WHERE school_id=$1 AND entity_type=$2 AND entity_id=$3 AND status='active'",[school,type,id]);
  const token=crypto.randomBytes(32).toString('hex');
  const i=await client.query("INSERT INTO id_card_issuances(school_id,entity_type,entity_id,card_number,token,issued_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,token,status,issued_at",[school,type,id,p.rows[0].card_number,token,user]);
@@ -48,7 +48,7 @@ router.get('/print.pdf',async(req,res)=>{try{
  for(const p of people){doc.addPage({size:[153,243],margin:0});doc.roundedRect(4,4,145,235,8).lineWidth(1).strokeColor('#D8E0EA').stroke();doc.rect(4,4,145,54).fill('#192C46');doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(10).text('PEBBLES COLLEGE',10,14,{width:133,align:'center'});doc.font('Helvetica').fontSize(7).text('INTERNATIONAL SCHOOL',10,29,{width:133,align:'center'});doc.font('Helvetica-Bold').fontSize(8).fillColor('#D9B86C').text(p.entity_type==='student'?'STUDENT IDENTITY CARD':'STAFF IDENTITY CARD',10,43,{width:133,align:'center'});
   if(p.photo_url&&/^https?:\/\//i.test(p.photo_url)){try{const img=await fetch(p.photo_url);if(img.ok){const buf=Buffer.from(await img.arrayBuffer());doc.image(buf,54,66,{fit:[45,52]});}}catch(e){}}
   doc.font('Helvetica-Bold').fontSize(9).fillColor('#192C46').text((p.first_name+' '+p.last_name).toUpperCase(),9,125,{width:135,align:'center',lineBreak:false});doc.font('Helvetica').fontSize(7).fillColor('#64748B').text(p.entity_type==='student'?'STUDENT NUMBER':'STAFF NUMBER',9,142,{width:135,align:'center'});doc.font('Helvetica-Bold').fontSize(9).fillColor('#192C46').text(p.card_number||'—',9,153,{width:135,align:'center'});doc.font('Helvetica').fontSize(7).fillColor('#334155').text(p.detail||'—',9,168,{width:135,align:'center'});
-  const qr=await QRCode.toDataURL(`${process.env.PUBLIC_APP_URL||process.env.FRONTEND_URL||''}/api/public/id-card/${p.token}`,{margin:1,width:150});doc.image(Buffer.from(qr.split(',')[1],'base64'),55,181,{width:42,height:42});doc.font('Helvetica').fontSize(5.5).fillColor('#64748B').text('SCAN TO VERIFY',9,227,{width:135,align:'center'});
+  const qr=await QRCode.toDataURL(`${process.env.PUBLIC_API_URL||'https://api.pebbleseducation.com.au'}/api/public/id-card/${p.token}`,{margin:1,width:150});doc.image(Buffer.from(qr.split(',')[1],'base64'),55,181,{width:42,height:42});doc.font('Helvetica').fontSize(5.5).fillColor('#64748B').text('SCAN TO VERIFY',9,227,{width:135,align:'center'});
  }
  doc.end();
  }catch(e){console.error('[id-card pdf]',e);if(!res.headersSent)res.status(500).json({error:'Could not generate ID card PDF.'});}});

@@ -6,6 +6,143 @@ import {
 import toast from 'react-hot-toast'
 import api, { resolveMediaUrl } from '../../utils/api'
 
+/* ─── Inline card design (matches PDF layout) ─────────────────────────────── */
+function IdCardFace({ person }) {
+  const isActive   = person.card_status === 'active'
+  const badgeLabel = person.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD'
+  const numLabel   = person.entity_type === 'student' ? 'Student Number' : 'Staff Number'
+  const detLabel   = person.entity_type === 'student' ? 'Class' : 'Position'
+  const now        = new Date()
+  const academicYr = `${now.getFullYear()}/${now.getFullYear() + 1}`
+
+  const validUntil = (() => {
+    const d = person.issued_at ? new Date(person.issued_at) : new Date()
+    d.setFullYear(d.getFullYear() + 3)
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  })()
+
+  return (
+    <div style={{
+      width: 230, height: 365,
+      borderRadius: 12, background: '#fff',
+      border: '1px solid #E2E8F0',
+      boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
+      overflow: 'hidden', flexShrink: 0,
+      display: 'flex', flexDirection: 'column',
+      position: 'relative',
+    }}>
+      {/* Navy header */}
+      <div style={{
+        background: '#192C46', paddingTop: 14, paddingBottom: 0,
+        display: 'flex', flexDirection: 'column', alignItems: 'center',
+        position: 'relative', zIndex: 1,
+      }}>
+        <img src="/logo.png" alt="Pebbles College" style={{ width: 44, height: 44, objectFit: 'contain', marginBottom: 6 }} />
+        <div style={{ color: '#fff', fontWeight: 700, fontSize: 12, letterSpacing: '0.06em' }}>PEBBLES COLLEGE</div>
+        <div style={{ color: 'rgba(255,255,255,0.72)', fontSize: 8.5, letterSpacing: '0.08em', marginTop: 2, marginBottom: 10 }}>
+          INTERNATIONAL SCHOOL
+        </div>
+        {/* Gold wave */}
+        <svg viewBox="0 0 230 20" style={{ display: 'block', width: '100%', marginBottom: -1 }}>
+          <path d="M0,8 C57,22 173,0 230,10 L230,20 L0,20 Z" fill="#D9B86C" />
+        </svg>
+      </div>
+
+      {/* Photo — overlaps header */}
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: -46, position: 'relative', zIndex: 2 }}>
+        <div style={{ padding: 3, background: '#D9B86C', borderRadius: 10 }}>
+          {person.photo_url
+            ? <img src={resolveMediaUrl(person.photo_url)} alt=""
+                style={{ width: 90, height: 100, objectFit: 'cover', borderRadius: 8, display: 'block' }} />
+            : <div style={{
+                width: 90, height: 100, borderRadius: 8, background: '#E8EEF4',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <UserRound size={36} color="#94A3B8" />
+              </div>
+          }
+        </div>
+      </div>
+
+      {/* Name + badge */}
+      <div style={{ textAlign: 'center', padding: '10px 10px 0' }}>
+        <div style={{ fontWeight: 700, fontSize: 14, color: '#1E293B', lineHeight: 1.2 }}>
+          {person.first_name} {person.last_name}
+        </div>
+        <div style={{
+          display: 'inline-block', marginTop: 7,
+          background: '#D9B86C', borderRadius: 20,
+          padding: '3px 16px', fontSize: 8.5, fontWeight: 700,
+          color: '#192C46', letterSpacing: '0.07em',
+        }}>
+          {badgeLabel}
+        </div>
+      </div>
+
+      {/* Divider */}
+      <div style={{ margin: '10px 14px 0', borderTop: '1px solid #E2E8F0' }} />
+
+      {/* Info + QR */}
+      <div style={{ display: 'flex', padding: '8px 14px', flex: 1, alignItems: 'flex-start', gap: 10 }}>
+        {/* Left: info rows */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div>
+            <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{numLabel}</div>
+            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{person.card_number || '—'}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{detLabel}</div>
+            <div style={{ fontSize: 10, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{person.detail || '—'}</div>
+          </div>
+          {person.entity_type === 'student' && (
+            <div>
+              <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Academic Year</div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{academicYr}</div>
+            </div>
+          )}
+          {person.entity_type === 'staff' && person.department && (
+            <div>
+              <div style={{ fontSize: 7.5, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Department</div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#1E293B', marginTop: 1 }}>{person.department}</div>
+            </div>
+          )}
+        </div>
+        {/* Right: QR */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
+          <div style={{
+            width: 56, height: 56, background: isActive ? '#F1F5F9' : '#FFF7ED',
+            borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            border: `1px solid ${isActive ? '#E2E8F0' : '#FED7AA'}`,
+          }}>
+            {isActive
+              ? <svg viewBox="0 0 48 48" width={40} height={40} style={{ opacity: 0.4 }}>
+                  <rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="#192C46" strokeWidth="2"/>
+                  <rect x="8" y="8" width="8" height="8" fill="#192C46"/>
+                  <rect x="28" y="4" width="16" height="16" rx="2" fill="none" stroke="#192C46" strokeWidth="2"/>
+                  <rect x="32" y="8" width="8" height="8" fill="#192C46"/>
+                  <rect x="4" y="28" width="16" height="16" rx="2" fill="none" stroke="#192C46" strokeWidth="2"/>
+                  <rect x="8" y="32" width="8" height="8" fill="#192C46"/>
+                  <rect x="28" y="28" width="4" height="4" fill="#192C46"/>
+                  <rect x="36" y="28" width="4" height="4" fill="#192C46"/>
+                  <rect x="28" y="36" width="4" height="4" fill="#192C46"/>
+                  <rect x="36" y="36" width="4" height="4" fill="#192C46"/>
+                  <rect x="32" y="32" width="4" height="4" fill="#192C46"/>
+                </svg>
+              : <span style={{ fontSize: 9, color: '#92400E', textAlign: 'center', lineHeight: 1.3 }}>NOT<br/>ISSUED</span>
+            }
+          </div>
+          <div style={{ fontSize: 7, color: '#64748B', marginTop: 4, letterSpacing: '0.06em' }}>SCAN TO VERIFY</div>
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div style={{ borderTop: '1px solid #E2E8F0', margin: '0 14px', padding: '6px 0', textAlign: 'center' }}>
+        <div style={{ fontSize: 8.5, color: '#64748B' }}>Valid Until: {validUntil}</div>
+      </div>
+    </div>
+  )
+}
+
 /* ─── Card preview modal ──────────────────────────────────────────────────── */
 function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
   const isActive = person.card_status === 'active'
@@ -13,13 +150,13 @@ function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
     <div
       style={{
         position: 'fixed', inset: 0, zIndex: 9999,
-        background: 'rgba(0,0,0,0.6)',
+        background: 'rgba(0,0,0,0.65)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
       onClick={onClose}
     >
       <div
-        style={{ background: '#fff', borderRadius: 16, padding: 32, maxWidth: 480, width: '100%', margin: '0 16px' }}
+        style={{ background: '#fff', borderRadius: 16, padding: 28, maxWidth: 540, width: '100%', margin: '0 16px' }}
         onClick={e => e.stopPropagation()}
       >
         {/* Modal header */}
@@ -28,66 +165,9 @@ function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={16} /></button>
         </div>
 
-        {/* Card design */}
+        {/* Card */}
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 24 }}>
-          <div style={{
-            width: 153, height: 243, borderRadius: 8, border: '1px solid #D8E0EA',
-            overflow: 'hidden', boxShadow: '0 4px 20px rgba(0,0,0,0.12)', flexShrink: 0,
-            position: 'relative', background: '#fff',
-          }}>
-            {/* Header band */}
-            <div style={{ background: '#192C46', padding: '10px 8px 8px', textAlign: 'center' }}>
-              <div style={{ color: '#fff', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em' }}>PEBBLES COLLEGE</div>
-              <div style={{ color: 'rgba(255,255,255,0.75)', fontSize: 7, letterSpacing: '0.08em', marginTop: 2 }}>INTERNATIONAL SCHOOL</div>
-              <div style={{ color: '#D9B86C', fontSize: 7, fontWeight: 700, marginTop: 4, letterSpacing: '0.06em' }}>
-                {person.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD'}
-              </div>
-            </div>
-
-            {/* Photo */}
-            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 10 }}>
-              {person.photo_url
-                ? <img
-                    src={resolveMediaUrl(person.photo_url)}
-                    alt=""
-                    style={{ width: 54, height: 60, objectFit: 'cover', borderRadius: 4, border: '2px solid #E2E8F0' }}
-                  />
-                : <div style={{
-                    width: 54, height: 60, background: '#F1F5F9', borderRadius: 4,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', border: '2px solid #E2E8F0',
-                  }}>
-                    <UserRound size={22} color="#94A3B8" />
-                  </div>
-              }
-            </div>
-
-            {/* Name & details */}
-            <div style={{ textAlign: 'center', marginTop: 8, padding: '0 6px' }}>
-              <div style={{ fontSize: 9, fontWeight: 700, color: '#192C46', letterSpacing: '0.04em', lineHeight: 1.2 }}>
-                {(person.first_name + ' ' + person.last_name).toUpperCase()}
-              </div>
-              <div style={{ fontSize: 6.5, color: '#64748B', marginTop: 4, letterSpacing: '0.08em' }}>
-                {person.entity_type === 'student' ? 'STUDENT NUMBER' : 'STAFF NUMBER'}
-              </div>
-              <div style={{ fontSize: 9, fontWeight: 700, color: '#192C46', marginTop: 2 }}>
-                {person.card_number || '—'}
-              </div>
-              <div style={{ fontSize: 6.5, color: '#334155', marginTop: 4 }}>{person.detail || '—'}</div>
-            </div>
-
-            {/* QR placeholder */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: 8 }}>
-              <div style={{
-                width: 42, height: 42, background: '#F1F5F9', borderRadius: 4,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <span style={{ fontSize: 7, color: '#94A3B8', textAlign: 'center', lineHeight: 1.2 }}>
-                  {isActive ? 'QR\nCODE' : 'NOT\nISSUED'}
-                </span>
-              </div>
-              <div style={{ fontSize: 5.5, color: '#64748B', marginTop: 4, letterSpacing: '0.06em' }}>SCAN TO VERIFY</div>
-            </div>
-          </div>
+          <IdCardFace person={person} />
         </div>
 
         {/* Status note */}
@@ -96,7 +176,7 @@ function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
             background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8,
             padding: '10px 14px', marginBottom: 16, fontSize: 13, color: '#92400E',
           }}>
-            This card hasn't been issued yet. Issue it first to generate the QR code and download the PDF.
+            This card hasn't been issued yet. Issue it to generate the QR code, then download the PDF.
           </div>
         )}
 

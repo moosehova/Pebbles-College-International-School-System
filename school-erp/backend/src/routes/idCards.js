@@ -85,34 +85,23 @@ async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
   doc.roundedRect(0, 0, W, H, 8).clip();
   doc.rect(0, 0, W, H).fill(WHITE);
 
-  // Navy school header with a clean gold wave. No floral decoration.
-  const headerBottom = 63;
-  doc.moveTo(8, 0).lineTo(W - 8, 0).quadraticCurveTo(W, 0, W, 8)
-    .lineTo(W, headerBottom - 4)
-    .bezierCurveTo(W * 0.72, headerBottom + 5, W * 0.30, headerBottom - 7, 0, headerBottom - 1)
-    .lineTo(0, 8).quadraticCurveTo(0, 0, 8, 0).closePath().fill(NAVY);
-  doc.moveTo(0, headerBottom - 1)
-    .bezierCurveTo(W * 0.30, headerBottom - 7, W * 0.72, headerBottom + 5, W, headerBottom - 4)
-    .lineTo(W, headerBottom + 1)
-    .bezierCurveTo(W * 0.72, headerBottom + 10, W * 0.30, headerBottom - 2, 0, headerBottom + 5)
-    .closePath().fill(GOLD);
-
-  // Use the real school logo bundled with the ERP.
+  // Clean white logo area at the top. Use the same complete logo asset
+  // referenced by the payslip and preview; do not add a second text wordmark.
   const logo = getLogoBuf();
   if (logo) {
-    doc.image(logo, (W - 19) / 2, 5, { width: 19, height: 19 });
-    doc.fillColor(WHITE).font(BOLD).fontSize(8.2)
-      .text('PEBBLES COLLEGE', 0, 27, { width: W, align: 'center', lineBreak: false });
-    doc.fillColor('#E7ECF3').font(REG).fontSize(5.6)
-      .text('INTERNATIONAL SCHOOL', 0, 38, { width: W, align: 'center', lineBreak: false });
-  } else {
-    doc.fillColor(WHITE).font(BOLD).fontSize(9)
-      .text('PEBBLES COLLEGE', 0, 16, { width: W, align: 'center', lineBreak: false });
-    doc.fillColor('#E7ECF3').font(REG).fontSize(6)
-      .text('INTERNATIONAL SCHOOL', 0, 28, { width: W, align: 'center', lineBreak: false });
+    doc.image(logo, (W - 42) / 2, 3, { fit: [42, 38], align: 'center', valign: 'center' });
   }
 
-  // Portrait frame, deliberately overlapping the header curve.
+  // Gold divider, then the navy section sits in the middle of the card.
+  doc.rect(0, 44, W, 5).fill(GOLD);
+  doc.rect(0, 49, W, 66).fill(NAVY);
+  doc.moveTo(0, 108)
+    .bezierCurveTo(W * 0.30, 101, W * 0.72, 117, W, 108)
+    .lineTo(W, 115)
+    .bezierCurveTo(W * 0.72, 124, W * 0.30, 108, 0, 115)
+    .closePath().fill(GOLD);
+
+  // Portrait frame, deliberately overlapping the middle navy section.
   const photoW = 62, photoH = 68;
   const photoX = (W - photoW) / 2;
   const photoY = 55;

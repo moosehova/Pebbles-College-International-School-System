@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock,
+  LayoutDashboard, Users, UserCog, School, CheckSquare, MapPin, Award, Calendar, CalendarClock, IdCard,
   BookOpen, Bus, CreditCard, Wallet, ClipboardList, Megaphone, LogOut, Menu, X, MoreHorizontal,
   FileText, AlertTriangle, Receipt, Landmark, BookOpenCheck, TrendingUp, ArrowUpCircle, CalendarDays,
   QrCode, ShieldAlert, BarChart3, BookMarked, Monitor, Shield, KeyRound, Wrench, HeartPulse, MessageSquare, Coins, Inbox,
@@ -17,6 +17,7 @@ const adminNav = [
     { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   ]},
   { label: 'Academics', items: [
+    { to: '/admin/id-cards', label: 'ID Cards', icon: IdCard },
     { to: '/admin/students',    label: 'Students',          icon: Users,          module: 'students' },
     { to: '/admin/classes',     label: 'Classes & Subjects', icon: School,         module: 'classes' },
     { to: '/admin/promotions',  label: 'Promotions',        icon: ArrowUpCircle,  module: 'promotions' },

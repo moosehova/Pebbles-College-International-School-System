@@ -68,6 +68,7 @@ const MIGRATION_FILES = [
   'add_employee_lifecycle_payroll_eligibility.sql',
   'align_initial_contract_dates_to_employment_date.sql',
   'add_shared_auth_rate_limits.sql',
+  'add_id_card_issuances.sql',
 ];
 
 // ─── Singleton ───────────────────────────────────────────────────────────────

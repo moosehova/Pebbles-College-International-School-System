@@ -36,6 +36,7 @@ function lazyWithRetry(factory) {
 const AdminDashboard = lazyWithRetry(() => import('./pages/Admin/Dashboard'))
 const Students = lazyWithRetry(() => import('./pages/Admin/Students'))
 const Staff = lazyWithRetry(() => import('./pages/Admin/Staff'))
+const IdCards = lazyWithRetry(() => import('./pages/Admin/IdCards'))
 const Fees = lazyWithRetry(() => import('./pages/Admin/Fees'))
 const Payroll = lazyWithRetry(() => import('./pages/Admin/Payroll'))
 const Loans = lazyWithRetry(() => import('./pages/Admin/Loans'))
@@ -169,6 +170,7 @@ function AllRoutes() {
         <Route path="students" element={<Students />} />
         <Route path="students/:id" element={<StudentProfile />} />
         <Route path="staff" element={<Staff />} />
+        <Route path="id-cards" element={<IdCards />} />
         <Route path="staff/:id" element={<StaffProfile />} />
         <Route path="fees"               element={<FinanceRoute perm="fees.view"><Fees /></FinanceRoute>} />
         <Route path="payroll"            element={<FinanceRoute perm="payroll.view"><Payroll /></FinanceRoute>} />

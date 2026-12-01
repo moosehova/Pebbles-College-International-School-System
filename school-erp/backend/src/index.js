@@ -49,6 +49,7 @@ const websiteInboxRoutes = require('./routes/website-inbox');
 const healthRoutes = require('./routes/health');
 const portalRoutes = require('./routes/portal');
 const chatRoutes = require('./routes/chat');
+const idCardRoutes = require('./routes/idCards');
 
 const seedHolidays      = require('./utils/seedHolidays');
 const startMigrations   = require('./utils/runMigrations');
@@ -125,6 +126,7 @@ app.use('/uploads', (req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
 app.use('/api/staff', staffRoutes);
+app.use('/api/id-cards', idCardRoutes);
 app.use('/api/classes', classRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/grades', gradesRoutes);

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import {
-  Info, Eye, CheckCircle2, Settings2, FileDown, FileText, AlertTriangle,
+  Info, Eye, Download, CheckCircle2, Settings2, FileDown, FileText, AlertTriangle,
   Save, Lock, Calculator, Wallet, ReceiptText,
 } from 'lucide-react'
 import api from '../../utils/api'
@@ -21,6 +21,10 @@ const VARIABLE_FIELDS = [
 ]
 const amount = value => Number.parseFloat(value || 0) || 0
 const isTrueFlag = value => value === true || value === 'true'
+const isPaymentVoucherItem = item => ['CONTRACTOR', 'STIPEND'].includes(String(item?.contract_type || '').toUpperCase())
+const payrollDocumentFilename = (item, month, year) => (
+  `${isPaymentVoucherItem(item) ? 'payment-voucher' : 'payslip'}-${item.staff_number || item.id}-${String(month).padStart(2, '0')}-${year}.pdf`
+)
 
 export default function Payroll() {
   const { previewPdf } = usePdfPreview()
@@ -299,18 +303,57 @@ export default function Payroll() {
 
   const handlePayslip = item => previewPdf(
     `/payroll/items/${item.id}/payslip.pdf`,
-    `payslip-${item.staff_number}-${month}-${year}.pdf`
+    payrollDocumentFilename(item, month, year)
   )
 
   const downloadBlob = (blob, filename) => {
-    const url = window.URL.createObjectURL(new Blob([blob]))
+    const fileBlob = blob instanceof Blob ? blob : new Blob([blob])
+    const url = window.URL.createObjectURL(fileBlob)
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = filename
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
-    window.URL.revokeObjectURL(url)
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+  }
+
+  // A dedicated download action avoids requiring staff to open the preview
+  // modal first. Use the JSON/base64 PDF route so browser PDF extensions cannot
+  // intercept the request before the app receives the document.
+  const handleDownloadPayslip = async item => {
+    const isPaymentVoucher = isPaymentVoucherItem(item)
+    try {
+      const response = await api.get(
+        `/payroll/items/${item.id}/payslip.pdfdata`,
+        { headers: { 'X-Pdf-Base64': '1' } }
+      )
+      const encoded = response.data?.data
+      if (typeof encoded !== 'string' || !encoded) {
+        throw new Error(response.data?.error || 'The server returned an empty document.')
+      }
+
+      const binary = window.atob(encoded)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index)
+      }
+      if (bytes.length < 5 || String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') {
+        throw new Error('The server did not return a valid PDF document.')
+      }
+
+      const filename = typeof response.data.filename === 'string' && response.data.filename
+        ? response.data.filename
+        : payrollDocumentFilename(item, month, year)
+      downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename)
+      toast.success(isPaymentVoucher ? 'Payment voucher downloaded.' : 'Payslip downloaded.')
+    } catch (err) {
+      toast.error(
+        err.response?.data?.error ||
+        err.message ||
+        (isPaymentVoucher ? 'Unable to download the payment voucher.' : 'Unable to download the payslip.')
+      )
+    }
   }
 
   const handleRegisterPdf = async () => {
@@ -739,7 +782,16 @@ export default function Payroll() {
                       <td>{fmtK(item.napsa_employee)}</td><td>{fmtK(item.nhima_employee)}</td>
                       <td>{fmtK(item.paye_tax)}</td><td>{fmtK(item.withholding_tax)}</td><td>{fmtK(item.loan_deduction)}</td><td>{fmtK(item.other_deductions)}</td>
                       <td><strong className="payroll-net-text">{fmtK(item.net_salary)}</strong></td>
-                      <td><button className="btn btn-ghost btn-sm" onClick={() => handlePayslip(item)}><Eye size={14}/> Slip</button></td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, whiteSpace: 'nowrap' }}>
+                          <button className="btn btn-ghost btn-sm" onClick={() => handlePayslip(item)}>
+                            <Eye size={14}/> {isPaymentVoucherItem(item) ? 'Voucher' : 'Preview'}
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleDownloadPayslip(item)}>
+                            <Download size={13}/> Download
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -770,7 +822,14 @@ export default function Payroll() {
                     <span>Loans <b>{fmtK(item.loan_deduction)}</b></span>
                     <span>Custom deductions <b>{fmtK(item.other_deductions)}</b></span>
                   </div>
-                  <button className="btn btn-secondary payroll-slip-button" onClick={() => handlePayslip(item)}><Eye size={15}/> View payslip</button>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn btn-secondary payroll-slip-button" onClick={() => handlePayslip(item)}>
+                      <Eye size={15}/> {isPaymentVoucherItem(item) ? 'View voucher' : 'View payslip'}
+                    </button>
+                    <button className="btn btn-primary payroll-slip-button" onClick={() => handleDownloadPayslip(item)}>
+                      <Download size={15}/> Download
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>

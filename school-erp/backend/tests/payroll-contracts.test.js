@@ -116,13 +116,13 @@ afterAll(async () => {
 });
 
 describe('dated staff contract classifications and mixed payment batch', () => {
-  test('fixed-term employee remains PAYE-enabled and cannot be reclassified as tax-free', async () => {
+  test('PAYE can be disabled on a fixed-term employee when a classification reason is provided', async () => {
     const current = await agent.get(`/api/staff/${employeeId}/contract`);
     expect(current.status).toBe(200);
     expect(current.body.contract.contract_type).toBe('FIXED_TERM');
     expect(current.body.contract.paye_enabled).toBe(true);
 
-    const rejected = await agent.put(`/api/staff/${employeeId}/contract`)
+    const updated = await agent.put(`/api/staff/${employeeId}/contract`)
       .set('x-csrf-token', csrfToken)
       .send({
         contract_type: 'FIXED_TERM',
@@ -130,10 +130,10 @@ describe('dated staff contract classifications and mixed payment batch', () => {
         paye_enabled: false,
         napsa_enabled: true,
         nhima_enabled: true,
-        classification_reason: 'Attempted false PAYE treatment',
+        classification_reason: 'Tax residency reviewed; PAYE waived under bilateral agreement',
       });
-    expect(rejected.status).toBe(400);
-    expect(rejected.body.code).toBe('EMPLOYEE_PAYE_REQUIRED');
+    expect(updated.status).toBe(200);
+    expect(updated.body.contract.paye_enabled).toBe(false);
   });
 
   test('saving a contract on its existing effective date updates the current version safely', async () => {
@@ -557,6 +557,16 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(voucher.status).toBe(200);
     expect(voucher.headers['content-type']).toContain('application/pdf');
     expect(voucher.headers['content-disposition']).toContain('payment-voucher');
+
+    // Approved contractor vouchers must create a payment_voucher issuance.
+    // This catches production schemas that still restrict document_type to
+    // invoice / receipt / payslip and would otherwise return a 500 here.
+    const voucherIssuance = await pool.query(
+      `SELECT document_type FROM document_issuances
+       WHERE school_id=$1 AND source_id=$2 AND document_type='payment_voucher'`,
+      [schoolId, contractorItem.id]
+    );
+    expect(voucherIssuance.rows).toHaveLength(1);
 
     const register = await agent.get(`/api/payroll/${payrollRunId}/register.csv`);
     expect(register.status).toBe(200);

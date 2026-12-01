@@ -25,7 +25,8 @@ async function queryPeople(school,type,search=''){
 }
 async function issue(client,school,type,id,user){
  const table=type==='student'?'students':'staff', col=type==='student'?'student_number':'staff_number';
- const p=await client.query(`SELECT id,${col} AS card_number,is_active,employment_status FROM ${table} WHERE id=$1 AND school_id=$2`,[id,school]);
+ const statusColumn=type==='staff'?',employment_status':'';
+ const p=await client.query(`SELECT id,${col} AS card_number,is_active${statusColumn} FROM ${table} WHERE id=$1 AND school_id=$2`,[id,school]);
  if(!p.rows[0] || p.rows[0].is_active === false || String(p.rows[0].employment_status||'').toUpperCase()==='SEPARATED') return null;
  await client.query("UPDATE id_card_issuances SET status='revoked',revoked_at=NOW() WHERE school_id=$1 AND entity_type=$2 AND entity_id=$3 AND status='active'",[school,type,id]);
  const token=crypto.randomBytes(32).toString('hex');

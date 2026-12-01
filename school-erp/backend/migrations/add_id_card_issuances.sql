@@ -16,16 +16,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS id_card_one_active_per_person_idx
  ON id_card_issuances(school_id,entity_type,entity_id) WHERE status='active';
 
 -- Automatically invalidate active cards when the underlying person becomes inactive.
-CREATE OR REPLACE FUNCTION revoke_inactive_person_id_cards() RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION revoke_inactive_person_id_cards() RETURNS TRIGGER AS $
+DECLARE should_revoke BOOLEAN := FALSE;
 BEGIN
-  IF NEW.is_active = FALSE OR (TG_TABLE_NAME = 'staff' AND UPPER(COALESCE(NEW.employment_status,'')) = 'SEPARATED') THEN
+  IF TG_TABLE_NAME = 'students' THEN
+    should_revoke := NEW.is_active = FALSE;
+  ELSIF TG_TABLE_NAME = 'staff' THEN
+    should_revoke := NEW.is_active = FALSE OR UPPER(COALESCE(NEW.employment_status,'')) = 'SEPARATED';
+  END IF;
+  IF should_revoke THEN
     UPDATE id_card_issuances
       SET status='revoked', revoked_at=COALESCE(revoked_at,NOW())
       WHERE entity_type=TG_ARGV[0] AND entity_id=NEW.id AND status='active';
   END IF;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS students_revoke_id_cards_on_archive ON students;
 CREATE TRIGGER students_revoke_id_cards_on_archive

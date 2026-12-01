@@ -151,7 +151,7 @@ router.post('/', authorize('admin','super_admin'), async (req, res) => {
       return res.status(400).json({ error: 'Contract end date cannot be before the employment start date.' });
     }
     const countRes = await client.query('SELECT COUNT(*) FROM staff WHERE school_id=$1', [req.user.school_id]);
-    const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(3,'0')}`;
+    const staff_number = `STF-${String(parseInt(countRes.rows[0].count)+1).padStart(4,'0')}`;
     let user_id = null;
     let invite_sent = false;
     let linked_existing = false;

@@ -76,146 +76,128 @@ function infoRow(doc, x, y, maxW, label, value, reg, bold) {
 
 // ── Draw one premium ID card on the current page ───────────────────────────
 async function drawCard(doc, person, publicApiUrl, hasCustomFonts) {
-  const REG  = hasCustomFonts ? 'Inter'      : 'Helvetica';
+  const REG = hasCustomFonts ? 'Inter' : 'Helvetica';
   const BOLD = hasCustomFonts ? 'Inter-Bold' : 'Helvetica-Bold';
   const W = 153, H = 243;
 
-  // White card background + fine border
-  doc.roundedRect(0, 0, W, H, 8).fill(WHITE);
-  doc.roundedRect(0.5, 0.5, W - 1, H - 1, 7.5).lineWidth(0.4).stroke(BORDER);
+  // Keep every element inside this single 54 x 86 mm page.
+  doc.save();
+  doc.roundedRect(0, 0, W, H, 8).clip();
+  doc.rect(0, 0, W, H).fill(WHITE);
 
-  // ── Navy header (rounded top corners, straight bottom) ─────────────────
-  const hdrH = 88;
-  doc.moveTo(8, 0)
-     .lineTo(W - 8, 0).quadraticCurveTo(W, 0, W, 8)
-     .lineTo(W, hdrH)
-     .lineTo(0, hdrH)
-     .lineTo(0, 8).quadraticCurveTo(0, 0, 8, 0)
-     .closePath().fill(NAVY);
+  // Navy school header with a clean gold wave. No floral decoration.
+  const headerBottom = 63;
+  doc.moveTo(8, 0).lineTo(W - 8, 0).quadraticCurveTo(W, 0, W, 8)
+    .lineTo(W, headerBottom - 4)
+    .bezierCurveTo(W * 0.72, headerBottom + 5, W * 0.30, headerBottom - 7, 0, headerBottom - 1)
+    .lineTo(0, 8).quadraticCurveTo(0, 0, 8, 0).closePath().fill(NAVY);
+  doc.moveTo(0, headerBottom - 1)
+    .bezierCurveTo(W * 0.30, headerBottom - 7, W * 0.72, headerBottom + 5, W, headerBottom - 4)
+    .lineTo(W, headerBottom + 1)
+    .bezierCurveTo(W * 0.72, headerBottom + 10, W * 0.30, headerBottom - 2, 0, headerBottom + 5)
+    .closePath().fill(GOLD);
 
-  // ── Gold wave accent at header bottom ──────────────────────────────────
-  doc.moveTo(0, hdrH - 3)
-     .bezierCurveTo(W * 0.3, hdrH + 9, W * 0.7, hdrH - 9, W, hdrH - 3)
-     .lineTo(W, hdrH + 3)
-     .bezierCurveTo(W * 0.7, hdrH - 3, W * 0.3, hdrH + 15, 0, hdrH + 3)
-     .closePath().fill(GOLD);
-
-  // ── School logo + name ────────────────────────────────────────────────
+  // Use the real school logo bundled with the ERP.
   const logo = getLogoBuf();
   if (logo) {
-    const lw = 30, lh = 30;
-    const lx = (W - lw) / 2;
-    doc.image(logo, lx, 7, { width: lw, height: lh });
-    doc.fillColor(WHITE).font(BOLD).fontSize(8.5)
-       .text('PEBBLES COLLEGE', 0, 41, { width: W, align: 'center', lineBreak: false });
-    doc.fillColor('rgba(255,255,255,0.75)').font(REG).fontSize(6)
-       .text('INTERNATIONAL SCHOOL', 0, 53, { width: W, align: 'center', lineBreak: false });
+    doc.image(logo, (W - 19) / 2, 5, { width: 19, height: 19 });
+    doc.fillColor(WHITE).font(BOLD).fontSize(8.2)
+      .text('PEBBLES COLLEGE', 0, 27, { width: W, align: 'center', lineBreak: false });
+    doc.fillColor('#E7ECF3').font(REG).fontSize(5.6)
+      .text('INTERNATIONAL SCHOOL', 0, 38, { width: W, align: 'center', lineBreak: false });
   } else {
-    doc.fillColor(WHITE).font(BOLD).fontSize(10)
-       .text('PEBBLES COLLEGE', 0, 24, { width: W, align: 'center', lineBreak: false });
-    doc.fillColor('rgba(255,255,255,0.75)').font(REG).fontSize(7)
-       .text('INTERNATIONAL SCHOOL', 0, 38, { width: W, align: 'center', lineBreak: false });
+    doc.fillColor(WHITE).font(BOLD).fontSize(9)
+      .text('PEBBLES COLLEGE', 0, 16, { width: W, align: 'center', lineBreak: false });
+    doc.fillColor('#E7ECF3').font(REG).fontSize(6)
+      .text('INTERNATIONAL SCHOOL', 0, 28, { width: W, align: 'center', lineBreak: false });
   }
 
-  // ── Photo (overlaps header) ───────────────────────────────────────────
-  const photoW = 72, photoH = 80;
+  // Portrait frame, deliberately overlapping the header curve.
+  const photoW = 62, photoH = 68;
   const photoX = (W - photoW) / 2;
-  const photoY = hdrH - 18;
+  const photoY = 55;
+  doc.roundedRect(photoX - 2.5, photoY - 2.5, photoW + 5, photoH + 5, 8).fill(GOLD);
 
-  // Gold border frame
-  doc.roundedRect(photoX - 3, photoY - 3, photoW + 6, photoH + 6, 9).fill(GOLD);
-
-  // Photo or placeholder
   let photoBuf = null;
   if (person.photo_url) {
     try {
-      const url = /^https?:\/\//i.test(person.photo_url)
-        ? person.photo_url
-        : `${publicApiUrl}/${String(person.photo_url).replace(/^\/+/, '')}`;
+      const raw = String(person.photo_url).trim();
+      const url = /^https?:\/\//i.test(raw)
+        ? raw
+        : `${publicApiUrl.replace(/\/$/, '')}/${raw.replace(/^\/+/, '')}`;
       const resp = await fetch(url);
-      if (resp.ok) photoBuf = Buffer.from(await resp.arrayBuffer());
-    } catch (_) {}
+      if (resp.ok) {
+        const contentType = resp.headers.get('content-type') || '';
+        if (contentType.startsWith('image/')) photoBuf = Buffer.from(await resp.arrayBuffer());
+      }
+    } catch (err) {
+      console.warn('[id-cards photo] Could not load photo for record', person.id, err.message);
+    }
   }
 
   if (photoBuf) {
     doc.save();
-    doc.roundedRect(photoX, photoY, photoW, photoH, 6).clip();
-    doc.image(photoBuf, photoX, photoY, { width: photoW, height: photoH });
+    doc.roundedRect(photoX, photoY, photoW, photoH, 5).clip();
+    doc.image(photoBuf, photoX, photoY, { fit: [photoW, photoH], align: 'center', valign: 'center' });
     doc.restore();
   } else {
     photoPlaceholder(doc, photoX, photoY, photoW, photoH);
   }
 
-  // ── Person name ───────────────────────────────────────────────────────
-  const nameY = photoY + photoH + 10;
+  // Name: shrink gently for long names instead of wrapping or pushing content.
   const fullName = `${person.first_name || ''} ${person.last_name || ''}`.trim();
-  doc.fillColor(DGRAY).font(BOLD).fontSize(10)
-     .text(fullName, 8, nameY, { width: W - 16, align: 'center', lineBreak: false });
+  let nameSize = 10;
+  while (nameSize > 7 && doc.widthOfString(fullName, { font: BOLD, size: nameSize }) > W - 16) nameSize -= 0.5;
+  doc.fillColor(DGRAY).font(BOLD).fontSize(nameSize)
+    .text(fullName || '—', 8, 127, { width: W - 16, align: 'center', lineBreak: false });
 
-  // ── Type badge ────────────────────────────────────────────────────────
-  const badgeLabel = person.entity_type === 'student'
-    ? 'STUDENT IDENTITY CARD'
-    : 'STAFF IDENTITY CARD';
-  const bW = 112, bH = 14;
-  const bX = (W - bW) / 2;
-  const bY = nameY + 14;
-  doc.roundedRect(bX, bY, bW, bH, 7).fill(GOLD);
-  doc.fillColor(NAVY).font(BOLD).fontSize(6.5)
-     .text(badgeLabel, bX, bY + 3.5, { width: bW, align: 'center', lineBreak: false });
+  const badgeLabel = person.entity_type === 'student' ? 'STUDENT IDENTITY CARD' : 'STAFF IDENTITY CARD';
+  const badgeW = 112, badgeH = 13, badgeX = (W - badgeW) / 2, badgeY = 141;
+  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 6.5).fill(GOLD);
+  doc.fillColor(NAVY).font(BOLD).fontSize(6.2)
+    .text(badgeLabel, badgeX, badgeY + 3.2, { width: badgeW, align: 'center', lineBreak: false });
 
-  // ── Divider ───────────────────────────────────────────────────────────
-  const div1Y = bY + bH + 9;
-  doc.moveTo(10, div1Y).lineTo(W - 10, div1Y).lineWidth(0.4).strokeColor(BORDER).stroke();
-
-  // ── Info section + QR ─────────────────────────────────────────────────
-  const qrSz   = 42;
-  const qrX    = W - 10 - qrSz;
-  const qrY    = div1Y + 5;
-  const infoW  = qrX - 14;
-  const info1Y = div1Y + 7;
-  const info2Y = info1Y + 20;
-
-  // Row 1: ID number
-  const numLabel = person.entity_type === 'student' ? 'Student Number' : 'Staff Number';
-  infoRow(doc, 10, info1Y, infoW, numLabel, person.card_number, REG, BOLD);
-
-  // Row 2: Position / Class
-  const detailLabel = person.entity_type === 'student' ? 'Class' : 'Position';
-  infoRow(doc, 10, info2Y, infoW, detailLabel, person.detail, REG, BOLD);
-
-  // Row 3 (staff dept / student academic year) — optional
-  const info3Y = info2Y + 20;
+  // Compact information panel. Three rows fit above the footer.
+  doc.moveTo(9, 162).lineTo(W - 9, 162).lineWidth(0.45).strokeColor(BORDER).stroke();
+  const infoW = 84;
+  const numLabel = person.entity_type === 'student' ? 'STUDENT NUMBER' : 'STAFF NUMBER';
+  const detailLabel = person.entity_type === 'student' ? 'CLASS' : 'POSITION';
+  infoRow(doc, 10, 167, infoW, numLabel, person.card_number, REG, BOLD);
+  infoRow(doc, 10, 187, infoW, detailLabel, person.detail, REG, BOLD);
   if (person.entity_type === 'staff' && person.department) {
-    infoRow(doc, 10, info3Y, infoW, 'Department', person.department, REG, BOLD);
+    infoRow(doc, 10, 207, infoW, 'DEPARTMENT', person.department, REG, BOLD);
   } else if (person.entity_type === 'student') {
-    infoRow(doc, 10, info3Y, infoW, 'Academic Year', academicYear(), REG, BOLD);
+    infoRow(doc, 10, 207, infoW, 'ACADEMIC YEAR', academicYear(), REG, BOLD);
   }
 
-  // QR code
+  // Live QR verification code, aligned in its own right-hand column.
+  const qrSz = 37, qrX = 106, qrY = 171;
   if (person.token) {
     try {
-      const qrUrl     = `${publicApiUrl}/api/public/id-card/${person.token}`;
+      const qrUrl = `${publicApiUrl.replace(/\/$/, '')}/api/public/id-card/${person.token}`;
       const qrDataUrl = await QRCode.toDataURL(qrUrl, {
-        margin: 1, width: 200,
+        margin: 1, width: 240, errorCorrectionLevel: 'M',
         color: { dark: NAVY, light: WHITE },
       });
-      const qrBuf = Buffer.from(qrDataUrl.split(',')[1], 'base64');
-      doc.image(qrBuf, qrX, qrY, { width: qrSz, height: qrSz });
-    } catch (_) {
+      doc.image(Buffer.from(qrDataUrl.split(',')[1], 'base64'), qrX, qrY, { width: qrSz, height: qrSz });
+    } catch (err) {
+      console.error('[id-cards qr] QR generation failed', err);
       doc.rect(qrX, qrY, qrSz, qrSz).fill(LGRAY);
     }
   } else {
     doc.rect(qrX, qrY, qrSz, qrSz).fill(LGRAY);
   }
-  doc.fillColor(MGRAY).font(REG).fontSize(5)
-     .text('SCAN TO VERIFY', qrX, qrY + qrSz + 2, { width: qrSz, align: 'center', lineBreak: false });
+  doc.fillColor(NAVY).font(BOLD).fontSize(4.8)
+    .text('SCAN TO VERIFY', qrX - 2, 210, { width: qrSz + 4, align: 'center', lineBreak: false });
 
-  // ── Footer divider + validity ─────────────────────────────────────────
-  const div2Y = H - 17;
-  doc.moveTo(10, div2Y).lineTo(W - 10, div2Y).lineWidth(0.4).strokeColor(BORDER).stroke();
-  doc.fillColor(MGRAY).font(REG).fontSize(6)
-     .text(`Valid Until: ${validityDate(person.issued_at)}`, 0, div2Y + 4,
-           { width: W, align: 'center', lineBreak: false });
+  // Validity footer stays on this page; no text can trigger PDFKit auto-pagination.
+  doc.moveTo(9, 226).lineTo(W - 9, 226).lineWidth(0.45).strokeColor(GOLD).stroke();
+  doc.fillColor(DGRAY).font(REG).fontSize(5.7)
+    .text(`Valid Until: ${validityDate(person.issued_at)}`, 5, 232, {
+      width: W - 10, align: 'center', lineBreak: false,
+    });
+
+  doc.restore();
 }
 
 // ── Database helpers ───────────────────────────────────────────────────────

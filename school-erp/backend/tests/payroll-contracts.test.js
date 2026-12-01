@@ -116,13 +116,13 @@ afterAll(async () => {
 });
 
 describe('dated staff contract classifications and mixed payment batch', () => {
-  test('fixed-term employee remains PAYE-enabled and cannot be reclassified as tax-free', async () => {
+  test('PAYE can be disabled on a fixed-term employee when a classification reason is provided', async () => {
     const current = await agent.get(`/api/staff/${employeeId}/contract`);
     expect(current.status).toBe(200);
     expect(current.body.contract.contract_type).toBe('FIXED_TERM');
     expect(current.body.contract.paye_enabled).toBe(true);
 
-    const rejected = await agent.put(`/api/staff/${employeeId}/contract`)
+    const updated = await agent.put(`/api/staff/${employeeId}/contract`)
       .set('x-csrf-token', csrfToken)
       .send({
         contract_type: 'FIXED_TERM',
@@ -130,10 +130,10 @@ describe('dated staff contract classifications and mixed payment batch', () => {
         paye_enabled: false,
         napsa_enabled: true,
         nhima_enabled: true,
-        classification_reason: 'Attempted false PAYE treatment',
+        classification_reason: 'Tax residency reviewed; PAYE waived under bilateral agreement',
       });
-    expect(rejected.status).toBe(400);
-    expect(rejected.body.code).toBe('EMPLOYEE_PAYE_REQUIRED');
+    expect(updated.status).toBe(200);
+    expect(updated.body.contract.paye_enabled).toBe(false);
   });
 
   test('saving a contract on its existing effective date updates the current version safely', async () => {

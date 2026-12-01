@@ -162,7 +162,6 @@ app.use('/api/health', healthRoutes);
 app.use('/api/portal', portalRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/website-inbox', websiteInboxRoutes);
-app.use('/api/id-cards', idCardRoutes);
 
 // Public website endpoints — open CORS, no auth
 app.options('/api/public/*', (req, res) => res.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Content-Type').sendStatus(200));

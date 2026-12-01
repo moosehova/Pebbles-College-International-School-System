@@ -134,7 +134,7 @@ function CardPreview({ person, onClose, onIssue, onPrint, busy }) {
       onClick={onClose}
     >
       <div
-        style={{ background: '#fff', borderRadius: 16, padding: 28, maxWidth: 540, width: '100%', margin: '0 16px' }}
+        style={{ background: '#fff', borderRadius: 16, padding: 'clamp(14px, 4vw, 28px)', maxWidth: 540, width: 'calc(100% - 24px)', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto', margin: 12, boxSizing: 'border-box' }}
         onClick={e => e.stopPropagation()}
       >
         {/* Modal header */}
@@ -297,7 +297,7 @@ export default function IdCards() {
   })
 
   return (
-    <div>
+    <div className="idcards-page">
       {preview && (
         <CardPreview
           person={preview}
@@ -308,6 +308,72 @@ export default function IdCards() {
         />
       )}
 
+      <style>{`
+        .idcards-table-responsive { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .idcards-table { width: 100%; min-width: 760px; }
+        .idcards-filter-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+        .idcards-search { display: flex; align-items: center; gap: 8px; min-width: 220px; }
+        .idcards-action-buttons { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+        @media (max-width: 640px) {
+          .idcards-page { width: 100%; min-width: 0; }
+          .idcards-page .page-header { align-items: flex-start !important; }
+          .idcards-page .page-title { font-size: 21px; line-height: 1.2; }
+          .idcards-page .page-subtitle { font-size: 12px; line-height: 1.45; max-width: 260px; }
+          .idcards-filter-body { display: flex !important; flex-direction: column; align-items: stretch !important; gap: 12px !important; }
+          .idcards-filter-controls { display: grid; grid-template-columns: 1fr 1fr; }
+          .idcards-filter-controls button { justify-content: center; min-height: 42px; }
+          .idcards-search { min-width: 0; width: 100%; }
+          .idcards-search input { min-width: 0; width: 100%; }
+          .idcards-table-responsive { overflow: visible; }
+          .idcards-table { display: block; min-width: 0; width: 100%; }
+          .idcards-table thead { display: none; }
+          .idcards-table tbody { display: grid; gap: 10px; padding: 10px; }
+          .idcards-table tbody tr {
+            display: grid;
+            grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+            grid-template-areas:
+              "person select"
+              "detail number"
+              "status status"
+              "actions actions";
+            gap: 12px 10px;
+            padding: 13px;
+            border: 1px solid #E5EAF0;
+            border-radius: 12px;
+            background: #fff;
+            box-shadow: 0 2px 8px rgba(15,23,42,.04);
+          }
+          .idcards-table tbody td { display: block; min-width: 0; padding: 0 !important; border: 0 !important; white-space: normal !important; text-align: left !important; }
+          .idcards-table tbody td:nth-child(1) { grid-area: select; justify-self: end; }
+          .idcards-table tbody td:nth-child(2) { grid-area: person; }
+          .idcards-table tbody td:nth-child(3) { grid-area: detail; }
+          .idcards-table tbody td:nth-child(4) { grid-area: number; }
+          .idcards-table tbody td:nth-child(5) { grid-area: status; }
+          .idcards-table tbody td:nth-child(6) { grid-area: actions; }
+          .idcards-table tbody td:nth-child(2) > div { align-items: center; gap: 9px; }
+          .idcards-table tbody td:nth-child(2) img,
+          .idcards-table tbody td:nth-child(2) > div > div:first-child { width: 42px !important; height: 48px !important; border-radius: 7px !important; }
+          .idcards-table tbody td:nth-child(2) > div > div:last-child { min-width: 0; }
+          .idcards-table tbody td:nth-child(2) > div > div:last-child > div:first-child { font-size: 13px !important; line-height: 1.3; overflow-wrap: anywhere; }
+          .idcards-table tbody td:nth-child(2) > div > div:last-child > div:last-child { font-size: 11px !important; }
+          .idcards-table tbody td:nth-child(3)::before,
+          .idcards-table tbody td:nth-child(4)::before,
+          .idcards-table tbody td:nth-child(5)::before {
+            display: block; margin-bottom: 4px; color: #64748B; font-size: 10px;
+            line-height: 1.2; font-weight: 700; letter-spacing: .45px; text-transform: uppercase;
+          }
+          .idcards-table tbody td:nth-child(3)::before { content: attr(data-label); }
+          .idcards-table tbody td:nth-child(4)::before { content: attr(data-label); }
+          .idcards-table tbody td:nth-child(5)::before { content: attr(data-label); }
+          .idcards-action-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+          .idcards-action-buttons .btn { justify-content: center; min-height: 40px; padding: 8px 7px; white-space: normal; font-size: 12px; }
+          .idcards-page .card-header { padding: 13px 14px; }
+          .idcards-page .card-body { padding: 13px 14px; }
+          .idcards-bulk-actions .card-body { align-items: flex-start !important; }
+          .idcards-bulk-actions .card-body > div:last-child { width: 100%; }
+          .idcards-bulk-actions .card-body > div:last-child button { flex: 1 1 125px; justify-content: center; }
+        }
+      `}</style>
       {/* ── Header ── */}
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
         <div>
@@ -352,8 +418,8 @@ export default function IdCards() {
 
       {/* ── Filter bar ── */}
       <div className="card" style={{ marginBottom: 12 }}>
-        <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div className="card-body idcards-filter-body" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="idcards-filter-controls">
             <button
               className={type === 'student' ? 'btn btn-primary' : 'btn btn-secondary'}
               onClick={() => setType('student')}
@@ -367,7 +433,7 @@ export default function IdCards() {
               <UserRound size={15} /> Staff
             </button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 220 }}>
+          <div className="idcards-search">
             <Search size={15} style={{ color: '#9CA3AF', flexShrink: 0 }} />
             <input
               className="form-control"
@@ -382,7 +448,7 @@ export default function IdCards() {
       {/* ── Bulk action bar ── */}
       {selected.length > 0 && (
         <div
-          className="card"
+          className="card idcards-bulk-actions"
           style={{ marginBottom: 10, background: '#1E3A5F', border: 'none', borderRadius: 10 }}
         >
           <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -430,8 +496,8 @@ export default function IdCards() {
         <div className="card-header">
           <span className="card-title">{type === 'student' ? 'Student' : 'Staff'} cards</span>
         </div>
-        <div className="table-responsive">
-          <table className="table">
+        <div className="table-responsive idcards-table-responsive">
+          <table className="table idcards-table">
             <thead>
               <tr>
                 <th style={{ width: 40 }}>
@@ -451,14 +517,14 @@ export default function IdCards() {
                 <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: '#9CA3AF' }}>No records found.</td></tr>
               ) : people.map(p => (
                 <tr key={key(p)} style={{ opacity: busy ? 0.6 : 1 }}>
-                  <td>
+                  <td data-label="Select">
                     <input
                       type="checkbox"
                       checked={selected.includes(key(p))}
                       onChange={() => toggleOne(p)}
                     />
                   </td>
-                  <td>
+                  <td data-label="Person">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       {p.photo_url
                         ? <img
@@ -479,9 +545,9 @@ export default function IdCards() {
                       </div>
                     </div>
                   </td>
-                  <td style={{ color: '#374151', fontSize: 14 }}>{p.detail || '—'}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 13 }}>{p.card_number || '—'}</td>
-                  <td>
+                  <td data-label={type === 'student' ? 'Class' : 'Position'} style={{ color: '#374151', fontSize: 14 }}>{p.detail || '—'}</td>
+                  <td data-label="ID number" style={{ fontFamily: 'monospace', fontSize: 13 }}>{p.card_number || '—'}</td>
+                  <td data-label="Card status">
                     {p.card_status === 'active'
                       ? <span className="badge badge-green">Active</span>
                       : p.card_status === 'revoked'
@@ -489,8 +555,8 @@ export default function IdCards() {
                         : <span className="badge badge-gray">Not issued</span>
                     }
                   </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                  <td data-label="Actions" style={{ textAlign: 'right' }}>
+                    <div className="idcards-action-buttons">
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={() => setPreview(p)}

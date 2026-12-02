@@ -1,12 +1,13 @@
 import { useState, useEffect, useMemo } from 'react'
 import {
   Info, Eye, CheckCircle2, Settings2, FileDown, FileText, AlertTriangle,
-  Save, Lock, Calculator, Wallet, ReceiptText,
+  Save, Lock, Calculator, Wallet, ReceiptText, RotateCcw, X,
 } from 'lucide-react'
 import api from '../../utils/api'
 import toast from 'react-hot-toast'
 import { usePdfPreview } from '../../context/PdfPreviewContext'
 import { usePermissions } from '../../context/PermissionsContext'
+import ConfirmDialog from '../../components/Shared/ConfirmDialog'
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December']
 const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -44,6 +45,9 @@ export default function Payroll() {
   const [savingRates, setSavingRates] = useState(false)
   const [exportingPdf, setExportingPdf] = useState(false)
   const [exportingCsv, setExportingCsv] = useState(false)
+  const [showPaidModal, setShowPaidModal] = useState(false)
+  const [reverseConfirm, setReverseConfirm] = useState(false)
+  const [reversing, setReversing] = useState(false)
 
   const periodLabel = `${MONTH_NAMES[month]} ${year}`
   const periodProcessed = run?.status === 'processed'
@@ -361,6 +365,21 @@ export default function Payroll() {
       toast.success('Bank payment batch marked as paid.')
     } catch (err) {
       toast.error(err.response?.data?.error || 'Unable to update payment batch status.')
+    }
+  }
+
+  const handleReverse = async () => {
+    if (!run || !canManagePayroll) return
+    setReverseConfirm(false)
+    setReversing(true)
+    try {
+      await api.post(`/payroll/${run.id}/reverse`)
+      toast.success('Payroll reversed and unlocked for editing.')
+      loadForPeriod(month, year)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to reverse payroll.')
+    } finally {
+      setReversing(false)
     }
   }
 
@@ -690,10 +709,32 @@ export default function Payroll() {
                     {run.payment_batch_status === 'APPROVED' && canManagePayroll && (
                       <button className="btn btn-secondary btn-sm" onClick={handleMarkPaymentBatchPaid}>Mark payouts paid</button>
                     )}
-                    {run.payment_batch_status && <span className={`badge ${run.payment_batch_status === 'PAID' ? 'badge-green' : 'badge-blue'}`}>Payout batch {run.payment_batch_status}</span>}
+                    {run.payment_batch_status && (
+                      run.payment_batch_status === 'PAID'
+                        ? <button
+                            className="badge badge-green"
+                            onClick={() => setShowPaidModal(true)}
+                            style={{ cursor: 'pointer', border: 'none' }}
+                            title="View payout details"
+                          >
+                            Payout batch PAID ↗
+                          </button>
+                        : <span className={`badge ${run.payment_batch_status === 'APPROVED' ? 'badge-blue' : 'badge-gray'}`}>
+                            Payout batch {run.payment_batch_status}
+                          </span>
+                    )}
                   </>
                 )}
               </>
+            )}
+            {canManagePayroll && periodProcessed && (
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => setReverseConfirm(true)}
+                disabled={reversing}
+              >
+                <RotateCcw size={15}/> {reversing ? 'Reversing…' : 'Reverse payroll'}
+              </button>
             )}
             {canManagePayroll && (
               <button className="btn btn-primary btn-sm" onClick={handleApprove} disabled={!run || items.length === 0 || periodProcessed || variableDirty || loading}>
@@ -783,6 +824,55 @@ export default function Payroll() {
           </>
         )}
       </section>
+
+      {/* Payout batch PAID detail modal */}
+      {showPaidModal && run && (
+        <div
+          className="confirm-dialog-overlay"
+          onClick={() => setShowPaidModal(false)}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', zIndex: 1100,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              background: 'var(--card)', borderRadius: 12, width: '100%', maxWidth: 380,
+              boxShadow: '0 20px 60px rgba(0,0,0,.3)', padding: 24,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)' }}>Payout batch — PAID</div>
+              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setShowPaidModal(false)}><X size={16}/></button>
+            </div>
+            <dl style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 8px', fontSize: 13, margin: 0 }}>
+              <dt style={{ color: 'var(--muted)' }}>Marked paid</dt>
+              <dd style={{ color: 'var(--ink)', fontWeight: 500, margin: 0 }}>
+                {run.payment_batch_paid_at
+                  ? new Date(run.payment_batch_paid_at).toLocaleString('en-ZM', { dateStyle: 'medium', timeStyle: 'short' })
+                  : '—'}
+              </dd>
+              <dt style={{ color: 'var(--muted)' }}>Total net payout</dt>
+              <dd style={{ color: 'var(--ink)', fontWeight: 700, margin: 0 }}>{fmtK(run.payment_batch_total_net_pay)}</dd>
+              <dt style={{ color: 'var(--muted)' }}>Payees</dt>
+              <dd style={{ color: 'var(--ink)', fontWeight: 500, margin: 0 }}>{run.payment_batch_item_count ?? '—'}</dd>
+              <dt style={{ color: 'var(--muted)' }}>Approved by</dt>
+              <dd style={{ color: 'var(--ink)', fontWeight: 500, margin: 0 }}>{run.processed_by_email || '—'}</dd>
+            </dl>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={reverseConfirm}
+        title="Reverse payroll?"
+        message={`This will unlock ${periodLabel} payroll for editing and reverse any loan deductions that were applied during this run.${run?.payment_batch_status === 'PAID' ? ' The payout batch is already marked as paid — reversing will not undo actual bank transfers.' : ''}`}
+        confirmLabel="Yes, reverse"
+        danger
+        onConfirm={handleReverse}
+        onCancel={() => setReverseConfirm(false)}
+      />
     </main>
   )
 }

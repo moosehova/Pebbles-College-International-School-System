@@ -1717,7 +1717,7 @@ router.post('/:id/reverse', requirePermission('payroll.manage'), async (req, res
 
     await client.query(`
       UPDATE payroll_runs
-      SET status='draft', processed_by=NULL, processed_at=NULL, updated_at=NOW()
+      SET status='draft', processed_by=NULL, processed_at=NULL
       WHERE id=$1
     `, [run.id]);
 

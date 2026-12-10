@@ -46,6 +46,10 @@ export default function Payroll() {
   const [exportingPdf, setExportingPdf] = useState(false)
   const [exportingCsv, setExportingCsv] = useState(false)
   const [showPaidModal, setShowPaidModal] = useState(false)
+  const [showNapsaExportModal, setShowNapsaExportModal] = useState(false)
+  const [napsaSummary, setNapsaSummary] = useState(null)
+  const [loadingNapsaSummary, setLoadingNapsaSummary] = useState(false)
+  const [exportingNapsaMode, setExportingNapsaMode] = useState('')
   const [reverseConfirm, setReverseConfirm] = useState(false)
   const [reversing, setReversing] = useState(false)
 
@@ -353,6 +357,35 @@ export default function Payroll() {
     }
   }
 
+  const handleOpenNapsaExport = async () => {
+    if (!run || run.status !== 'processed') return
+    setShowNapsaExportModal(true)
+    setLoadingNapsaSummary(true)
+    try {
+      const response = await api.get(`/payroll/${run.id}/returns/napsa/summary`)
+      setNapsaSummary(response.data)
+    } catch (err) {
+      setShowNapsaExportModal(false)
+      toast.error(err.response?.data?.error || 'Unable to load NAPSA registration counts.')
+    } finally {
+      setLoadingNapsaSummary(false)
+    }
+  }
+
+  const handleNapsaDownload = async mode => {
+    if (!run || run.status !== 'processed' || exportingNapsaMode) return
+    setExportingNapsaMode(mode)
+    try {
+      const response = await api.get(`/payroll/${run.id}/returns/napsa.csv`, { params: { mode }, responseType: 'blob' })
+      const suffix = mode === 'all' ? '-internal-review' : ''
+      downloadBlob(response.data, `napsa-return${suffix}-${year}-${String(month).padStart(2, '0')}.csv`)
+      setShowNapsaExportModal(false)
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Unable to download the NAPSA export.')
+    } finally {
+      setExportingNapsaMode('')
+    }
+  }
   const handleMarkPaymentBatchPaid = async () => {
     if (!run || !canManagePayroll || run.payment_batch_status !== 'APPROVED') return
     try {
@@ -703,7 +736,7 @@ export default function Payroll() {
                       </>
                     )}
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/paye.csv', 'zra-paye-return.csv')}>PAYE</button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/napsa.csv', 'napsa-return.csv')}>NAPSA</button>
+                    <button className="btn btn-ghost btn-sm" onClick={handleOpenNapsaExport}>NAPSA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/nhima.csv', 'nhima-return.csv')}>NHIMA</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => handleDownloadExport('returns/wht.csv', 'zra-wht-schedule.csv')}>WHT</button>
                     {run.payment_batch_status === 'APPROVED' && canManagePayroll && (
@@ -825,6 +858,41 @@ export default function Payroll() {
         )}
       </section>
 
+      {/* NAPSA export options and registration counts */}
+      {showNapsaExportModal && (
+        <div
+          className="confirm-dialog-overlay"
+          onClick={() => !exportingNapsaMode && setShowNapsaExportModal(false)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="napsa-export-title" onClick={event => event.stopPropagation()} style={{ background: 'var(--card)', color: 'var(--ink)', borderRadius: 14, width: '100%', maxWidth: 500, boxShadow: '0 20px 60px rgba(0,0,0,.3)', padding: 24 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, marginBottom: 18 }}>
+              <div><h2 id="napsa-export-title" style={{ margin: 0, fontSize: 18 }}>NAPSA export</h2><p style={{ margin: '5px 0 0', color: 'var(--muted)', fontSize: 13 }}>{periodLabel} · Choose which employees to include</p></div>
+              <button className="btn btn-ghost btn-sm btn-icon" aria-label="Close NAPSA export options" disabled={!!exportingNapsaMode} onClick={() => setShowNapsaExportModal(false)}><X size={16}/></button>
+            </div>
+            {loadingNapsaSummary ? <div className="loading">Checking NAPSA registration numbers…</div> : napsaSummary ? (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, marginBottom: 18 }}>
+                  {[{ label: 'Registered', value: napsaSummary.registered_count }, { label: 'Missing number', value: napsaSummary.missing_number_count }, { label: 'NAPSA eligible', value: napsaSummary.eligible_count }].map(item => (
+                    <div key={item.label} style={{ background: 'var(--surface, rgba(148,163,184,.10))', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 10px' }}><div style={{ color: 'var(--muted)', fontSize: 11, lineHeight: 1.3 }}>{item.label}</div><div style={{ fontSize: 22, fontWeight: 750, marginTop: 5 }}>{item.value ?? 0}</div></div>
+                  ))}
+                </div>
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <button className="btn btn-primary" style={{ justifyContent: 'space-between', minHeight: 54, textAlign: 'left' }} disabled={!!exportingNapsaMode || Number(napsaSummary.registered_count) === 0} onClick={() => handleNapsaDownload('registered')}>
+                    <span><strong style={{ display: 'block' }}>Registered employees only</strong><small style={{ display: 'block', opacity: .8, fontWeight: 400 }}>Official NAPSA submission · {napsaSummary.registered_count ?? 0} employees</small></span>
+                    <span>{exportingNapsaMode === 'registered' ? 'Preparing…' : 'Download CSV'}</span>
+                  </button>
+                  <button className="btn btn-secondary" style={{ justifyContent: 'space-between', minHeight: 54, textAlign: 'left' }} disabled={!!exportingNapsaMode || Number(napsaSummary.eligible_count) === 0} onClick={() => handleNapsaDownload('all')}>
+                    <span><strong style={{ display: 'block' }}>All NAPSA-eligible employees</strong><small style={{ display: 'block', opacity: .8, fontWeight: 400 }}>Internal Review Only · includes missing registration numbers</small></span>
+                    <span>{exportingNapsaMode === 'all' ? 'Preparing…' : 'Download CSV'}</span>
+                  </button>
+                </div>
+                {Number(napsaSummary.missing_number_count) > 0 && <p style={{ margin: '14px 0 0', color: 'var(--muted)', fontSize: 12 }}>{napsaSummary.missing_number_count} eligible employee(s) have no NAPSA number recorded. The official submission export excludes them.</p>}
+              </>
+            ) : <div className="alert alert-warn">NAPSA registration counts are unavailable. Close this window and try again.</div>}
+          </section>
+        </div>
+      )}
       {/* Payout batch PAID detail modal */}
       {showPaidModal && run && (
         <div

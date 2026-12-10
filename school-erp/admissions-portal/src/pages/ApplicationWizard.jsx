@@ -49,15 +49,32 @@ export default function ApplicationWizard() {
 
   useEffect(() => {
     let active = true
-    api.get('/admissions/my/classes').then(({ data }) => {
+    setSchoolClasses([])
+    setClassesError('')
+
+    if (!form.academic_year_target) {
+      setClassesLoading(false)
+      return () => { active = false }
+    }
+
+    setClassesLoading(true)
+    api.get('/admissions/my/classes', {
+      params: { academic_year: form.academic_year_target },
+    }).then(({ data }) => {
       if (!active) return
       const available = (Array.isArray(data) ? data : []).filter(item => item && item.id && item.name)
       setSchoolClasses(available)
-      if (!available.length) setClassesError('The school has not published any classes for selection yet. Please contact admissions.')
-    }).catch(() => { if (active) setClassesError('We could not load the school class list. Please refresh and try again.') })
-      .finally(() => { if (active) setClassesLoading(false) })
+      if (!available.length) {
+        setClassesError(`No classes are currently available for ${form.academic_year_target}. Please contact admissions.`)
+      }
+    }).catch(() => {
+      if (active) setClassesError('We could not load classes for this academic year. Please refresh and try again.')
+    }).finally(() => {
+      if (active) setClassesLoading(false)
+    })
+
     return () => { active = false }
-  }, [])
+  }, [form.academic_year_target])
 
   useEffect(() => {
     if (!id) {
@@ -82,8 +99,16 @@ export default function ApplicationWizard() {
   }, [id, user, navigate])
 
   function change(field, value) {
-    setForm(prev => ({ ...prev, [field]: value }))
-    setFieldErrors(prev => ({ ...prev, [field]: '' }))
+    setForm(prev => ({
+      ...prev,
+      [field]: value,
+      ...(field === 'academic_year_target' ? { grade_applied: '' } : {}),
+    }))
+    setFieldErrors(prev => ({
+      ...prev,
+      [field]: '',
+      ...(field === 'academic_year_target' ? { grade_applied: '' } : {}),
+    }))
     setError('')
   }
 
@@ -160,8 +185,8 @@ export default function ApplicationWizard() {
 
         <h3 className="doc-upload-title">Enquiry details</h3>
         <div className="form-row">
-          <Field label="Class interested in" required hint="Choose from classes currently recorded by the school."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={classesLoading || schoolClasses.length === 0}><option value="">{classesLoading ? 'Loading school classes…' : 'Select a class'}</option>{schoolClasses.map(item => <option key={item.id} value={item.name}>{item.grade_name ? item.grade_name + ' · ' : ''}{item.name}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
           <Field label="Intended academic year" required><select className="form-control" value={form.academic_year_target} onChange={e => change('academic_year_target',e.target.value)}><option value="">Select…</option>{YEAR_OPTIONS.map(y => <option key={y}>{y}</option>)}</select>{fieldErrors.academic_year_target && <span className="form-error">{fieldErrors.academic_year_target}</span>}</Field>
+          <Field label="Class interested in" required hint="Classes are filtered by the intended academic year."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={!form.academic_year_target || classesLoading || schoolClasses.length === 0}><option value="">{!form.academic_year_target ? 'Select an academic year first' : classesLoading ? 'Loading classes…' : 'Select a class'}</option>{schoolClasses.map(item => <option key={item.id} value={item.name}>{item.grade_name ? item.grade_name + ' · ' : ''}{item.name}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
         </div>
 
         <h3 className="doc-upload-title">Parent / guardian contact</h3>

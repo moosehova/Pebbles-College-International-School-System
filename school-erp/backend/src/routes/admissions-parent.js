@@ -113,6 +113,11 @@ async function logStorageOrphan({ school_id, admission_id, storage_path, origina
 // This route is already protected by the authenticated-parent middleware above.
 // Keep the query school-scoped and expose only the fields needed by the parent form.
 router.get('/classes', async (req, res) => {
+  const academicYear = String(req.query.academic_year || '').trim();
+  if (!/^\\d{4}$/.test(academicYear)) {
+    return res.status(400).json({ error: 'A valid intended academic year is required.' });
+  }
+
   try {
     const result = await pool.query(
       `SELECT
@@ -126,13 +131,14 @@ router.get('/classes', async (req, res) => {
        JOIN grade_levels gl
          ON gl.id = c.grade_level_id
         AND gl.school_id = c.school_id
-       LEFT JOIN academic_years ay
+       JOIN academic_years ay
          ON ay.id = c.academic_year_id
         AND ay.school_id = c.school_id
        WHERE c.school_id = $1
-         AND (c.academic_year_id IS NULL OR ay.status IN ('active', 'planned'))
-       ORDER BY gl.sort_order, ay.start_date DESC NULLS LAST, c.name`,
-      [req.user.school_id]
+         AND ay.name::text = $2
+         AND ay.status IN ('active', 'planned')
+       ORDER BY gl.sort_order, c.name`,
+      [req.user.school_id, academicYear]
     );
 
     res.set('Cache-Control', 'private, max-age=60');

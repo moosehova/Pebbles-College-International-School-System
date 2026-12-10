@@ -2514,11 +2514,15 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
           const number = Number(value || 0);
           return Number.isFinite(number) ? String(Number(number.toFixed(2))) : '';
         };
+        const csvCell = value => {
+          const text = String(value == null ? '' : value);
+          return /[",\\r\\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        };
         return [
           '6600942', row.year, row.month, row.ssn_number, row.nrc_number,
           row.last_name, row.first_name, '', napsaDate, plainNumber(row.gross_salary),
           plainNumber(row.napsa_employee), plainNumber(row.napsa_employer),
-        ].map(esc).join(',');
+        ].map(csvCell).join(',');
       }
       let remittanceDue = '';
       if (kind === 'wht' && row.wht_tax_point_date) {

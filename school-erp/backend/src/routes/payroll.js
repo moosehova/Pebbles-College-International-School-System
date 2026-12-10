@@ -2479,6 +2479,24 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
   const definition = definitions[kind];
   if (!definition) return res.status(404).json({ error: 'Unknown statutory return type. Use paye, napsa, nhima or wht.' });
 
+// NAPSA export counts for the approved payroll run.
+router.get('/:id/returns/napsa/summary', requirePermission('payroll.view'), async (req, res) => {
+  try {
+    const runRes = await pool.query("SELECT id FROM payroll_runs WHERE id=$1 AND school_id=$2 AND status='processed'", [req.params.id, req.user.school_id]);
+    if (!runRes.rows[0]) return res.status(409).json({ error: 'NAPSA export is available only after the payroll run is approved.' });
+    const counts = await pool.query(`
+      SELECT COUNT(*)::INTEGER AS eligible_count,
+             COUNT(*) FILTER (WHERE NULLIF(BTRIM(s.ssn_number), '') IS NOT NULL)::INTEGER AS registered_count,
+             COUNT(*) FILTER (WHERE NULLIF(BTRIM(s.ssn_number), '') IS NULL)::INTEGER AS missing_number_count
+      FROM payroll_items pi JOIN staff s ON s.id=pi.staff_id
+      WHERE pi.payroll_run_id=$1 AND pi.napsa_enabled=TRUE
+    `, [req.params.id]);
+    res.json(counts.rows[0] || { eligible_count: 0, registered_count: 0, missing_number_count: 0 });
+  } catch (err) {
+    console.error('[payroll NAPSA export summary]', err.message);
+    res.status(500).json({ error: 'Unable to load NAPSA export counts.' });
+  }
+});
   try {
     const runRes = await pool.query(
       "SELECT * FROM payroll_runs WHERE id=$1 AND school_id=$2 AND status='processed'",
@@ -2490,11 +2508,12 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
     const result = await pool.query(`
       SELECT pi.*, s.first_name, s.last_name, s.staff_number,
              s.nrc_number, s.ssn_number, s.nhima_number, s.tpin,
+             s.date_of_birth,
              CONCAT_WS(' ',s.first_name,s.last_name) AS payee_name,
              $2::INTEGER AS month, $3::INTEGER AS year
       FROM payroll_items pi
       JOIN staff s ON s.id=pi.staff_id
-      WHERE pi.payroll_run_id=$1 AND ${definition.predicate}
+      WHERE pi.payroll_run_id=$1 AND ${kind === 'napsa' ? (String(req.query.mode || 'registered').toLowerCase() === 'all' ? 'pi.napsa_enabled=TRUE' : "pi.napsa_enabled=TRUE AND NULLIF(BTRIM(s.ssn_number), '') IS NOT NULL") : definition.predicate}
       ORDER BY s.last_name,s.first_name
     `, [run.id, run.month, run.year]);
 
@@ -2503,6 +2522,26 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
       ? Number(value).toFixed(2)
       : (value ?? '');
     const rows = result.rows.map(row => {
+      if (kind === 'napsa') {
+        // NAPSA upload template: 12 fields, no header row.
+        const dob = row.date_of_birth
+          ? new Date(row.date_of_birth).toISOString().slice(0, 10).split('-').map(Number)
+          : null;
+        const napsaDate = dob ? `${dob[2]}/${dob[1]}/${dob[0]}` : '';
+        const plainNumber = value => {
+          const number = Number(value || 0);
+          return Number.isFinite(number) ? String(Number(number.toFixed(2))) : '';
+        };
+        const csvCell = value => {
+          const text = String(value == null ? '' : value);
+          return /[",\\r\\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        };
+        return [
+          '6600942', row.year, row.month, row.ssn_number, row.nrc_number,
+          row.last_name, row.first_name, '', napsaDate, plainNumber(row.gross_salary),
+          plainNumber(row.napsa_employee), plainNumber(row.napsa_employer),
+        ].map(csvCell).join(',');
+      }
       let remittanceDue = '';
       if (kind === 'wht' && row.wht_tax_point_date) {
         const taxPoint = new Date(`${asIsoDateOnly(row.wht_tax_point_date)}T00:00:00.000Z`);
@@ -2514,10 +2553,12 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
       const enriched = { ...row, remittance_due: remittanceDue };
       return definition.values(enriched).map(value => esc(fmt(value))).join(',');
     });
-    const csv = [definition.headers.map(esc).join(','), ...rows].join('\r\n');
+    const csv = (kind === 'napsa' ? rows : [definition.headers.map(esc).join(','), ...rows]).join('\r\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${definition.filename}-${run.year}-${String(run.month).padStart(2,'0')}.csv"`);
-    res.send('\uFEFF' + csv);
+    const napsaMode = String(req.query.mode || 'registered').toLowerCase();
+    const exportSuffix = kind === 'napsa' && napsaMode === 'all' ? '-internal-review' : '';
+    res.setHeader('Content-Disposition', `attachment; filename="${definition.filename}${exportSuffix}-${run.year}-${String(run.month).padStart(2,'0')}.csv`);
+    res.send(kind === 'napsa' ? csv : '\uFEFF' + csv);
   } catch (err) {
     console.error(`[payroll ${kind} statutory return]`, err.message);
     res.status(500).json({ error: 'Unable to generate the statutory return.' });

@@ -534,11 +534,28 @@ describe('dated staff contract classifications and mixed payment batch', () => {
     expect(paye.text).toContain('111111/11/1');
     expect(paye.text).not.toContain(contractorNumber);
 
+    const napsaSummary = await agent.get(`/api/payroll/${payrollRunId}/returns/napsa/summary`);
+    expect(napsaSummary.status).toBe(200);
+    expect(napsaSummary.body).toMatchObject({ eligible_count: 2, registered_count: 1, missing_number_count: 1 });
+
     const napsa = await agent.get(`/api/payroll/${payrollRunId}/returns/napsa.csv`);
     expect(napsa.status).toBe(200);
-    expect(napsa.text).toContain(employeeNumber);
+    expect(napsa.text.charCodeAt(0)).not.toBe(0xFEFF);
+    expect(napsa.text).toContain('6600942');
     expect(napsa.text).toContain('NAPSA-EMP-TEST');
+    expect(napsa.text).not.toContain(employeeNumber);
     expect(napsa.text).not.toContain(contractorNumber);
+    const napsaRows = napsa.text.trim().split(/\r?\n/);
+    expect(napsaRows).toHaveLength(1);
+    expect(napsaRows[0].split(',')).toHaveLength(12);
+
+    const napsaInternal = await agent.get(`/api/payroll/${payrollRunId}/returns/napsa.csv?mode=all`);
+    expect(napsaInternal.status).toBe(200);
+    expect(napsaInternal.text).toContain('Payee');
+    expect(napsaInternal.text).toContain('Mobile');
+    expect(napsaInternal.text).toContain('NAPSA-EMP-TEST');
+    expect(napsaInternal.text).not.toContain(contractorNumber);
+    expect(napsaInternal.text.trim().split(/\r?\n/)).toHaveLength(2);
 
     const nhima = await agent.get(`/api/payroll/${payrollRunId}/returns/nhima.csv`);
     expect(nhima.status).toBe(200);

@@ -199,9 +199,13 @@ export default function ApplicationWizard() {
               const rankB = getSectionRank(b.grade_name)
               if (rankA !== rankB) return rankA - rankB
 
+              const wordNumbers = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }
               const getGradeNumber = value => {
-                const match = String(value || '').match(/\((\d+)\)/) || String(value || '').match(/\b(\d+)\b/)
-                return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
+                const text = String(value || '').toLowerCase()
+                const digit = text.match(/\\((\\d+)\\)/) || text.match(/\\b(\\d+)\\b/)
+                if (digit) return Number(digit[1])
+                const word = text.match(/\\b(one|two|three|four|five|six|seven|eight|nine|ten)\\b/)
+                return word ? wordNumbers[word[1]] : Number.MAX_SAFE_INTEGER
               }
               const numberDifference = getGradeNumber(a.name) - getGradeNumber(b.name)
               if (numberDifference !== 0) return numberDifference

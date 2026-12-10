@@ -1,0 +1,31 @@
+# Netlify config for the Pebbles ERP frontend (React 18 + Vite) only.
+# The site's base directory is school-erp/frontend, so paths here are relative
+# to this folder. Only the built `dist` folder is published — source files,
+# android/, and tests/ are never served.
+
+[build]
+  # Install from package-lock.json (including devDependencies such as vite)
+  # before building, so the build works even when deps are not preinstalled.
+  command = "npm ci --include=dev && npm run build"
+  publish = "dist"
+
+# Proxy API and uploaded media to the existing backend so the web build can keep
+# using same-origin relative URLs (/api, /uploads), mirroring vercel.json.
+[[redirects]]
+  from = "/api/*"
+  to = "https://api.pebbleseducation.com.au/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/uploads/*"
+  to = "https://api.pebbleseducation.com.au/uploads/:splat"
+  status = 200
+  force = true
+
+# SPA fallback for client-side routes (react-router). Not forced, so real files
+# in dist (assets, version.json, manifest, icons) are still served directly.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

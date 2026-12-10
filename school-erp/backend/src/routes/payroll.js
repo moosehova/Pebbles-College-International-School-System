@@ -2146,7 +2146,7 @@ router.get('/:id/eft.csv', requirePermission('payroll.manage'), async (req, res)
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="commercial-bank-eft-${batch.year}-${String(batch.month).padStart(2,'0')}.csv"`);
-    res.send(kind === 'napsa' ? csv : '\uFEFF' + csv);
+    res.send('\uFEFF' + csv);
   } catch (err) {
     console.error('[payroll EFT export]', err.message);
     res.status(500).json({ error: 'Unable to generate the approved bank EFT file.' });

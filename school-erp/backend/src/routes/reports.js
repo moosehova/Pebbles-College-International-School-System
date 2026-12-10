@@ -265,7 +265,7 @@ router.get('/fees', async (req, res) => {
                si.amount_due invoice_due,
                si.amount_paid invoice_paid,
                COALESCE(NULLIF(BTRIM(fii.description), ''), si.fee_type, 'Other') category,
-               LOWER(REGEXP_REPLACE(BTRIM(COALESCE(NULLIF(fii.description, ''), si.fee_type, 'Other')), '\\s+', ' ', 'g')) category_key,
+               LOWER(REGEXP_REPLACE(BTRIM(COALESCE(NULLIF(fii.description, ''), si.fee_type, 'Other')), '[[:space:]]+', ' ', 'g')) category_key,
                CASE WHEN fii.id IS NULL THEN si.amount_due ELSE fii.amount END line_due
         FROM scoped_invoices si
         LEFT JOIN fee_invoice_items fii ON fii.invoice_id = si.id

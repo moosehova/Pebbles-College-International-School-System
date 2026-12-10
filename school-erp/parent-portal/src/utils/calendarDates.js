@@ -10,7 +10,7 @@ export function parseCalendarDate(value) {
   }
 
   const text = String(value).trim()
-  const match = text.match(/^(\\d{4})-(\\d{2})-(\\d{2})/)
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/)
   if (match) {
     const year = Number(match[1])
     const month = Number(match[2])

@@ -109,36 +109,37 @@ async function logStorageOrphan({ school_id, admission_id, storage_path, origina
 }
 
 
-// GET /api/admissions/my/classes — server-side proxy to the school's
-// read-only catalogue. The shared key is never sent to the parent browser.
+// GET /api/admissions/my/classes — read the school's existing class records.
+// This route is already protected by the authenticated-parent middleware above.
+// Keep the query school-scoped and expose only the fields needed by the parent form.
 router.get('/classes', async (req, res) => {
-  const base = (process.env.SCHOOL_CATALOG_API_URL || '').trim().replace(/\/$/, '');
-  const key = process.env.SCHOOL_CATALOG_API_KEY || '';
-  if (!base || !key) {
-    return res.status(503).json({ error: 'School class catalogue is not configured yet.' });
-  }
-  let target;
-  try { target = new URL(base); } catch { return res.status(503).json({ error: 'School class catalogue URL is invalid.' }); }
-  if (target.protocol !== 'https:') {
-    return res.status(503).json({ error: 'School class catalogue must use HTTPS.' });
-  }
   try {
-    const response = await fetch(`${base}/api/public/admissions-classes`, {
-      method: 'GET',
-      headers: { 'x-admissions-catalog-key': key, 'x-vercel-protection-bypass': process.env.SCHOOL_CATALOG_VERCEL_BYPASS_SECRET || '', accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) {
-      console.error('[admissions class catalogue] upstream status:', response.status);
-      return res.status(response.status === 401 ? 503 : 502).json({ error: 'School class catalogue is temporarily unavailable.' });
-    }
-    const rows = await response.json();
-    if (!Array.isArray(rows)) return res.status(502).json({ error: 'School class catalogue returned an invalid response.' });
-    res.set('Cache-Control', 'private, max-age=300');
-    res.json(rows);
+    const result = await pool.query(
+      `SELECT
+         c.id,
+         c.name,
+         gl.name AS grade_name,
+         ay.name AS academic_year_name,
+         ay.status AS academic_year_status,
+         c.academic_year_id
+       FROM classes c
+       JOIN grade_levels gl
+         ON gl.id = c.grade_level_id
+        AND gl.school_id = c.school_id
+       LEFT JOIN academic_years ay
+         ON ay.id = c.academic_year_id
+        AND ay.school_id = c.school_id
+       WHERE c.school_id = $1
+         AND (c.academic_year_id IS NULL OR ay.status IN ('active', 'planned'))
+       ORDER BY gl.sort_order, ay.start_date DESC NULLS LAST, c.name`,
+      [req.user.school_id]
+    );
+
+    res.set('Cache-Control', 'private, max-age=60');
+    return res.json(result.rows);
   } catch (err) {
-    console.error('[admissions class catalogue proxy]', err.message);
-    res.status(502).json({ error: 'Could not reach the school class catalogue. Please try again shortly.' });
+    console.error('[admissions parent classes]', err.message);
+    return res.status(500).json({ error: 'Could not load the school class list.' });
   }
 });
 

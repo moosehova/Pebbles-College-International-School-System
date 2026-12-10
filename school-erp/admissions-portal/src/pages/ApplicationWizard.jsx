@@ -187,11 +187,16 @@ export default function ApplicationWizard() {
         <div className="form-row">
           <Field label="Intended academic year" required><select className="form-control" value={form.academic_year_target} onChange={e => change('academic_year_target',e.target.value)}><option value="">Select…</option>{YEAR_OPTIONS.map(y => <option key={y}>{y}</option>)}</select>{fieldErrors.academic_year_target && <span className="form-error">{fieldErrors.academic_year_target}</span>}</Field>
           <Field label="Class interested in" required hint="Classes are filtered by the intended academic year."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={!form.academic_year_target || classesLoading || schoolClasses.length === 0}><option value="">{!form.academic_year_target ? 'Select an academic year first' : classesLoading ? 'Loading classes…' : 'Select a class'}</option>{[...schoolClasses].sort((a, b) => {
-              const sectionOrder = ['early learning centre', 'lower section', 'lower primary', 'upper primary']
-              const sectionA = sectionOrder.indexOf(String(a.grade_name || '').trim().toLowerCase())
-              const sectionB = sectionOrder.indexOf(String(b.grade_name || '').trim().toLowerCase())
-              const rankA = sectionA === -1 ? sectionOrder.length : sectionA
-              const rankB = sectionB === -1 ? sectionOrder.length : sectionB
+              const getSectionRank = value => {
+                const section = String(value || '').trim().toLowerCase().replace(/\\s+/g, ' ')
+                if (section.includes('early learning') || section.includes('pre - prep') || section.includes('pre-prep')) return 0
+                if (section.includes('lower section')) return 1
+                if (section.includes('lower primary')) return 2
+                if (section.includes('upper primary')) return 3
+                return 4
+              }
+              const rankA = getSectionRank(a.grade_name)
+              const rankB = getSectionRank(b.grade_name)
               if (rankA !== rankB) return rankA - rankB
 
               const getGradeNumber = value => {

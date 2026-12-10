@@ -2443,6 +2443,25 @@ router.get('/:id/disbursement.pdf', requirePermission('payroll.manage'), async (
 
 // Employee statutory return exports. These intentionally use the saved
 // contract eligibility flags, not job titles or the broad mixed EFT batch.
+// NAPSA export counts for the approved payroll run.
+router.get('/:id/returns/napsa/summary', requirePermission('payroll.view'), async (req, res) => {
+  try {
+    const runRes = await pool.query("SELECT id FROM payroll_runs WHERE id=$1 AND school_id=$2 AND status='processed'", [req.params.id, req.user.school_id]);
+    if (!runRes.rows[0]) return res.status(409).json({ error: 'NAPSA export is available only after the payroll run is approved.' });
+    const counts = await pool.query(`
+      SELECT COUNT(*)::INTEGER AS eligible_count,
+             COUNT(*) FILTER (WHERE NULLIF(BTRIM(s.ssn_number), '') IS NOT NULL)::INTEGER AS registered_count,
+             COUNT(*) FILTER (WHERE NULLIF(BTRIM(s.ssn_number), '') IS NULL)::INTEGER AS missing_number_count
+      FROM payroll_items pi JOIN staff s ON s.id=pi.staff_id
+      WHERE pi.payroll_run_id=$1 AND pi.napsa_enabled=TRUE
+    `, [req.params.id]);
+    res.json(counts.rows[0] || { eligible_count: 0, registered_count: 0, missing_number_count: 0 });
+  } catch (err) {
+    console.error('[payroll NAPSA export summary]', err.message);
+    res.status(500).json({ error: 'Unable to load NAPSA export counts.' });
+  }
+});
+
 router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (req, res) => {
   const kind = String(req.params.kind || '').toLowerCase();
   const definitions = {
@@ -2479,24 +2498,7 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
   const definition = definitions[kind];
   if (!definition) return res.status(404).json({ error: 'Unknown statutory return type. Use paye, napsa, nhima or wht.' });
 
-// NAPSA export counts for the approved payroll run.
-router.get('/:id/returns/napsa/summary', requirePermission('payroll.view'), async (req, res) => {
-  try {
-    const runRes = await pool.query("SELECT id FROM payroll_runs WHERE id=$1 AND school_id=$2 AND status='processed'", [req.params.id, req.user.school_id]);
-    if (!runRes.rows[0]) return res.status(409).json({ error: 'NAPSA export is available only after the payroll run is approved.' });
-    const counts = await pool.query(`
-      SELECT COUNT(*)::INTEGER AS eligible_count,
-             COUNT(*) FILTER (WHERE NULLIF(BTRIM(s.ssn_number), '') IS NOT NULL)::INTEGER AS registered_count,
-             COUNT(*) FILTER (WHERE NULLIF(BTRIM(s.ssn_number), '') IS NULL)::INTEGER AS missing_number_count
-      FROM payroll_items pi JOIN staff s ON s.id=pi.staff_id
-      WHERE pi.payroll_run_id=$1 AND pi.napsa_enabled=TRUE
-    `, [req.params.id]);
-    res.json(counts.rows[0] || { eligible_count: 0, registered_count: 0, missing_number_count: 0 });
-  } catch (err) {
-    console.error('[payroll NAPSA export summary]', err.message);
-    res.status(500).json({ error: 'Unable to load NAPSA export counts.' });
-  }
-});
+
   try {
     const runRes = await pool.query(
       "SELECT * FROM payroll_runs WHERE id=$1 AND school_id=$2 AND status='processed'",

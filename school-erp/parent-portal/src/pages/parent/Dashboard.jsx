@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import api from '../../utils/api'
+import { parseCalendarDate } from '../../utils/calendarDates'
 import { Users, CreditCard, Bell, Bus, BookOpen, Clock, ChevronRight, CalendarDays } from 'lucide-react'
 
 function greeting() {
@@ -178,10 +179,10 @@ export default function ParentDashboard() {
             }}>
               <div style={{ width: 38, height: 38, borderRadius: 10, background: '#EDE9FE', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 700, color: '#7C3AED', lineHeight: 1 }}>
-                  {new Date(ev.event_date + 'T00:00:00').getDate()}
+                  {parseCalendarDate(ev.event_date)?.getDate() ?? '—'}
                 </div>
                 <div style={{ fontSize: 9, color: '#7C3AED', textTransform: 'uppercase', letterSpacing: '.05em' }}>
-                  {new Date(ev.event_date + 'T00:00:00').toLocaleString('default', { month: 'short' })}
+                  {parseCalendarDate(ev.event_date)?.toLocaleString('en-AU', { month: 'short' }) || 'Date TBC'}
                 </div>
               </div>
               <div style={{ flex: 1 }}>

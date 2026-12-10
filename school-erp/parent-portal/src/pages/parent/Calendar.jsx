@@ -102,7 +102,20 @@ export default function ParentCalendar() {
 
   // Merge school events with Zambian public holidays
   const holidays = zambianHolidays(year)
-  const allEvents = [...events, ...holidays].sort((a, b) => (calendarDateKey(a.event_date) || '').localeCompare(calendarDateKey(b.event_date) || ''))
+  // Prefer the school database event when it matches a locally generated public holiday.
+  // This keeps school-managed metadata while preventing duplicate entries in the calendar.
+  const eventKey = (event) => {
+    const date = calendarDateKey(event.event_date)
+    const title = String(event.title || '').trim().toLocaleLowerCase().split(' ').filter(Boolean).join(' ')
+    return date && title ? `${date}|${title}` : null
+  }
+  const uniqueEvents = new Map()
+  ;[...holidays, ...events].forEach(event => {
+    const key = eventKey(event)
+    if (!key) return
+    uniqueEvents.set(key, event)
+  })
+  const allEvents = [...uniqueEvents.values()].sort((a, b) => (calendarDateKey(a.event_date) || '').localeCompare(calendarDateKey(b.event_date) || ''))
 
   // Map date string → events[]
   const byDate = {}

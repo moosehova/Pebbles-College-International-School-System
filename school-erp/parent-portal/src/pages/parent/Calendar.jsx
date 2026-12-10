@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import api from '../../utils/api'
+import { parseCalendarDate, calendarDateKey } from '../../utils/calendarDates'
 import { ChevronLeft, ChevronRight, Calendar as CalIcon } from 'lucide-react'
 
 function easterDate(year) {
@@ -101,18 +102,19 @@ export default function ParentCalendar() {
 
   // Merge school events with Zambian public holidays
   const holidays = zambianHolidays(year)
-  const allEvents = [...events, ...holidays].sort((a, b) => a.event_date.localeCompare(b.event_date))
+  const allEvents = [...events, ...holidays].sort((a, b) => (calendarDateKey(a.event_date) || '').localeCompare(calendarDateKey(b.event_date) || ''))
 
   // Map date string → events[]
   const byDate = {}
   allEvents.forEach(e => {
-    const d = e.event_date.slice(0, 10)
+    const d = calendarDateKey(e.event_date)
+    if (!d) return
     if (!byDate[d]) byDate[d] = []
     byDate[d].push(e)
   })
 
   const selectedEvents = selected ? (byDate[selected] || []) : []
-  const upcomingEvents = allEvents.filter(e => e.event_date.slice(0, 10) >= today).slice(0, 10)
+  const upcomingEvents = allEvents.filter(e => { const date = calendarDateKey(e.event_date); return date && date >= today }).slice(0, 10)
 
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']
@@ -179,7 +181,7 @@ export default function ParentCalendar() {
         {selected && (
           <div style={{ borderTop: '1px solid var(--border)', padding: '12px 16px' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '.05em' }}>
-              {new Date(selected + 'T00:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {parseCalendarDate(selected)?.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }) || 'Selected date'}
             </div>
             {selectedEvents.length === 0 ? (
               <p style={{ fontSize: 13, color: 'var(--muted)' }}>No events this day.</p>
@@ -211,7 +213,7 @@ export default function ParentCalendar() {
             <div>
               {upcomingEvents.map((ev, i) => {
                 const c = getColor(ev.type)
-                const dateLabel = new Date(ev.event_date + 'T00:00:00').toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })
+                const dateLabel = parseCalendarDate(ev.event_date)?.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }) || 'Date TBC'
                 return (
                   <div key={ev.id} style={{
                     display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',

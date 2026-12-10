@@ -257,191 +257,209 @@ function FeesTab({ meta }) {
   const [section, setSection] = useState('collections')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
   const activePreset = PRESETS.find(p => p.label === preset) || PRESETS[0]
   const from = preset === 'Custom' ? customFrom : (activePreset.from?.() || customFrom)
-  const to   = preset === 'Custom' ? customTo   : (activePreset.to?.()   || customTo)
+  const to = preset === 'Custom' ? customTo : (activePreset.to?.() || customTo)
 
   const load = useCallback(() => {
+    if (!from || !to || from > to) {
+      setError('Choose a valid date range. The start date must be before the end date.')
+      return
+    }
     setLoading(true)
+    setError('')
     const params = new URLSearchParams({ from, to, ...(gradeFilter ? { grade_level_id: gradeFilter } : {}) }).toString()
-    api.get(`/reports/fees?${params}`).then(r => setData(r.data)).catch(() => {}).finally(() => setLoading(false))
+    api.get(`/reports/fees?${params}`)
+      .then(r => setData(r.data))
+      .catch(() => setError('We could not load the fees report. Please try again.'))
+      .finally(() => setLoading(false))
   }, [from, to, gradeFilter])
 
   useEffect(() => { load() }, [load])
 
   const s = data?.summary || {}
+  const billedTotal = parseFloat(s.billed_total) || 0
+  const collectedTotal = parseFloat(s.collected_total) || 0
   const collectedPeriod = parseFloat(s.collected_period) || 0
   const outstandingTotal = parseFloat(s.outstanding_total) || 0
   const studentsPaid = parseInt(s.students_paid) || 0
   const studentsOwing = parseInt(s.students_owing) || 0
-
-  const byGradeTotals = (data?.byGrade || []).reduce((acc, r) => {
-    acc.billed += parseFloat(r.billed) || 0
-    acc.collected += parseFloat(r.collected) || 0
-    return acc
-  }, { billed: 0, collected: 0 })
+  const collectionRate = billedTotal > 0 ? Math.round(collectedTotal / billedTotal * 100) : 0
+  const periodLabel = `${fmtDate(from)} – ${fmtDate(to)}`
 
   const sectionTabs = [
     { id: 'collections', label: 'Collections' },
     { id: 'outstanding', label: `Outstanding (${studentsOwing})` },
-    { id: 'activity',    label: 'Payment Activity' },
+    { id: 'activity', label: 'Payment Activity' },
   ]
+
+  const exportRows = (filename, headers, rows) => exportCsv(filename, headers, rows)
 
   return (
     <div>
-      {/* Date presets */}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
-        {PRESETS.map(p => (
-          <button key={p.label} onClick={() => setPreset(p.label)} style={{
-            padding: '4px 12px', fontSize: 12, borderRadius: 20, border: '1px solid var(--border)',
-            background: preset === p.label ? 'var(--primary)' : 'transparent',
-            color: preset === p.label ? '#fff' : 'var(--ink)',
-            cursor: 'pointer', fontWeight: preset === p.label ? 600 : 400,
-          }}>{p.label}</button>
-        ))}
-        {preset === 'Custom' && (
-          <>
-            <input type="date" className="form-input" value={customFrom} onChange={e => setCustomFrom(e.target.value)} style={{ maxWidth: 150, fontSize: 12 }} />
-            <span style={{ fontSize: 12, color: 'var(--muted)' }}>to</span>
-            <input type="date" className="form-input" value={customTo} onChange={e => setCustomTo(e.target.value)} style={{ maxWidth: 150, fontSize: 12 }} />
-          </>
-        )}
-        <div style={{ marginLeft: 'auto' }}>
+      <div className="card" style={{ padding: 14, marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 3 }}>Reporting period</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>The date range applies to payments received. Outstanding balances and lifetime totals are shown separately.</div>
+          </div>
           <FilterGroup label="Year Group">
-            <select className="form-input" value={gradeFilter} onChange={e => setGradeFilter(e.target.value)} style={{ fontSize: 12 }}>
+            <select className="form-input" value={gradeFilter} onChange={e => setGradeFilter(e.target.value)} style={{ minWidth: 170 }}>
               <option value="">All years</option>
               {meta.grades.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
           </FilterGroup>
         </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12, alignItems: 'center' }}>
+          {PRESETS.map(p => (
+            <button key={p.label} onClick={() => setPreset(p.label)} style={{
+              padding: '6px 12px', fontSize: 12, borderRadius: 20, border: '1px solid var(--border)',
+              background: preset === p.label ? 'var(--primary)' : 'transparent',
+              color: preset === p.label ? '#fff' : 'var(--ink)',
+              cursor: 'pointer', fontWeight: preset === p.label ? 600 : 400,
+            }}>{p.label}</button>
+          ))}
+          {preset === 'Custom' && (
+            <>
+              <input aria-label="From date" type="date" className="form-input" value={customFrom} onChange={e => setCustomFrom(e.target.value)} style={{ maxWidth: 150, fontSize: 12 }} />
+              <span style={{ fontSize: 12, color: 'var(--muted)' }}>to</span>
+              <input aria-label="To date" type="date" className="form-input" value={customTo} onChange={e => setCustomTo(e.target.value)} style={{ maxWidth: 150, fontSize: 12 }} />
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Summary cards */}
-      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', marginBottom: 20 }}>
-        <StatCard label={`Collected (${preset})`} value={fmtK(collectedPeriod)} accent="#059669" icon={TrendingUp} />
-        <StatCard label="Total Outstanding" value={fmtK(outstandingTotal)} accent="#DC2626" icon={TrendingDown} />
-        <StatCard label="Students Paid" value={fmt(studentsPaid)} sub="fully settled" accent="#1C4ED8" icon={Users} />
-        <StatCard label="Students Owing" value={fmt(studentsOwing)} sub="have balance" accent="#D97706" icon={Users} />
-        <StatCard label="Collection Rate" value={byGradeTotals.billed > 0 ? pct(Math.round(byGradeTotals.collected / byGradeTotals.billed * 100)) : '—'} sub="all time" accent="#7C3AED" />
+      {error && <div className="alert alert-warning" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: 16 }}>Financial position</h3>
+          <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--muted)' }}>Lifetime invoice position, with period collections highlighted separately.</p>
+        </div>
+        <span className="badge badge-gray" style={{ fontSize: 11 }}>Payments: {periodLabel}</span>
       </div>
 
-      {/* Section tabs */}
-      <div style={{ display: 'flex', gap: 2, borderBottom: '2px solid var(--border)', marginBottom: 16 }}>
-        {sectionTabs.map(t => (
-          <button key={t.id} onClick={() => setSection(t.id)} style={{
-            padding: '6px 14px', fontSize: 12, fontWeight: section === t.id ? 600 : 400,
-            border: 'none', background: 'none', cursor: 'pointer',
-            borderBottom: section === t.id ? '2px solid var(--primary)' : '2px solid transparent',
-            color: section === t.id ? 'var(--primary)' : 'var(--muted)',
-            marginBottom: -2,
-          }}>{t.label}</button>
-        ))}
-      </div>
-
-      {loading ? <div className="loading" style={{ padding: 24 }}>Loading…</div> : (
+      {loading && !data ? <div className="loading" style={{ padding: 24 }}>Loading fees report…</div> : (
         <>
-          {/* Collections */}
+          <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', marginBottom: 10 }}>
+            <StatCard label="Received in period" value={fmtK(collectedPeriod)} sub={periodLabel} accent="#059669" icon={TrendingUp} />
+            <StatCard label="Total billed" value={fmtK(billedTotal)} sub="All recorded invoices" accent="#1C4ED8" icon={CreditCard} />
+            <StatCard label="Total received" value={fmtK(collectedTotal)} sub="All recorded invoice payments" accent="#0891B2" icon={Wallet} />
+            <StatCard label="Outstanding balance" value={fmtK(outstandingTotal)} sub="Remaining across all invoices" accent="#DC2626" icon={TrendingDown} />
+          </div>
+          <div className="card" style={{ padding: 16, marginBottom: 18 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>Lifetime collection rate</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>Total received ÷ total billed</div>
+              </div>
+              <div style={{ fontSize: 22, fontWeight: 750, color: '#7C3AED' }}>{pct(collectionRate)}</div>
+            </div>
+            <div style={{ height: 9, borderRadius: 20, background: 'var(--border)', overflow: 'hidden', marginTop: 10 }}>
+              <div style={{ height: '100%', width: `${Math.min(collectionRate, 100)}%`, background: '#7C3AED', borderRadius: 20 }} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginTop: 8, fontSize: 12, color: 'var(--muted)' }}>
+              <span>{fmtK(collectedTotal)} received</span><span>{fmtK(Math.max(0, billedTotal - collectedTotal))} remaining</span>
+            </div>
+          </div>
+
+          <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', marginBottom: 18 }}>
+            <StatCard label="Fully settled students" value={fmt(studentsPaid)} sub="No outstanding invoice balance" accent="#059669" icon={Users} />
+            <StatCard label="Students with balances" value={fmt(studentsOwing)} sub="At least one unpaid balance" accent="#D97706" icon={Users} />
+          </div>
+
+          <div style={{ display: 'flex', gap: 2, borderBottom: '2px solid var(--border)', marginBottom: 16 }}>
+            {sectionTabs.map(t => (
+              <button key={t.id} onClick={() => setSection(t.id)} style={{
+                padding: '8px 14px', fontSize: 12, fontWeight: section === t.id ? 600 : 400,
+                border: 'none', background: 'none', cursor: 'pointer',
+                borderBottom: section === t.id ? '2px solid var(--primary)' : '2px solid transparent',
+                color: section === t.id ? 'var(--primary)' : 'var(--muted)', marginBottom: -2,
+              }}>{t.label}</button>
+            ))}
+          </div>
+
+          {loading && <div className="loading" style={{ padding: 10 }}>Updating report…</div>}
+
           {section === 'collections' && (
             <div>
               <div className="card mb-4">
-                <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="card-title">By Fee Category</span>
-                  <button className="btn btn-ghost btn-sm" onClick={() => exportCsv('collections-by-category.csv',
-                    ['Category', 'Collected (Period)', 'Collected (All Time)', 'Outstanding'],
-                    (data?.byCategory || []).map(r => [r.category, r.collected_period, r.collected_total, r.outstanding])
+                <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div><span className="card-title">Collections by fee category</span><div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>Period received is allocated across invoice items in proportion to their value.</div></div>
+                  <button className="btn btn-ghost btn-sm" onClick={() => exportRows('collections-by-category.csv',
+                    ['Category', 'Billed (All Time)', 'Received (Period)', 'Received (All Time)', 'Outstanding'],
+                    (data?.byCategory || []).map(r => [r.category, r.billed, r.collected_period, r.collected_total, r.outstanding])
                   )}>Export CSV</button>
                 </div>
                 <div className="card-body" style={{ padding: '8px 0 0' }}>
-                  <Table
-                    headers={['Category', `Collected (${preset})`, 'Collected (All Time)', 'Outstanding']}
+                  <Table headers={['Fee category', 'Billed', 'Received (period)', 'Received (all time)', 'Outstanding']}
                     rows={(data?.byCategory || []).map(r => [
-                      r.category,
-                      <span key="cp" style={{ color: '#059669', fontWeight: 600 }}>{fmtK(r.collected_period)}</span>,
+                      r.category, fmtK(r.billed),
+                      <strong key="period" style={{ color: '#059669' }}>{fmtK(r.collected_period)}</strong>,
                       fmtK(r.collected_total),
-                      parseFloat(r.outstanding) > 0
-                        ? <span key="out" style={{ color: '#DC2626', fontWeight: 600 }}>{fmtK(r.outstanding)}</span>
-                        : <span key="ok" style={{ color: '#059669' }}>Settled</span>,
-                    ])}
-                    empty="No fee data for this period"
-                  />
+                      <strong key="outstanding" style={{ color: parseFloat(r.outstanding) > 0 ? '#DC2626' : '#059669' }}>{fmtK(r.outstanding)}</strong>,
+                    ])} empty="No fee data found for this filter." />
                 </div>
               </div>
               <div className="card">
-                <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="card-title">By Year Group (All Time)</span>
-                  <button className="btn btn-ghost btn-sm" onClick={() => exportCsv('collections-by-grade.csv',
-                    ['Year Group', 'Students', 'Billed', 'Collected', 'Outstanding', 'Rate %'],
+                <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div><span className="card-title">Financial position by year group</span><div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>All-time invoice totals for currently enrolled students.</div></div>
+                  <button className="btn btn-ghost btn-sm" onClick={() => exportRows('collections-by-year-group.csv',
+                    ['Year Group', 'Students', 'Billed', 'Received', 'Outstanding', 'Collection Rate'],
                     (data?.byGrade || []).map(r => [r.grade_name, r.students, r.billed, r.collected, r.outstanding, r.rate])
                   )}>Export CSV</button>
                 </div>
                 <div className="card-body" style={{ padding: '8px 0 0' }}>
-                  <Table
-                    headers={['Year Group', 'Students', 'Billed', 'Collected', 'Outstanding', 'Rate']}
+                  <Table headers={['Year group', 'Students', 'Billed', 'Received', 'Outstanding', 'Rate']}
                     rows={(data?.byGrade || []).map(r => [
-                      r.grade_name, fmt(r.students),
-                      fmtK(r.billed), fmtK(r.collected),
-                      <span key="out" style={{ color: parseFloat(r.outstanding) > 0 ? '#DC2626' : '#059669', fontWeight: 600 }}>{fmtK(r.outstanding)}</span>,
-                      <RateBadge key="rate" rate={r.rate} />,
-                    ])}
-                  />
+                      r.grade_name, fmt(r.students), fmtK(r.billed), fmtK(r.collected), fmtK(r.outstanding), <RateBadge key="rate" rate={r.rate} />,
+                    ])} empty="No year-group fee data found." />
                 </div>
               </div>
             </div>
           )}
 
-          {/* Outstanding */}
           {section === 'outstanding' && (
             <div className="card">
-              <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="card-title">Students with Outstanding Balance</span>
-                <button className="btn btn-ghost btn-sm" onClick={() => exportCsv('outstanding-balances.csv',
+              <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div><span className="card-title">Students with outstanding balances</span><div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>Balances are lifetime invoice balances, not limited to the selected payment period.</div></div>
+                <button className="btn btn-ghost btn-sm" onClick={() => exportRows('outstanding-balances.csv',
                   ['Student', 'ID', 'Class', 'Year Group', 'Billed', 'Balance'],
                   (data?.outstanding || []).map(r => [`${r.first_name} ${r.last_name}`, r.student_number, r.class_name, r.grade_name, r.billed, r.balance])
                 )}>Export CSV</button>
               </div>
               <div className="card-body" style={{ padding: '8px 0 0' }}>
-                <Table
-                  headers={['Student', 'ID', 'Class', 'Year', 'Billed', 'Balance']}
+                <Table headers={['Student', 'Student ID', 'Class', 'Year group', 'Billed', 'Balance']}
                   rows={(data?.outstanding || []).map(r => [
                     `${r.first_name} ${r.last_name}`,
                     <span key="id" style={{ fontFamily: 'monospace', fontSize: 11, color: '#1C4ED8' }}>{r.student_number}</span>,
-                    r.class_name, r.grade_name,
-                    fmtK(r.billed),
-                    <span key="bal" style={{ color: '#DC2626', fontWeight: 600 }}>{fmtK(r.balance)}</span>,
-                  ])}
-                  empty="All accounts are settled"
-                />
+                    r.class_name, r.grade_name, fmtK(r.billed),
+                    <strong key="balance" style={{ color: '#DC2626' }}>{fmtK(r.balance)}</strong>,
+                  ])} empty="All student accounts are settled for this filter." />
               </div>
             </div>
           )}
 
-          {/* Activity */}
           {section === 'activity' && (
             <div className="card">
-              <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="card-title">Payment Activity — {preset === 'All Time' ? 'All Time' : `${fmtDate(from)} → ${fmtDate(to)}`}</span>
-                <button className="btn btn-ghost btn-sm" onClick={() => exportCsv('payment-activity.csv',
+              <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div><span className="card-title">Payments received during selected period</span><div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>{periodLabel} · Up to 200 most recent payments</div></div>
+                <button className="btn btn-ghost btn-sm" onClick={() => exportRows('payment-activity.csv',
                   ['Date', 'Student', 'Student ID', 'Class', 'Fee Type', 'Amount', 'Method'],
                   (data?.activity || []).map(r => [r.payment_date, `${r.first_name} ${r.last_name}`, r.student_number, r.class_name, r.fee_type, r.amount, r.payment_method])
                 )}>Export CSV</button>
               </div>
               <div className="card-body" style={{ padding: '8px 0 0' }}>
-                <Table
-                  headers={['Date', 'Student', 'Class', 'Fee Type', 'Amount', 'Method']}
+                <Table headers={['Date', 'Student', 'Class', 'Fee type', 'Amount', 'Payment method']}
                   rows={(data?.activity || []).map(r => [
                     fmtDate(r.payment_date),
-                    <span key="name">
-                      <span style={{ fontWeight: 600 }}>{r.first_name} {r.last_name}</span>
-                      <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 4 }}>{r.student_number}</span>
-                    </span>,
-                    r.class_name,
-                    r.fee_type,
-                    <span key="amt" style={{ color: '#059669', fontWeight: 600 }}>{fmtK(r.amount)}</span>,
-                    r.payment_method ? <span key="m" className="badge badge-gray" style={{ fontSize: 11 }}>{r.payment_method}</span> : '—',
-                  ])}
-                  empty="No payments recorded in this period"
-                />
+                    <span key="student"><strong>{r.first_name} {r.last_name}</strong><span style={{ display: 'block', fontSize: 11, color: 'var(--muted)' }}>{r.student_number}</span></span>,
+                    r.class_name, r.fee_type,
+                    <strong key="amount" style={{ color: '#059669' }}>{fmtK(r.amount)}</strong>,
+                    r.payment_method || '—',
+                  ])} empty="No payments recorded during this period." />
               </div>
             </div>
           )}

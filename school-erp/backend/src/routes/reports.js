@@ -183,102 +183,166 @@ router.get('/fees', async (req, res) => {
     const { grade_level_id = '', from = '', to = today } = req.query;
     const fromDate = from || '2000-01-01';
 
-    // 1. Period summary: collected in date range + overall outstanding
+    // Filter the school roster once, without multiplying invoices through enrollment joins.
+    const invoiceScope = `
+      SELECT fi.id, fi.student_id, fi.fee_type, fi.amount_due, fi.amount_paid
+      FROM fee_invoices fi
+      JOIN students s ON s.id = fi.student_id
+      WHERE s.school_id = $1 AND s.is_active = true
+        AND ($4::uuid IS NULL OR EXISTS (
+          SELECT 1
+          FROM enrollments ef
+          JOIN classes cf ON cf.id = ef.class_id
+          WHERE ef.student_id = s.id AND ef.status = 'active'
+            AND cf.grade_level_id = $4
+        ))
+    `;
+
     const summary = await pool.query(`
+      WITH scoped_invoices AS (${invoiceScope}),
+      student_balances AS (
+        SELECT student_id,
+               SUM(amount_due) billed,
+               SUM(amount_paid) received,
+               SUM(GREATEST(amount_due - amount_paid, 0)) balance
+        FROM scoped_invoices
+        GROUP BY student_id
+      ),
+      period_payments AS (
+        SELECT COALESCE(SUM(fp.amount), 0) received
+        FROM fee_payments fp
+        JOIN scoped_invoices si ON si.id = fp.invoice_id
+        WHERE fp.payment_date >= $2::date
+          AND fp.payment_date < ($3::date + INTERVAL '1 day')
+      )
       SELECT
-        COALESCE(SUM(fp.amount) FILTER (WHERE fp.payment_date BETWEEN $2 AND $3), 0) collected_period,
-        COALESCE(SUM(fi.amount_due - fi.amount_paid), 0) outstanding_total,
-        COUNT(DISTINCT fi.student_id) FILTER (WHERE fi.amount_paid >= fi.amount_due AND fi.amount_due > 0) students_paid,
-        COUNT(DISTINCT fi.student_id) FILTER (WHERE fi.amount_due > fi.amount_paid) students_owing
-      FROM fee_invoices fi
-      JOIN students s ON s.id = fi.student_id
-      LEFT JOIN fee_payments fp ON fp.invoice_id = fi.id
-      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
-      LEFT JOIN classes c ON c.id = e.class_id
-      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
-      WHERE s.school_id = $1 AND s.is_active = true
-        ${grade_level_id ? 'AND gl.id=$4' : ''}
-    `, [school, fromDate, to, ...(grade_level_id ? [grade_level_id] : [])]);
+        COALESCE((SELECT SUM(amount_due) FROM scoped_invoices), 0) billed_total,
+        COALESCE((SELECT SUM(amount_paid) FROM scoped_invoices), 0) collected_total,
+        COALESCE((SELECT SUM(balance) FROM student_balances), 0) outstanding_total,
+        COALESCE((SELECT COUNT(*) FROM student_balances WHERE balance <= 0 AND billed > 0), 0) students_paid,
+        COALESCE((SELECT COUNT(*) FROM student_balances WHERE balance > 0), 0) students_owing,
+        (SELECT received FROM period_payments) collected_period
+    `, [school, fromDate, to, grade_level_id || null]);
 
-    // 2. By grade breakdown (all time, for the grade filter)
     const byGrade = await pool.query(`
-      SELECT gl.name grade_name, gl.sort_order,
-             COUNT(DISTINCT e.student_id) students,
-             COALESCE(SUM(fi.amount_due),0) billed,
-             COALESCE(SUM(fi.amount_paid),0) collected,
-             COALESCE(SUM(fi.amount_due),0) - COALESCE(SUM(fi.amount_paid),0) outstanding,
-             ROUND(COALESCE(SUM(fi.amount_paid),0) * 100.0 / NULLIF(COALESCE(SUM(fi.amount_due),0),0), 1) rate
-      FROM grade_levels gl
-      JOIN classes c ON c.grade_level_id=gl.id AND c.school_id=$1
-      JOIN enrollments e ON e.class_id=c.id AND e.status='active'
-      LEFT JOIN fee_invoices fi ON fi.student_id=e.student_id
-      WHERE gl.school_id=$1
-        ${grade_level_id ? 'AND gl.id=$2' : ''}
-      GROUP BY gl.id, gl.name, gl.sort_order
-      ORDER BY gl.sort_order
-    `, grade_level_id ? [school, grade_level_id] : [school]);
+      WITH student_finance AS (
+        SELECT s.id student_id,
+               COALESCE(SUM(fi.amount_due), 0) billed,
+               COALESCE(SUM(fi.amount_paid), 0) collected
+        FROM students s
+        LEFT JOIN fee_invoices fi ON fi.student_id = s.id
+        WHERE s.school_id = $1 AND s.is_active = true
+        GROUP BY s.id
+      ),
+      current_placement AS (
+        SELECT DISTINCT ON (e.student_id)
+               e.student_id, c.name class_name, gl.id grade_id, gl.name grade_name, gl.sort_order
+        FROM enrollments e
+        JOIN classes c ON c.id = e.class_id
+        JOIN grade_levels gl ON gl.id = c.grade_level_id
+        WHERE e.status = 'active' AND c.school_id = $1
+        ORDER BY e.student_id, e.enrollment_date DESC NULLS LAST, e.id DESC
+      )
+      SELECT cp.grade_name, cp.sort_order,
+             COUNT(*) FILTER (WHERE sf.billed > 0) students,
+             COALESCE(SUM(sf.billed), 0) billed,
+             COALESCE(SUM(sf.collected), 0) collected,
+             COALESCE(SUM(GREATEST(sf.billed - sf.collected, 0)), 0) outstanding,
+             ROUND(COALESCE(SUM(sf.collected), 0) * 100.0 / NULLIF(COALESCE(SUM(sf.billed), 0), 0), 1) rate
+      FROM current_placement cp
+      JOIN student_finance sf ON sf.student_id = cp.student_id
+      WHERE ($2::uuid IS NULL OR cp.grade_id = $2)
+      GROUP BY cp.grade_id, cp.grade_name, cp.sort_order
+      ORDER BY cp.sort_order, cp.grade_name
+    `, [school, grade_level_id || null]);
 
-    // 3. By fee category (using invoice items description, period-filtered payments)
+    // Allocate invoice-level payments across line items by each item's share of invoice value.
+    // Normalize category keys so labels such as "Bus Fare" and "Bus fare" combine.
     const byCategory = await pool.query(`
-      SELECT
-        COALESCE(NULLIF(fii.description,''), fi.fee_type, 'Other') category,
-        COALESCE(SUM(fii.amount), SUM(fi.amount_due)) billed,
-        COALESCE(SUM(fp_period.paid_in_period), 0) collected_period,
-        COALESCE(SUM(fi.amount_paid), 0) collected_total,
-        COALESCE(SUM(fi.amount_due - fi.amount_paid), 0) outstanding
-      FROM fee_invoices fi
-      JOIN students s ON s.id = fi.student_id
-      LEFT JOIN fee_invoice_items fii ON fii.invoice_id = fi.id
-      LEFT JOIN (
-        SELECT invoice_id, SUM(amount) paid_in_period
-        FROM fee_payments
-        WHERE payment_date BETWEEN $2 AND $3
-        GROUP BY invoice_id
-      ) fp_period ON fp_period.invoice_id = fi.id
-      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
-      LEFT JOIN classes c ON c.id = e.class_id
-      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
-      WHERE s.school_id = $1 AND s.is_active = true
-        ${grade_level_id ? 'AND gl.id=$4' : ''}
-      GROUP BY COALESCE(NULLIF(fii.description,''), fi.fee_type, 'Other')
+      WITH scoped_invoices AS (${invoiceScope}),
+      invoice_lines AS (
+        SELECT si.id invoice_id,
+               si.amount_due invoice_due,
+               si.amount_paid invoice_paid,
+               COALESCE(NULLIF(BTRIM(fii.description), ''), si.fee_type, 'Other') category,
+               LOWER(REGEXP_REPLACE(BTRIM(COALESCE(NULLIF(fii.description, ''), si.fee_type, 'Other')), '[[:space:]]+', ' ', 'g')) category_key,
+               CASE WHEN fii.id IS NULL THEN si.amount_due ELSE fii.amount END line_due
+        FROM scoped_invoices si
+        LEFT JOIN fee_invoice_items fii ON fii.invoice_id = si.id
+      ),
+      period_payments AS (
+        SELECT fp.invoice_id, SUM(fp.amount) amount
+        FROM fee_payments fp
+        JOIN scoped_invoices si ON si.id = fp.invoice_id
+        WHERE fp.payment_date >= $2::date
+          AND fp.payment_date < ($3::date + INTERVAL '1 day')
+        GROUP BY fp.invoice_id
+      )
+      SELECT MIN(il.category) category,
+             COALESCE(SUM(il.line_due), 0) billed,
+             COALESCE(SUM(CASE WHEN il.invoice_due > 0 THEN COALESCE(pp.amount, 0) * il.line_due / il.invoice_due ELSE 0 END), 0) collected_period,
+             COALESCE(SUM(CASE WHEN il.invoice_due > 0 THEN il.invoice_paid * il.line_due / il.invoice_due ELSE 0 END), 0) collected_total,
+             COALESCE(SUM(GREATEST(il.line_due - CASE WHEN il.invoice_due > 0 THEN il.invoice_paid * il.line_due / il.invoice_due ELSE 0 END, 0)), 0) outstanding
+      FROM invoice_lines il
+      LEFT JOIN period_payments pp ON pp.invoice_id = il.invoice_id
+      GROUP BY il.category_key
       ORDER BY collected_period DESC, outstanding DESC
-    `, [school, fromDate, to, ...(grade_level_id ? [grade_level_id] : [])]);
+    `, [school, fromDate, to, grade_level_id || null]);
 
-    // 4. Payment activity in period
     const activity = await pool.query(`
       SELECT fp.payment_date, fp.amount, fp.payment_method,
              s.first_name, s.last_name, s.student_number,
-             c.name class_name,
+             placement.class_name,
              COALESCE(fi.fee_type, 'Fee') fee_type
       FROM fee_payments fp
       JOIN fee_invoices fi ON fi.id = fp.invoice_id
       JOIN students s ON s.id = fi.student_id
-      LEFT JOIN enrollments e ON e.student_id = s.id AND e.status = 'active'
-      LEFT JOIN classes c ON c.id = e.class_id
-      LEFT JOIN grade_levels gl ON gl.id = c.grade_level_id
-      WHERE s.school_id = $1 AND fp.payment_date BETWEEN $2 AND $3
-        ${grade_level_id ? 'AND gl.id=$4' : ''}
+      LEFT JOIN LATERAL (
+        SELECT c.name class_name, gl.id grade_id
+        FROM enrollments e
+        JOIN classes c ON c.id = e.class_id
+        JOIN grade_levels gl ON gl.id = c.grade_level_id
+        WHERE e.student_id = s.id AND e.status = 'active'
+        ORDER BY e.enrollment_date DESC NULLS LAST, e.id DESC
+        LIMIT 1
+      ) placement ON true
+      WHERE s.school_id = $1 AND s.is_active = true
+        AND fp.payment_date >= $2::date
+        AND fp.payment_date < ($3::date + INTERVAL '1 day')
+        AND ($4::uuid IS NULL OR placement.grade_id = $4)
       ORDER BY fp.payment_date DESC, fp.id DESC
       LIMIT 200
-    `, [school, fromDate, to, ...(grade_level_id ? [grade_level_id] : [])]);
+    `, [school, fromDate, to, grade_level_id || null]);
 
-    // 5. Students with outstanding balance (full list)
     const outstanding = await pool.query(`
-      SELECT s.first_name, s.last_name, s.student_number,
-             c.name class_name, gl.name grade_name,
-             COALESCE(SUM(fi.amount_due),0) - COALESCE(SUM(fi.amount_paid),0) balance,
-             COALESCE(SUM(fi.amount_due),0) billed
-      FROM students s
-      JOIN enrollments e ON e.student_id=s.id AND e.status='active'
-      JOIN classes c ON c.id=e.class_id
-      JOIN grade_levels gl ON gl.id=c.grade_level_id
-      LEFT JOIN fee_invoices fi ON fi.student_id=s.id
-      WHERE s.school_id=$1 AND s.is_active=true
-        ${grade_level_id ? 'AND gl.id=$2' : ''}
-      GROUP BY s.id, s.first_name, s.last_name, s.student_number, c.name, gl.name
-      HAVING COALESCE(SUM(fi.amount_due),0) - COALESCE(SUM(fi.amount_paid),0) > 0
-      ORDER BY balance DESC
-    `, grade_level_id ? [school, grade_level_id] : [school]);
+      WITH student_finance AS (
+        SELECT s.id student_id,
+               s.first_name, s.last_name, s.student_number,
+               COALESCE(SUM(fi.amount_due), 0) billed,
+               COALESCE(SUM(fi.amount_paid), 0) paid,
+               COALESCE(SUM(GREATEST(fi.amount_due - fi.amount_paid, 0)), 0) balance
+        FROM students s
+        LEFT JOIN fee_invoices fi ON fi.student_id = s.id
+        WHERE s.school_id = $1 AND s.is_active = true
+        GROUP BY s.id, s.first_name, s.last_name, s.student_number
+      ),
+      current_placement AS (
+        SELECT DISTINCT ON (e.student_id)
+               e.student_id, c.name class_name, gl.id grade_id, gl.name grade_name
+        FROM enrollments e
+        JOIN classes c ON c.id = e.class_id
+        JOIN grade_levels gl ON gl.id = c.grade_level_id
+        WHERE e.status = 'active' AND c.school_id = $1
+        ORDER BY e.student_id, e.enrollment_date DESC NULLS LAST, e.id DESC
+      )
+      SELECT sf.first_name, sf.last_name, sf.student_number,
+             cp.class_name, cp.grade_name,
+             sf.balance, sf.billed
+      FROM student_finance sf
+      JOIN current_placement cp ON cp.student_id = sf.student_id
+      WHERE sf.balance > 0 AND ($2::uuid IS NULL OR cp.grade_id = $2)
+      ORDER BY sf.balance DESC
+    `, [school, grade_level_id || null]);
 
     res.json({
       summary: summary.rows[0],
@@ -289,7 +353,10 @@ router.get('/fees', async (req, res) => {
       fromDate,
       toDate: to,
     });
-  } catch (err) { console.error(err); res.status(500).json({ error: 'Server error' }); }
+  } catch (err) {
+    console.error('[reports/fees]', err);
+    res.status(500).json({ error: 'Could not generate the fees report.' });
+  }
 });
 
 // ── Admissions report ─────────────────────────────────────────────────────────

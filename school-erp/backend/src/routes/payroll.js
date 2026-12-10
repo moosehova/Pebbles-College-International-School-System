@@ -2553,7 +2553,7 @@ router.get('/:id/returns/napsa/summary', requirePermission('payroll.view'), asyn
       const enriched = { ...row, remittance_due: remittanceDue };
       return definition.values(enriched).map(value => esc(fmt(value))).join(',');
     });
-    const csv = (kind === 'napsa' ? rows : [definition.headers.map(esc).join(','), ...rows]).join('\\r\\n');
+    const csv = (kind === 'napsa' ? rows : [definition.headers.map(esc).join(','), ...rows]).join('\r\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     const napsaMode = String(req.query.mode || 'registered').toLowerCase();
     const exportSuffix = kind === 'napsa' && napsaMode === 'all' ? '-internal-review' : '';

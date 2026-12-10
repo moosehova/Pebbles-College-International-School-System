@@ -106,7 +106,7 @@ export default function ParentCalendar() {
   // This keeps school-managed metadata while preventing duplicate entries in the calendar.
   const eventKey = (event) => {
     const date = calendarDateKey(event.event_date)
-    const title = String(event.title || '').trim().toLocaleLowerCase().replace(/\\s+/g, ' ')
+    const title = String(event.title || '').trim().toLocaleLowerCase().split(' ').filter(Boolean).join(' ')
     return date && title ? `${date}|${title}` : null
   }
   const uniqueEvents = new Map()

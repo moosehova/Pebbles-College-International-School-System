@@ -1721,3 +1721,44 @@ body.website-inbox-chat-focused .staff-chat-fab {
     display: grid !important;
   }
 }
+
+
+/* Website Inbox: give the desktop conversation a real viewport so the
+   message stream cannot collapse between its header and composer. */
+@media (min-width: 769px) {
+  .website-inbox-page.has-selected-chat .website-inbox-layout {
+    align-items: stretch !important;
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-list {
+    height: clamp(420px, calc(100dvh - 340px), 620px);
+    max-height: calc(100dvh - 250px);
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-chat-detail {
+    height: clamp(420px, calc(100dvh - 340px), 620px);
+    min-height: 420px;
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-chat-messages {
+    min-height: 0;
+    flex: 1 1 auto;
+    background: #F8FAFC;
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-message {
+    max-width: min(76%, 620px);
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-message-meta {
+    padding: 0 3px;
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-chat-form {
+    padding: 14px 16px 12px;
+  }
+
+  .website-inbox-page.has-selected-chat .website-inbox-compose-row textarea {
+    min-height: 48px;
+  }
+}

@@ -186,7 +186,22 @@ export default function ApplicationWizard() {
         <h3 className="doc-upload-title">Enquiry details</h3>
         <div className="form-row">
           <Field label="Intended academic year" required><select className="form-control" value={form.academic_year_target} onChange={e => change('academic_year_target',e.target.value)}><option value="">Select…</option>{YEAR_OPTIONS.map(y => <option key={y}>{y}</option>)}</select>{fieldErrors.academic_year_target && <span className="form-error">{fieldErrors.academic_year_target}</span>}</Field>
-          <Field label="Class interested in" required hint="Classes are filtered by the intended academic year."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={!form.academic_year_target || classesLoading || schoolClasses.length === 0}><option value="">{!form.academic_year_target ? 'Select an academic year first' : classesLoading ? 'Loading classes…' : 'Select a class'}</option>{schoolClasses.map(item => <option key={item.id} value={item.name}>{item.grade_name ? item.grade_name + ' · ' : ''}{item.name}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
+          <Field label="Class interested in" required hint="Classes are filtered by the intended academic year."><select className="form-control premium-select" value={form.grade_applied} onChange={e => change('grade_applied',e.target.value)} disabled={!form.academic_year_target || classesLoading || schoolClasses.length === 0}><option value="">{!form.academic_year_target ? 'Select an academic year first' : classesLoading ? 'Loading classes…' : 'Select a class'}</option>{[...schoolClasses].sort((a, b) => {
+              const sectionOrder = ['early learning centre', 'lower section', 'lower primary', 'upper primary']
+              const sectionA = sectionOrder.indexOf(String(a.grade_name || '').trim().toLowerCase())
+              const sectionB = sectionOrder.indexOf(String(b.grade_name || '').trim().toLowerCase())
+              const rankA = sectionA === -1 ? sectionOrder.length : sectionA
+              const rankB = sectionB === -1 ? sectionOrder.length : sectionB
+              if (rankA !== rankB) return rankA - rankB
+
+              const getGradeNumber = value => {
+                const match = String(value || '').match(/\((\d+)\)/) || String(value || '').match(/\b(\d+)\b/)
+                return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
+              }
+              const numberDifference = getGradeNumber(a.name) - getGradeNumber(b.name)
+              if (numberDifference !== 0) return numberDifference
+              return String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' })
+            }).map(item => <option key={item.id} value={item.name}>{item.grade_name ? item.grade_name + ' · ' : ''}{item.name}</option>)}</select>{classesError && <span className="form-hint form-hint--warning">{classesError}</span>}{fieldErrors.grade_applied && <span className="form-error">{fieldErrors.grade_applied}</span>}</Field>
         </div>
 
         <h3 className="doc-upload-title">Parent / guardian contact</h3>

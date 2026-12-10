@@ -75,6 +75,15 @@ function buildCorsPolicy(env = process.env) {
     }
   }
 
+  // Cloudflare Pages preview/custom frontend origins are explicitly allowlisted.
+  // Keep this exact-origin list separate so existing FRONTEND_URL semantics remain unchanged.
+  const cloudflarePages = (env.CLOUDFLARE_PAGES_ORIGINS || '').split(',');
+  for (const raw of cloudflarePages) {
+    const o = raw && toOrigin(raw);
+    if (o) add(o);
+    else if (raw && raw.trim()) console.warn('[cors] Ignoring CLOUDFLARE_PAGES_ORIGINS entry that is not a valid https origin.');
+  }
+
   const admissions = [env.ADMISSIONS_URL, ...(env.ADMISSIONS_PREVIEW_ORIGINS || '').split(',')];
   for (const raw of admissions) {
     const o = raw && toOrigin(raw);

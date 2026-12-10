@@ -114,7 +114,7 @@ async function logStorageOrphan({ school_id, admission_id, storage_path, origina
 // Keep the query school-scoped and expose only the fields needed by the parent form.
 router.get('/classes', async (req, res) => {
   const academicYear = String(req.query.academic_year || '').trim();
-  if (!/^\\d{4}$/.test(academicYear)) {
+  if (!/^\d{4}$/.test(academicYear)) {
     return res.status(400).json({ error: 'A valid intended academic year is required.' });
   }
 

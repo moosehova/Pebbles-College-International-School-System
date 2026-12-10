@@ -2490,6 +2490,7 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
     const result = await pool.query(`
       SELECT pi.*, s.first_name, s.last_name, s.staff_number,
              s.nrc_number, s.ssn_number, s.nhima_number, s.tpin,
+             s.date_of_birth,
              CONCAT_WS(' ',s.first_name,s.last_name) AS payee_name,
              $2::INTEGER AS month, $3::INTEGER AS year
       FROM payroll_items pi
@@ -2503,6 +2504,22 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
       ? Number(value).toFixed(2)
       : (value ?? '');
     const rows = result.rows.map(row => {
+      if (kind === 'napsa') {
+        // NAPSA upload template: 12 fields, no header row.
+        const dob = row.date_of_birth
+          ? new Date(row.date_of_birth).toISOString().slice(0, 10).split('-').map(Number)
+          : null;
+        const napsaDate = dob ? `${dob[2]}/${dob[1]}/${dob[0]}` : '';
+        const plainNumber = value => {
+          const number = Number(value || 0);
+          return Number.isFinite(number) ? String(Number(number.toFixed(2))) : '';
+        };
+        return [
+          '6600942', row.year, row.month, row.ssn_number, row.nrc_number,
+          row.last_name, row.first_name, '', napsaDate, plainNumber(row.gross_salary),
+          plainNumber(row.napsa_employee), plainNumber(row.napsa_employer),
+        ].map(esc).join(',');
+      }
       let remittanceDue = '';
       if (kind === 'wht' && row.wht_tax_point_date) {
         const taxPoint = new Date(`${asIsoDateOnly(row.wht_tax_point_date)}T00:00:00.000Z`);
@@ -2514,7 +2531,7 @@ router.get('/:id/returns/:kind.csv', requirePermission('payroll.view'), async (r
       const enriched = { ...row, remittance_due: remittanceDue };
       return definition.values(enriched).map(value => esc(fmt(value))).join(',');
     });
-    const csv = [definition.headers.map(esc).join(','), ...rows].join('\r\n');
+    const csv = (kind === 'napsa' ? rows : [definition.headers.map(esc).join(','), ...rows]).join('\\r\\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${definition.filename}-${run.year}-${String(run.month).padStart(2,'0')}.csv"`);
     res.send('\uFEFF' + csv);

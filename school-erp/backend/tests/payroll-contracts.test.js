@@ -551,7 +551,8 @@ describe('dated staff contract classifications and mixed payment batch', () => {
 
     const napsaInternal = await agent.get(`/api/payroll/${payrollRunId}/returns/napsa.csv?mode=all`);
     expect(napsaInternal.status).toBe(200);
-    expect(napsaInternal.text).toContain(employeeNumber);
+    expect(napsaInternal.text).toContain('Payee');
+    expect(napsaInternal.text).toContain('Mobile');
     expect(napsaInternal.text).toContain('NAPSA-EMP-TEST');
     expect(napsaInternal.text).not.toContain(contractorNumber);
     expect(napsaInternal.text.trim().split(/\r?\n/)).toHaveLength(2);
